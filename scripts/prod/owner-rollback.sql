@@ -171,6 +171,14 @@ BEGIN
   FOR r IN EXECUTE format(
     'SELECT relkind, obj, grantee, privs FROM %s WHERE obj <> %L', rec, '_owner_split_acl'
   ) LOOP
+    -- A grantee can be gone: studio_ro was dropped in production after the cutover, and the
+    -- record still names it. Skipping is announced rather than silent, and it is not fatal,
+    -- because a rollback that aborts on a role nobody uses is worse than one that says so.
+    IF r.grantee <> 'PUBLIC' AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.grantee) THEN
+      RAISE NOTICE 'record names %, which no longer exists; skipping its grants', r.grantee;
+      CONTINUE;
+    END IF;
+
     EXECUTE format(
       'GRANT %s ON %s public.%I TO %s',
       array_to_string(r.privs, ', '),

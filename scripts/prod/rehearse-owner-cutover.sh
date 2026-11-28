@@ -137,6 +137,15 @@ else
   fail "the ACL record is still in public after the sweep"
 fi
 
+say "drop the reporting role (production did this on 2026-11-28)"
+set +e
+docker exec "$CTR" psql -U shadhil -d shadhil_crm -v ON_ERROR_STOP=1 \
+  -c 'DROP OWNED BY studio_ro' -c 'DROP ROLE studio_ro' > "$SCRATCH/drop.log" 2>&1
+drop_rc=$?
+set -e
+if [ "$drop_rc" != "0" ]; then cat "$SCRATCH/drop.log"; fail "dropping studio_ro exited $drop_rc"; fi
+printf 'studio_ro dropped; the ACL record still names it\n'
+
 say "rollback"
 set +e
 docker exec "$CTR" psql -U shadhil -d shadhil_crm -v ON_ERROR_STOP=1 \
@@ -154,8 +163,17 @@ fi
 say "privileges after rollback versus before the cutover"
 # Function ACLs are expected to differ in one direction: PUBLIC no longer reaches a DEFINER
 # helper, and the app now holds an explicit grant instead. Everything table-shaped must match.
-diff <(grep '^tbl ' "$SCRATCH/before.txt") <(grep '^tbl ' "$SCRATCH/rolledback.txt") \
-  && printf 'table privileges: identical\n' \
+# studio_ro is dropped between the sweep and the rollback, mirroring production after
+# 2026-11-28, so the record names a role that no longer exists. Compare only grantees that
+# still exist; anything else would assert the impossible.
+docker exec "$CTR" psql -U shadhil -d shadhil_crm -tAc "select rolname from pg_roles" \
+  | tr -d ' ' | grep -v '^$' > "$SCRATCH/live-roles.txt"
+keep() {
+  awk 'BEGIN { while ((getline role < "'"$SCRATCH"'/live-roles.txt") > 0) ok[role]=1 }
+       { split($0, f, " "); if (f[2] in ok) print }' "$1"
+}
+diff <(keep "$SCRATCH/before.txt") <(keep "$SCRATCH/rolledback.txt") \
+  && printf 'table privileges: identical, modulo grantees that no longer exist\n' \
   || fail "table privileges differ after rollback (see diff above)"
 
 say "rehearsal passed"

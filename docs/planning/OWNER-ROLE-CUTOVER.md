@@ -31,7 +31,24 @@ hiding). Measured after the change: 0 rows with no context, 0 rows naming an org
 user, 159 rows with a fully forged user context. So the change removes accidental read-all
 and does not provide isolation: the policies trust session GUCs, and any login can set them.
 The role had no live sessions and no reference in the repo, the Coolify envs or root's
-scripts when it was measured.
+scripts when it was measured, so it was dropped: `scripts/prod/drop-dormant-role.sql`, 41
+table grants revoked, 0 sessions, 0 owned relations. Five roles remain, three of which cross
+a tenant boundary (`shadhil`, `shadhil_rls`, `shadhil_seed`), and the only one that can log
+in with a superuser attribute is the bootstrap role that initdb will not let anyone demote.
+
+The record still names `studio_ro`, deliberately. It is a record of what was true, and
+`owner-rollback.sql` now skips grantees that no longer exist with a notice instead of
+aborting: a rollback that stops because a deleted reporting role had a grant is a worse
+failure than the one it is trying to fix. The rehearsal drops that role between the sweep
+and the rollback so the path is exercised on every run.
+
+### Prisma does not see the extra schema
+
+Measured on 2026-11-28: with `shadhil_ops` and its table present,
+`prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code`
+returns 0 and "No difference detected", and `prisma migrate status` reports the schema up to
+date. Prisma compares the datasource's own schema, so a second schema is invisible to drift
+checks rather than something that would trigger a reset on the next `migrate dev`.
 
 ### The ACL record lives in `shadhil_ops`
 
