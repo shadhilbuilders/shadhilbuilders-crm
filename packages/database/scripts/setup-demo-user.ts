@@ -43,7 +43,12 @@ import { PrismaClient } from '../src/generated/prisma/client.js';
 
 const prisma: PrismaClient = new PrismaClient({
   adapter: new PrismaPg({
-    connectionString: process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL,
+    // Prefer the seed credential: since the owner split, DIRECT_DATABASE_URL is
+    // `shadhil_owner`, which does not bypass RLS, and these scripts write across forced
+    // tables (an Organization upsert is judged by its UPDATE policy and by the SELECT
+    // policy through RETURNING). `shadhil_seed` carries BYPASSRLS for exactly this.
+    connectionString:
+      process.env.SEED_DATABASE_URL ?? process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL,
   }),
 });
 

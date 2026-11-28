@@ -87,3 +87,43 @@ mode, and `SITE_VIDEO_CAPTURE` was not in `globalEnv`, so the variable was strip
 reached either server: the API booted with the feature off, the capture screen rendered photo
 only, and the gate spec failed three times on "no capture control" for a reason that had nothing
 to do with the browser. `turbo.json` now declares the six site-video variables and `MEDIA_STORAGE`.
+
+## Re-run, 2026-11-28, after tenant tokens, and a checklist for the phone rows
+
+The harness was run again on the same stack to see whether the tenant-token change moved
+anything on the video path. It did not produce comparable numbers, and saying why is more
+useful than quoting the ones it did produce.
+
+    DEVICE_GATE=1 npx playwright test device-gate --project=chromium --timeout=900000
+
+    6 tests: 2 passed, 3 failed, 1 skipped, 6.9 minutes
+
+- Rows 1 and 5 failed on `[data-qa="video-preview"]` never appearing within 20 seconds of a 20
+  second recording, which is before any request leaves the browser. The recorder is the same
+  code: no file under `apps/web` was touched by the token work (`git diff --name-only` between
+  the two commits: 0 paths).
+- Row 2 measured 11,906 ms to first playback against a 10,000 ms assertion, consistent with the
+  throttled-profile numbers already recorded rather than a new regression.
+- A first attempt at the same run failed earlier still, on `page.goto` timing out at 240
+  seconds for `/site` and 45 seconds for `/login`. Both routes answer in under 0.2 s from curl
+  once compiled, so that attempt measured Turbopack's cold compile under CDP 3G shaping.
+
+What this means: this harness needs a production build behind it (`next start`, the shape CI
+and prod run) before its numbers can be compared with the 2026-11-26 table. Against `pnpm dev`
+it measures the dev server. The artefact file still holds the 2026-11-26 run and was
+deliberately not overwritten.
+
+### The four rows still owed to a phone
+
+Each one needs a clip and the phone model plus OS version recorded next to it.
+
+| Row                    | Device               | Do                                                                   | Pass when                                                                                                                                           |
+| ---------------------- | -------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3                      | iPhone, current iOS  | open the capture screen, record 20 s, save, replay from the timeline | clip is MP4, plays without a download prompt, permission denial offers the file picker without a reload, upload finishes on mobile data inside 90 s |
+| 4                      | iPhone, previous iOS | the same                                                             | the same                                                                                                                                            |
+| 2 (backgrounding half) | low-end Android 11   | start the save, switch app for 30 s, come back                       | the upload finished or resumed without a retry                                                                                                      |
+| 5                      | buyer's phone        | open the WhatsApp thread, follow the deep link                       | the portal opens signed in and the clip plays inside the webview                                                                                    |
+
+Row 3 and 4 need real iOS Safari: WebKit will not launch on this host (missing system
+libraries, and `playwright install-deps` wants root), and iOS supports `MediaRecorder` with
+`avc1` only from 17.4.
