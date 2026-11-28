@@ -90,7 +90,7 @@ services:
       # dozen.
       DB_POOL_MAX: "16"
       DATABASE_URL: postgresql://shadhil_app:${SHADHIL_APP_PASSWORD}@shadhil-pgbouncer:6432/shadhil_crm?schema=public
-      DIRECT_DATABASE_URL: postgresql://shadhil:${PG_PASSWORD}@shadhil-postgres:5432/shadhil_crm?schema=public
+      DIRECT_DATABASE_URL: postgresql://shadhil_owner:${SHADHIL_OWNER_PASSWORD}@shadhil-postgres:5432/shadhil_crm?schema=public
       REDIS_URL: redis://shadhil-redis:6379
       JWT_SECRET: ${JWT_SECRET}
       JWT_ISSUER: shadhil-crm

@@ -2062,3 +2062,32 @@ starts starving others rather than when a single project gets big.
 
 The grant path also got cheaper: with no project cap, `assertHeadroom` reads one ledger
 row instead of two.
+
+## Round 71: production moves off the bootstrap superuser
+
+`shadhil` cannot be demoted (initdb refuses), so every object belonged to the one credential
+that ignores FORCE RLS. It no longer owns anything in `public`:
+
+    rel shadhil_owner 41      fn shadhil_rls 19 + shadhil_owner 36
+    type shadhil_owner 28     schema public owner shadhil_owner
+    database owner shadhil_owner
+
+`DIRECT_DATABASE_URL` in the live compose is `shadhil_owner` behind a Coolify env row, the
+api container was recreated on it, and `prisma migrate status` inside that container reports
+"Database schema is up to date!" through the new credential. The request path did not move:
+the app still connects as `shadhil_app` through PgBouncer, and health is 200 with zero prisma
+errors after the restart.
+
+Measured before and after with `scripts/prod/owner-state.sql`: 158 policies, 124 migrations
+and 19 SECURITY DEFINER functions unchanged; 0 relations left on `shadhil`. `studio_ro` kept
+its SELECT grants, proven by reading 171 leads through it after the walk.
+
+Two things learned that the plan did not predict. First, the reporting role `studio_ro`
+carries BYPASSRLS in production, which was invisible until now because nothing listed the
+roles that can cross a tenant. Second, the rehearsal had recreated `studio_ro` without the
+attribute, because a dump carries grants and not role attributes: a rehearsal is only as
+faithful as the roles it creates.
+
+Rollback is `scripts/prod/owner-rollback.sql`, rehearsed end to end against a restore of the
+production dump, and it restores table privileges exactly because the cutover recorded them
+before touching anything.
