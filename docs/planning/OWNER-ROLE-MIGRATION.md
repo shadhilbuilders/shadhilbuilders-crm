@@ -166,12 +166,16 @@ public` on the first upsert. Same for `shadhil_rls`, which needs table privilege
    over.** Otherwise migration one cannot replay. Ongoing migrations run as `shadhil_owner`,
    and one that must touch rows borrows the bypass with `SET LOCAL ROLE shadhil_seed;`
    (`GRANT shadhil_seed TO shadhil_owner` is what makes the line legal).
-5. **W7 does not work as written.** The harness needs BOTH bypass (cross-tenant purges) and
-   ownership (`ALTER TABLE ... DISABLE TRIGGER` in the consent repair test). No non-superuser
-   role has both, so `TEST_DIRECT_DATABASE_URL` points at `shadhil` for now, which is exactly
-   what the harness used before this change. Closing W7 needs a fourth role that is
-   `BYPASSRLS` and a member of `shadhil_owner`, and a decision that a fourth cross-tenant
-   credential is acceptable. W14(c) would then expect four names, not three.
+5. **W7 does not work as written, and is now closed a different way.** The harness needs
+   BOTH bypass (cross-tenant purges) and ownership (`ALTER TABLE ... DISABLE TRIGGER` in the
+   consent repair test), and role attributes are NOT inherited through membership, so no
+   existing role had both. Rather than leave the suite on the bootstrap superuser, a fifth
+   role does: `shadhil_test` carries `BYPASSRLS` as its own attribute and is granted
+   `shadhil_owner` for DDL. Measured: as `shadhil_test`, `ALTER TABLE "Consent" DISABLE
+TRIGGER` succeeds and a cross-tenant INSERT reaches the trigger instead of being refused
+   by a policy. It is a fourth credential that can read every tenant, which is the price of
+   getting the suite off a role that can also read `pg_authid`. W14(c) now expects four
+   names and `TEST_DIRECT_DATABASE_URL` points at `shadhil_test`.
 
 Two tests now guard the invariants: `packages/database/test/owner-roles.test.ts` (attributes,
 helper ownership, the cross-tenant role set) and `migration-dml-guard.test.ts` (a

@@ -142,6 +142,7 @@ jobs:
       SHADHIL_APP_PASSWORD: shadhil_app_ci
       SHADHIL_OWNER_PASSWORD: shadhil_owner_ci
       SHADHIL_SEED_PASSWORD: shadhil_seed_ci
+      SHADHIL_TEST_PASSWORD: shadhil_test_ci
     services:
       postgres:
         image: postgres:16-alpine
@@ -193,6 +194,7 @@ jobs:
             -v ON_ERROR_STOP=1 \
             -v owner_password="$SHADHIL_OWNER_PASSWORD" \
             -v seed_password="$SHADHIL_SEED_PASSWORD" \
+            -v test_password="$SHADHIL_TEST_PASSWORD" \
             -f scripts/owner-role-bootstrap.sql
       - run: cd packages/database && pnpm exec tsx src/seed.ts
         env:
@@ -271,6 +273,7 @@ jobs:
       # and the postgres service POSTGRES_PASSWORD env above.
       SHADHIL_OWNER_PASSWORD: shadhil_owner_ci
       SHADHIL_SEED_PASSWORD: shadhil_seed_ci
+      SHADHIL_TEST_PASSWORD: shadhil_test_ci
     services:
       postgres:
         image: postgres:16-alpine
@@ -332,6 +335,7 @@ jobs:
             -v ON_ERROR_STOP=1 \
             -v owner_password="$SHADHIL_OWNER_PASSWORD" \
             -v seed_password="$SHADHIL_SEED_PASSWORD" \
+            -v test_password="$SHADHIL_TEST_PASSWORD" \
             -f scripts/owner-role-bootstrap.sql
       # AR-4 companion: the matrix FAILS if the DB is unreachable - a missing
       # DATABASE_URL must never silently skip the security suite.

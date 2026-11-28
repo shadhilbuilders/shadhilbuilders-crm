@@ -41,7 +41,7 @@ async function roles(names: string[]): Promise<Map<string, RoleRow>> {
 
 describe.skipIf(!HAS_DB)('owner split', () => {
   it('gives the three roles the attributes their job needs', async () => {
-    const found = await roles(['shadhil_owner', 'shadhil_rls', 'shadhil_seed']);
+    const found = await roles(['shadhil_owner', 'shadhil_rls', 'shadhil_seed', 'shadhil_test']);
 
     expect(found.get('shadhil_owner')).toMatchObject({
       // The migration role must NOT bypass RLS: it is the role whose FORCEd policies the
@@ -60,6 +60,14 @@ describe.skipIf(!HAS_DB)('owner split', () => {
       rolcanlogin: false,
     });
     expect(found.get('shadhil_seed')).toMatchObject({
+      rolsuper: false,
+      rolbypassrls: true,
+      rolcanlogin: true,
+    });
+    expect(found.get('shadhil_test')).toMatchObject({
+      // The harness role. It carries BYPASSRLS itself rather than inheriting it: role
+      // attributes are not inherited through membership, which was measured when
+      // shadhil_owner was granted shadhil_seed and still could not write through FORCE.
       rolsuper: false,
       rolbypassrls: true,
       rolcanlogin: true,
@@ -93,6 +101,14 @@ describe.skipIf(!HAS_DB)('owner split', () => {
     // Four, and each one is named here so a fifth is a test failure rather than a
     // discovery: the bootstrap superuser (break-glass), the helper owner, the seed, and
     // pg_monitor-adjacent built-ins are excluded by the pg_ prefix filter above.
-    expect(rows.map((r) => r.rolname)).toEqual(['shadhil', 'shadhil_rls', 'shadhil_seed']);
+    // Four, and every one is a decision. The bootstrap superuser is unavoidable; the helper
+    // owner and the seed exist because a DEFINER function and a cross-tenant seed need the
+    // bypass; the harness role exists because the suite needs bypass AND ownership at once.
+    expect(rows.map((r) => r.rolname)).toEqual([
+      'shadhil',
+      'shadhil_rls',
+      'shadhil_seed',
+      'shadhil_test',
+    ]);
   });
 });

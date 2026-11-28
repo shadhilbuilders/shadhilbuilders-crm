@@ -183,10 +183,11 @@ Measured in the rehearsal, then fixed by recording `(object, grantee, privileges
    cannot be edited while production exists, so a fresh install migrates as the bootstrap
    superuser and hands over afterwards. `migration-dml-guard.test.ts` fails a post-cutover
    migration that touches rows without `SET LOCAL ROLE shadhil_seed;`.
-2. **The test harness stays on `shadhil`.** It needs bypass and ownership at the same time
-   (`ALTER TABLE ... DISABLE TRIGGER` in the consent repair test), and no non-superuser role
-   has both. Closing that needs a fourth cross-tenant credential, which is a decision, not a
-   refactor.
+2. **The test harness runs as `shadhil_test`, not `shadhil`.** It needs bypass and ownership
+   at the same time, and role attributes are not inherited, so the role carries `BYPASSRLS`
+   itself and is granted the owner for DDL. That is a fourth credential that can read every
+   tenant: the alternative was a fifth that can also read `pg_authid`. Nothing in production
+   uses this role; it exists for the suite.
 3. **One more cross-tenant role than the plan counted.** `shadhil_seed` bypasses RLS and logs
    in. It exists because the seed writes across every tenant and a bypass role is the
    supported way to do that. `owner-roles.test.ts` names all three so a fourth is a test

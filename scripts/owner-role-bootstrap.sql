@@ -16,6 +16,13 @@
 -- pg_hba. Those are separate work with their own rollback.
 \set ON_ERROR_STOP on
 
+-- The harness password is optional so an older caller keeps working; when it is absent the
+-- test role shares the seed secret. Callers that care pass -v test_password.
+\if :{?test_password}
+\else
+  \set test_password :seed_password
+\endif
+
 -- Preflight: refuse to run from the wrong URL. A half-applied ownership move is much
 -- worse than a refusal, and the failure mode without this is that someone runs it as
 -- shadhil_owner and gets a stream of "must be owner" errors halfway through.
@@ -30,7 +37,7 @@ END $$;
 
 -- W1. Roles. CREATE is guarded, ALTER is unconditional so attributes converge even on a
 -- second run or a hand-edited role.
-SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY['shadhil_owner','shadhil_rls','shadhil_seed']) r
+SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY['shadhil_owner','shadhil_rls','shadhil_seed','shadhil_test']) r
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r)
 \gexec
 
@@ -49,6 +56,24 @@ SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB PASSWOR
               'shadhil_seed', :'seed_password')
 \gexec
 
+-- W7. The test harness role. The suite needs BOTH bypass (it purges fixtures across every
+-- tenant) AND ownership (the consent repair test does `ALTER TABLE ... DISABLE TRIGGER`,
+-- which requires the owner). No split role has both: BYPASSRLS is a role attribute and is
+-- NOT inherited through membership, so a role that is merely a member of shadhil_seed still
+-- cannot bypass. Hence a role that carries the attribute itself and is granted the owner:
+--
+--   BYPASSRLS  - its own attribute, for the cross-tenant purges
+--   GRANT shadhil_owner - membership, for DDL on tables it does not own
+--
+-- This is a fourth credential that can read every tenant. It exists because the alternative
+-- was leaving the suite on the bootstrap superuser, which can read every tenant AND every
+-- password hash in pg_authid. Named here so a fifth one is a decision, not an accident, and
+-- counted by packages/database/test/owner-roles.test.ts.
+SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB PASSWORD %L',
+              'shadhil_test', :'test_password')
+\gexec
+GRANT shadhil_owner TO shadhil_test;
+
 -- PG16 grants USAGE on public to PUBLIC but not CREATE, and this cluster's public schema
 -- carries an explicit ACL anyway. Without CREATE the first migration fails with
 -- "permission denied for schema public", which reads like a missing table.
@@ -58,6 +83,7 @@ GRANT USAGE ON SCHEMA public TO shadhil_rls;
 -- BYPASSRLS skips policies, not GRANTs. Measured 2026-11-28: without this the seed dies
 -- on its first upsert with `42501 permission denied for schema public`.
 GRANT USAGE, CREATE ON SCHEMA public TO shadhil_seed;
+GRANT USAGE ON SCHEMA public TO shadhil_test;
 
 -- The owner may become the seed role. Measured 2026-11-28: a non-bypass owner can create
 -- a table, ENABLE and FORCE RLS and add a policy, but an INSERT into that FORCEd table
@@ -97,7 +123,7 @@ WHERE n.nspname = 'public' AND p.prosecdef
 -- its policies, and a policy calls these helpers, so the EXECUTE check happens as the
 -- CALLER. Revoking PUBLIC without granting the callers back fails every policy in the
 -- database with `42501 permission denied for function ...`.
-SELECT format('GRANT EXECUTE ON FUNCTION public.%I(%s) TO shadhil_app, shadhil_owner, shadhil_seed',
+SELECT format('GRANT EXECUTE ON FUNCTION public.%I(%s) TO shadhil_app, shadhil_owner, shadhil_seed, shadhil_test',
               p.proname, pg_get_function_identity_arguments(p.oid))
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -111,8 +137,10 @@ WHERE n.nspname = 'public' AND p.prosecdef
 -- role cannot log in, so it is reachable only through the helpers.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shadhil_rls;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shadhil_seed;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shadhil_test;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO shadhil_rls;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO shadhil_seed;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO shadhil_test;
 -- Future tables: after this script the migrations create them as shadhil_owner, so
 -- without this line every new table is invisible to the helpers.
 ALTER DEFAULT PRIVILEGES FOR ROLE shadhil_owner IN SCHEMA public
@@ -123,6 +151,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE shadhil_owner IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO shadhil_seed;
 ALTER DEFAULT PRIVILEGES FOR ROLE shadhil_owner IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO shadhil_seed;
+ALTER DEFAULT PRIVILEGES FOR ROLE shadhil_owner IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO shadhil_test;
+ALTER DEFAULT PRIVILEGES FOR ROLE shadhil_owner IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO shadhil_test;
 
 -- W3. Ownership walk. `REASSIGN OWNED BY shadhil TO shadhil_owner` aborts because shadhil
 -- owns the plpgsql extension ("objects required by the database system"), and it is
