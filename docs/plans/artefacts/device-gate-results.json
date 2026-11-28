@@ -1,5 +1,5 @@
 {
-  "takenAt": "2026-11-28T19:13:31.388Z",
+  "takenAt": "2026-11-28T20:13:05.771Z",
   "rows": [
     {
       "row": "android-13-midrange (emulated Chromium, Pixel-class viewport, fake camera)",
@@ -80,10 +80,37 @@
         "Seek on the phone was not exercised; left null rather than guessed."
       ],
       "source": "measured 2026-11-26T22:56:00Z on a physical handset over LAN HTTP; preserved through the 2026-11-28 emulated re-run, which cannot launch WebKit here"
+    },
+    {
+      "row": "iphone-safari-live (physical handset, iOS 18.7 Safari, production build, local capture)",
+      "emulation": {
+        "emulated": false,
+        "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "route": "private browsing, secure context, camera and mic allowed",
+        "account": "engineer-demo@shadhilbuilders.in (ENGINEER; only this role captures, and only on villas assigned to it)"
+      },
+      "metrics": {
+        "recordStartMs": null,
+        "uploadMs": null,
+        "playbackMs": null,
+        "clipBytes": 4508791,
+        "clipSeconds": 21.33,
+        "seekLanded": null,
+        "playsInline": true
+      },
+      "notes": [
+        "Client timings were not read on this run: the handset went straight to the record/replay check, so recordStartMs, uploadMs and playbackMs are null rather than guessed.",
+        "Server-side proof behind the nulls: ProgressPhoto cmx0uksiz004ohau8cowzvpp2, unit D-101, kind VIDEO, mimeType video/mp4, sizeBytes 4508791, durationMs 21333, hasAudio true, poster generated, created by engineer-demo@shadhilbuilders.in at 2026-11-28T20:13:05Z. On-disk bytes match the row exactly (4508791).",
+        "Container and codecs read from the stored file: ftyp iso5/isom/hlsf, h264 720x1280 portrait, aac audio, 21.37 s, 1.69 Mbps, moov ahead of mdat.",
+        "Plays inline, no download prompt: GET /api/bff/media/<key> answers 200 with content-type video/mp4 and accept-ranges: bytes and no content-disposition header; a range request answers 206 with content-range bytes 100-1099/4508791, which is what makes scrubbing work.",
+        "The handset reported inline playback with no download offer. Whether the scrub visually landed was not separately reported, so seekLanded stays null; the 206 is the server half of that criterion."
+      ],
+      "source": "measured 2026-11-28T20:13:05Z on a physical handset against a production build (next start) with SITE_VIDEO_CAPTURE=true and MEDIA_STORAGE=local"
     }
   ],
   "notes": [
     "emulated rows re-measured against a production build (next start, not the dev server): 5 passed, 1 skipped, 2.4 min",
-    "the iphone-safari row is the 2026-11-26 physical-handset measurement, carried forward unchanged"
+    "iphone-safari (2026-11-26) keeps its client timings; iphone-safari-live (2026-11-28) is the newer handset run and carries server-verified facts instead, because no timing readout was taken",
+    "the two iphone rows are different runs on a physical handset; neither replaces the other"
   ]
 }

@@ -183,3 +183,55 @@ the previous section still says what each one has to show.
 
 `SITE_VIDEO_CAPTURE=true` has to be on all three servers, and the Playwright `webServer` block
 reuses a server already listening on :3000 rather than starting its own.
+
+## Handset run, 2026-11-28 20:13Z
+
+The iPhone row was run for real on the production build, from private browsing, signed in as an
+ENGINEER. What the handset reported: the clip played inline and nothing offered a download.
+
+What the server recorded, independent of the handset:
+
+| fact                   | value                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| ProgressPhoto          | `cmx0uksiz004ohau8cowzvpp2`, unit D-101, `kind VIDEO`                                                       |
+| mime / size / duration | `video/mp4`, 4,508,791 B, 21,333 ms, `hasAudio` true                                                        |
+| poster                 | generated, `posterKey` set                                                                                  |
+| creator                | `engineer-demo@shadhilbuilders.in` at `2026-11-28T20:13:05Z`                                                |
+| container              | `ftyp iso5/isom/hlsf`, `moov` ahead of `mdat`                                                               |
+| streams                | h264 720x1280 portrait, aac, 21.37 s, 1.69 Mbps                                                             |
+| served                 | `GET /api/bff/media/<key>` 200, `content-type: video/mp4`, `accept-ranges: bytes`, no `content-disposition` |
+| seek                   | range request answered `206`, `content-range: bytes 100-1099/4508791`                                       |
+
+No client timings were read on this run, so `recordStartMs`, `uploadMs` and `playbackMs` are null in
+`artefacts/device-gate-results.json` rather than guessed. The row is
+`iphone-safari-live`; the 2026-11-26 row keeps its own timings.
+
+### Why three handset attempts failed first, and what was actually wrong
+
+The route was never the app. In order:
+
+1. `ERR_NAME_NOT_RESOLVED` on the tailnet name: Tailscale was not up on the phone, so MagicDNS had
+   nothing to answer with.
+2. `SSL protocol error` and then `site can't be reached`: the working recipe is the Windows-hosted
+   proxy at `C:\Users\paalan\tsprox\proxy.js`. Rebuilding the same thing as a WSL proxy behind
+   `netsh portproxy` put the portproxy on `192.168.0.107:8443`, so the Windows proxy could not bind,
+   and the phone's symptom changed with whichever listener happened to be alive. The recipe is in the
+   skill at `references/mobile-phone-testing-tailscale.md`; use it instead of rebuilding it.
+3. `site can't be reached` after that: Safari had cached the failed lookup and a redirect for that
+   origin. Private browsing cleared it and the same URL worked immediately.
+
+### Two real defects the handset run exposed
+
+Both were in the demo seed, not in the capture feature, and both block any phone test on a fresh
+checkout:
+
+1. `pnpm db:setup-demo-user` created the demo team and linked it to the project, but added **no
+   `TeamMember` rows**. Every team-scoped read on the site page therefore answered 403 with "You are
+   not on this project's team", the OWNER included. That is the permission error the owner saw.
+2. The demo org had no ENGINEER at all. Only ENGINEER captures (`canCaptureSitePhotos`), and an
+   ENGINEER acts only on villas where `assignedEngineerId` is their own user id, so the demo villa
+   returned 404 for a new engineer until the villa was assigned.
+
+Local repair used here (both rows and assignments now exist in the local database):
+`TeamMember` rows for the demo owner and a new `engineer-demo@shadhilbuilders.in` (password
+`engineer123`), and `assignedEngineerId` on all five demo villas set to that engineer.
