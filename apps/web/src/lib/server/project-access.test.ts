@@ -40,14 +40,16 @@ describe('decideProjectAccess', () => {
       expect(decideProjectAccess(notStaffed, identity('MANAGER'))).toBe('show-notice');
     });
 
-    it('shows the notice to an ENGINEER whose team-scoped RLS hid the row', () => {
-      // project_select_team_member makes this indistinguishable from a missing
-      // project, so the engineer gets the notice rather than "does not exist".
-      expect(decideProjectAccess(hidden, identity('ENGINEER'))).toBe('show-notice');
+    it('sends an ENGINEER miss to the guard so it answers 404, not a 200 body', () => {
+      // project_select_team_member makes a hidden project indistinguishable from a
+      // missing one, so no role can say which it is. The 404 comes from the org
+      // layout (the last place a status can be set) and the root not-found page
+      // explains both reasons.
+      expect(decideProjectAccess(hidden, identity('ENGINEER'))).toBe('pass-to-guard');
     });
   });
 
-  describe('protects= roles that can see the whole org still get a real 404', () => {
+  describe('protects= every unresolved project still answers 404', () => {
     it('hands an unresolved project to the guard for an OWNER', () => {
       expect(decideProjectAccess(hidden, identity('OWNER'))).toBe('pass-to-guard');
     });
