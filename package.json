@@ -23,6 +23,8 @@
     "db:migrate": "pnpm --filter @shadhil/database migrate",
     "db:seed": "pnpm --filter @shadhil/database seed",
     "db:setup-demo-user": "pnpm --filter @shadhil/database setup-demo-user",
+    "db:tenant-tokens": "pnpm --filter @shadhil/database tenant-tokens",
+    "db:tenant-tokens:generate": "pnpm --filter @shadhil/database tenant-tokens:generate",
     "db:test:reset": "pnpm --filter @shadhil/database test:db:reset",
     "db:studio": "pnpm --filter @shadhil/database studio",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,css,md,mdx}\" --cache",

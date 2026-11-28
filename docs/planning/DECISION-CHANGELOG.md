@@ -2091,3 +2091,68 @@ faithful as the roles it creates.
 Rollback is `scripts/prod/owner-rollback.sql`, rehearsed end to end against a restore of the
 production dump, and it restores table privileges exactly because the cutover recorded them
 before touching anything.
+
+## Round 72: a forged tenant id reads nothing without that tenant's token
+
+Every one of the 128 policies compared rows to `app.user_org_id`, a GUC the caller sets. The
+pooled credential was therefore the whole boundary: anything holding the connection string
+could name any tenant. Measured as `shadhil_app` that day:
+
+    no GUCs                                    0 leads
+    forged app.user_org_id = Builders org     31
+    forged = Test org                        158
+    forged = Demo org                         66
+
+`withRlsContext` now also sets `app.tenant_token`, and `app_org_id()` returns the org only
+when that token matches the `TenantKey` row for it. Same probes after the change: 0, 0, 0, and
+66 for the demo org when its own token is presented. The forgery is not detected, it simply
+matches no rows, which is the property that survives a caller who is trying.
+
+Policies call `(SELECT app_org_id())` rather than the bare function. The uncorrelated scalar
+subquery is an InitPlan evaluated once; the inline form is evaluated per row. 22 ms against
+153 ms on a 500k-row scan, which is what made rewriting 128 policy bodies affordable rather
+than a performance regression.
+
+Three things only a real database showed:
+
+1. Signup stopped being able to create an organisation. Prisma's `INSERT ... RETURNING` is
+   judged by the SELECT policy, and a tenant that does not exist cannot have a token. The
+   suite had been papering over this by asserting the new org's id in `app.user_org_id`
+   before creating it, which is the hole itself. `app_create_tenant()` writes the
+   organisation and its token together and refuses one that already exists, so a leaked app
+   credential can create a new empty tenant and cannot mint itself into an existing one.
+
+2. `TenantKey` must not be FORCEd. Migrations run as `shadhil_owner`, deliberately not a
+   member of `shadhil_rls`, so a freshly migrated SECURITY DEFINER helper lands owned by a
+   role that cannot see a forced table: `app_org_id()` returns NULL and the product is empty
+   until someone remembers an out-of-band `rls-post-migrate.sql`. Enabled and not forced keeps
+   `shadhil_app` out and the platform's own functions in, and removes deploy ordering as a
+   failure mode. `rls-force.test.ts` carries the exemption by name and fails if the list stops
+   describing reality.
+
+3. The test harness mint raced itself. Two contexts for the same new organisation both missed
+   the cache, both inserted, and the loser's unique violation aborted a cron pass mid-flight.
+   Get-or-create re-reads on P2002. The sentinel for an unknown org is deliberately not cached,
+   because a suite can resolve a token before its fixture creates the org.
+
+Production, 2026-11-28: three migrations applied inside the api container
+(`20261128160000_tenant_tokens`, `...161000_tenant_create_function`,
+`...162000_tenantkey_owner_exempt`), then the deploy reconciles the table from `TENANT_TOKENS`
+in the same window. The gap was five seconds, measured from the deploy log, and it is the
+window where every page is empty. `provision-tenant-tokens.ts` is the runbook: reconcile by
+default, `--generate` to mint for organisations that have none, refusal on conflict.
+
+Verified in production after the deploy: 2 organisations, 2 token rows, 0 policies still
+reading the raw GUC, and a probe as `shadhil_app` with a forged org returning 0 leads both
+with a wrong token and with none. The product's own health and login pages returned 200.
+
+The same day, the e2e job taught the more expensive lesson. It runs `NODE_ENV=production` and
+set no tokens, so the API it started refused every tenant query: CI sat in Playwright for 48
+minutes before I cancelled it, against a normal 12. A missing token does not fail fast, it
+times out once per spec. The job now mints its own line after the seed and exits non-zero if
+the reconciler prints nothing.
+
+Still open by design: this moves the secret from the connection string to the application
+environment, so a leaked application environment still forges. A login per tenant is the only
+shape that closes that, and it stays unbuilt for the connection arithmetic reason already
+recorded in `TENANT-IDENTITY.md`.

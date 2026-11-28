@@ -137,6 +137,15 @@ connection arithmetic reason recorded above.
 - Every deployed API must carry a token for every organisation it serves, cron included.
   Without one, `app_org_id()` is NULL and that tenant's pages are empty rather than wrong,
   which is the failure mode to watch for in logs if `TENANT_TOKENS` is ever forgotten.
+- Local development: `pnpm db:tenant-tokens:generate` after seeding, then paste the line into
+  the root `.env`. A local API without one starts and then refuses every tenant query with
+  `resolveTenantToken: no tenant token for organisation`, which is loud, and it is still a
+  blank screen the first time it happens. `.env.example` documents both scripts.
+- CI: the e2e job seeds three organisations with generated ids, so it mints its own line after
+  the seed and exports it into `$GITHUB_ENV` before starting the servers. Hardcoding pairs
+  would rot; omitting the step made the job grind through Playwright timeouts for 48 minutes
+  instead of failing fast, which is why the step now exits non-zero when the reconciler prints
+  no line.
 
 ## What this page does not decide
 

@@ -32,11 +32,16 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../src/generated/prisma/client.js';
 
-const url = process.env['SEED_DATABASE_URL'] ?? process.env['TEST_DIRECT_DATABASE_URL'] ?? '';
+const url =
+  process.env['SEED_DATABASE_URL'] ??
+  process.env['TEST_DIRECT_DATABASE_URL'] ??
+  process.env['DIRECT_DATABASE_URL'] ??
+  '';
 
 if (url === '') {
   console.error(
-    'provision-tenant-tokens: set SEED_DATABASE_URL (a role that can write "TenantKey").',
+    'provision-tenant-tokens: set SEED_DATABASE_URL (a role that can write "TenantKey"), ' +
+      'or DIRECT_DATABASE_URL for a local run where that role is the bootstrap superuser.',
   );
   process.exit(1);
 }
@@ -118,6 +123,20 @@ async function main(): Promise<void> {
 
   // --generate: the only mode that enumerates, because it is the only mode that has to.
   const orgs = await prisma.organization.findMany({ select: { id: true, name: true } });
+
+  // Enumerating needs a bypass credential: `Organization` is FORCEd, so a non-bypass owner
+  // sees zero rows and would sail through this loop reporting nothing to do. Refusing here is
+  // the difference between "every tenant is covered" and "I could not see the tenants".
+  if (orgs.length === 0) {
+    console.error(
+      'provision-tenant-tokens: enumerated 0 organisations. That is a credential problem, ' +
+        'not an empty database: "Organization" is FORCE ROW LEVEL SECURITY, so this script ' +
+        'needs a role with BYPASSRLS. Point SEED_DATABASE_URL at the seed role, or use the ' +
+        'bootstrap superuser locally.',
+    );
+    process.exit(1);
+  }
+
   const known = new Set(orgs.map((o) => o.id));
 
   const unknown = [...fromEnv.keys()].filter((id) => !known.has(id));

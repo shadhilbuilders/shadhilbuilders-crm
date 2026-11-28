@@ -163,10 +163,22 @@ export async function resolveTenantToken(
     if (typeof value === 'string' && value !== '') return value;
   }
 
+  // Under test the DATABASE is the authority, not the environment. A developer's `.env`
+  // carries tokens for their local database, and the suite runs against `shadhil_crm_test`,
+  // where the same organisation id has a different row. Reading the environment first made
+  // every seeded-org write fail with `42501 new row violates row-level security policy`,
+  // because app_org_id() compared the local token to the test row and got nothing.
+  if (process.env['NODE_ENV'] === 'test') {
+    const fromHarness = await fromTestHarness(organizationId);
+    if (fromHarness !== undefined && fromHarness !== SENTINEL_TENANT_TOKEN) return fromHarness;
+  }
+
   const fromEnvironment = fromEnv(organizationId);
   if (fromEnvironment !== undefined) return fromEnvironment;
 
   if (process.env['NODE_ENV'] === 'test') {
+    // Second look, cache-only in practice: the sentinel is never cached, so a hit here means
+    // the organisation appeared between the two calls.
     const fromHarness = await fromTestHarness(organizationId);
     if (fromHarness !== undefined) return fromHarness;
   }
