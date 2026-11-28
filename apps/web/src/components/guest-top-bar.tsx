@@ -31,7 +31,7 @@ import Image from 'next/image';
 import { ThemeToggle } from '@/components/theme-toggle';
 import Link from 'next/link';
 
-export function GuestTopBar() {
+export function GuestTopBar({ trailing }: { trailing?: React.ReactNode } = {}) {
   return (
     <header
       data-qa="guest-topbar"
@@ -78,7 +78,13 @@ export function GuestTopBar() {
             />
           </Link>
         </div>
-        <ThemeToggle />
+        <div className="flex shrink-0 items-center gap-2">
+          <ThemeToggle />
+          {/* Optional slot for surfaces that have no app shell but still need to
+              offer the account menu (the 404 page: sign out from a dead end).
+              Guest-only pages pass nothing, so the bar is unchanged there. */}
+          {trailing}
+        </div>
       </div>
     </header>
   );

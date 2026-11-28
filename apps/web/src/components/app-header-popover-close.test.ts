@@ -21,7 +21,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync('src/components/app-header.tsx', 'utf8');
+// 2026-11-28: the account menu moved to its own module (`user-menu.tsx`) so the
+// 404 page could mount it without the app shell. Both files are read here: the
+// bell still lives in AppHeader, the menu does not, and the contract (every
+// popover controlled, every row closes before acting) is unchanged.
+const source =
+  readFileSync('src/components/app-header.tsx', 'utf8') +
+  '\n' +
+  readFileSync('src/components/user-menu.tsx', 'utf8');
 
 /** Source slice from a `data-qa` marker to the end of its opening tag. */
 const openingTagFrom = (qa: string): string => {

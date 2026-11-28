@@ -15,7 +15,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync('src/components/app-header.tsx', 'utf8');
+// 2026-11-28: the menu lives in its own module so the 404 page can mount it too;
+// the contract (both avatar slots, exactly two) is unchanged.
+const source = readFileSync('src/components/user-menu.tsx', 'utf8');
 
 /** The account menu's trigger button, from its opening tag to `</Button>`. */
 function accountMenuButton(): string {
