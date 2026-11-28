@@ -56,6 +56,14 @@ const DEMO_EMAIL = 'demo@shadhilbuilders.in';
 const DEMO_PASSWORD = 'demo123';
 const DEMO_NAME = 'Demo Owner';
 
+// Only ENGINEER captures site video (`canCaptureSitePhotos`), and an ENGINEER acts
+// on villas where `Unit.assignedEngineerId` is its own user id. Without both, the
+// site page on a fresh checkout answers 403/404 for every account: the OWNER can
+// view but never record, and a new engineer owns no villa yet. 2026-11-28.
+const DEMO_ENGINEER_EMAIL = 'engineer-demo@shadhilbuilders.in';
+const DEMO_ENGINEER_PASSWORD = 'engineer123';
+const DEMO_ENGINEER_NAME = 'Demo Engineer';
+
 // ── Demo tenant identity (fixed cuid2 ids, so re-runs stay idempotent) ──────
 const DEMO_ORG_ID = 'j6lic67mwuop8ur7epjylexz';
 const DEMO_ORG_NAME = 'Shadhil Demo';
@@ -147,6 +155,44 @@ async function main() {
     },
   });
 
+  // ── 2b. The demo engineer: the only role that can capture site video ─────
+  //
+  // Created here rather than in the team block because the units in section 3
+  // need its id for `assignedEngineerId`.
+  const demoEngineer = await prisma.user.upsert({
+    where: {
+      email_organizationId: { email: DEMO_ENGINEER_EMAIL, organizationId: demoOrg.id },
+    },
+    update: {
+      name: DEMO_ENGINEER_NAME,
+      role: 'ENGINEER',
+      organizationId: demoOrg.id,
+      mustChangePassword: false,
+    },
+    create: {
+      email: DEMO_ENGINEER_EMAIL,
+      name: DEMO_ENGINEER_NAME,
+      role: 'ENGINEER',
+      organizationId: demoOrg.id,
+      emailVerified: true,
+      mustChangePassword: false,
+    },
+  });
+
+  await prisma.account.upsert({
+    where: {
+      providerId_accountId: { providerId: 'credential', accountId: demoEngineer.id },
+    },
+    update: { password: hash(DEMO_ENGINEER_PASSWORD), issuer: 'local:credential' },
+    create: {
+      accountId: demoEngineer.id,
+      providerId: 'credential',
+      issuer: 'local:credential',
+      userId: demoEngineer.id,
+      password: hash(DEMO_ENGINEER_PASSWORD),
+    },
+  });
+
   // ── 3. Demo team + project + inventory + leads (all inside the demo org) ─
   const demoTteam = await prisma.team.upsert({
     where: { id: DEMO_TEAM_ID },
@@ -180,6 +226,22 @@ async function main() {
       organizationId: demoOrg.id,
     },
   });
+
+  // Team membership is what the site page's team-scoped read checks. The team and
+  // its ProjectTeam link alone leave every account 403: "You are not on this
+  // project's team", OWNER included. 2026-11-28.
+  for (const member of [demoUser, demoEngineer]) {
+    await prisma.teamMember.upsert({
+      where: { userId_teamId: { userId: member.id, teamId: demoTteam.id } },
+      update: {},
+      create: {
+        userId: member.id,
+        teamId: demoTteam.id,
+        organizationId: demoOrg.id,
+        assignedById: demoUser.id,
+      },
+    });
+  }
 
   for (const p of [
     { id: DEMO_PHASE_A, name: 'Phase A' },
@@ -280,6 +342,10 @@ async function main() {
       where: { phaseId_unitNumber: { phaseId: u.phaseId, unitNumber: u.unitNumber } },
       update: {
         plotNumber: u.plotNumber,
+        // An ENGINEER sees only villas assigned to them (404 otherwise), so the
+        // demo engineer has to own the demo inventory for the capture page to
+        // open at all. 2026-11-28.
+        assignedEngineerId: demoEngineer.id,
         bhk: u.bhk,
         facing: u.facing,
         sqft: u.sqft,
@@ -294,6 +360,7 @@ async function main() {
         organizationId: demoOrg.id,
         unitNumber: u.unitNumber,
         plotNumber: u.plotNumber,
+        assignedEngineerId: demoEngineer.id,
         bhk: u.bhk,
         facing: u.facing,
         sqft: u.sqft,
