@@ -241,7 +241,7 @@ export class ProjectsService {
   async findBySlug(
     actor: JwtPayload,
     slug: string,
-  ): Promise<{ id: string; slug: string; name: string } | null> {
+  ): Promise<{ id: string; slug: string; name: string; isMember: boolean } | null> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const row = await tx.project.findFirst({
         where: {
@@ -251,7 +251,24 @@ export class ProjectsService {
         },
         select: { id: true, slug: true, name: true },
       });
-      return row ?? null;
+      if (row === null) return null;
+
+      // "Staffed on this project", NOT "may access it". Admin-class may access
+      // every project in the org, which is exactly why the flag cannot reuse
+      // getAccessibleProjectIds: it would report true for an OWNER who is on
+      // none of the teams and the notice would never appear. The predicate here
+      // is the same one RLS uses for ENGINEER (project_select_team_member):
+      // a ProjectTeam row whose team has a TeamMember row for this user.
+      // 2026-11-28.
+      const staffing = await tx.projectTeam.findFirst({
+        where: {
+          projectId: row.id,
+          organizationId: actor.organizationId,
+          team: { teamMembers: { some: { userId: actor.sub } } },
+        },
+        select: { projectId: true },
+      });
+      return { ...row, isMember: staffing !== null };
     });
   }
 

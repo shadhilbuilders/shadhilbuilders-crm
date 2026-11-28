@@ -106,7 +106,7 @@ export class ProjectsController {
   async bySlug(
     @Req() req: AuthedRequest,
     @Param('slug') slug: string,
-  ): Promise<{ id: string; slug: string; name: string }> {
+  ): Promise<{ id: string; slug: string; name: string; isMember: boolean }> {
     const project = await this.projects.findBySlug(req.user!, slug);
     if (project === null) {
       throw new NotFoundException('Project not found in your organization or not accessible');

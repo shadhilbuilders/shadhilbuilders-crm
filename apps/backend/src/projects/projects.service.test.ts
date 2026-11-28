@@ -88,6 +88,8 @@ function makeTx(overrides: {
   unitCount?: number;
   projectOptionCount?: number;
   projectTeamCount?: number;
+  /** Row returned by projectTeam.findFirst (project staffing check). */
+  staffedOnProject?: Record<string, unknown> | null;
   teamMemberCount?: number;
   findUser?: (args: MockArgs) => Record<string, unknown> | null;
 }): MockTx {
@@ -184,6 +186,8 @@ function makeTx(overrides: {
     },
     projectTeam: {
       count: vi.fn(async () => overrides.projectTeamCount ?? 0),
+      // findBySlug asks whether the actor is staffed on the project.
+      findFirst: vi.fn(async () => overrides.staffedOnProject ?? null),
     },
     teamMember: {
       count: vi.fn(async () => overrides.teamMemberCount ?? 0),
@@ -316,6 +320,63 @@ describe('ProjectsService.list', () => {
     expect(args.skip).toBe(20);
     expect(args.take).toBe(10);
     expect(result.projects).toHaveLength(1);
+  });
+});
+
+describe('ProjectsService.findBySlug', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reports isMember false for a project the actor has no team on', async () => {
+    // Inside one org every project row is readable, so the layout needs this
+    // flag to say "ask an admin to add you" instead of 404ing later. 2026-11-28.
+    txCapture.current = makeTx({
+      projectFindFirst: () => ({
+        id: 'proj-metro',
+        slug: 'shadhil-metro-heights',
+        name: 'Shadhil Metro Heights',
+      }),
+    });
+    const svc = new ProjectsService({ $client: {} } as never);
+    const out = await svc.findBySlug(telecallerActor, 'shadhil-metro-heights');
+
+    expect(out).toEqual({
+      id: 'proj-metro',
+      slug: 'shadhil-metro-heights',
+      name: 'Shadhil Metro Heights',
+      isMember: false,
+    });
+  });
+
+  it('reports isMember true when the project is in the accessible set', async () => {
+    txCapture.current = makeTx({
+      projectFindFirst: () => ({
+        id: 'proj-metro',
+        slug: 'shadhil-metro-heights',
+        name: 'Shadhil Metro Heights',
+      }),
+    });
+    txCapture.current = makeTx({
+      projectFindFirst: () => ({
+        id: 'proj-metro',
+        slug: 'shadhil-metro-heights',
+        name: 'Shadhil Metro Heights',
+      }),
+      staffedOnProject: { projectId: 'proj-metro' },
+    });
+
+    const svc = new ProjectsService({ $client: {} } as never);
+    const out = await svc.findBySlug(telecallerActor, 'shadhil-metro-heights');
+
+    expect(out?.isMember).toBe(true);
+  });
+
+  it('returns null when the slug does not resolve in the org', async () => {
+    txCapture.current = makeTx({ projectFindFirst: () => null });
+    const svc = new ProjectsService({ $client: {} } as never);
+
+    expect(await svc.findBySlug(telecallerActor, 'nope')).toBeNull();
   });
 });
 

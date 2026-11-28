@@ -36,7 +36,25 @@ import { classifyBackendFailure, type TenantFailure } from '@/lib/tenant-failure
 /** Shape of GET /organizations/by-slug/:slug. */
 export type OrgLookup = { id: string; name: string; slug: string };
 /** Shape of GET /organizations/projects/by-slug/:slug. */
-export type ProjectLookup = { id: string; slug: string; name: string };
+export type ProjectLookup = {
+  id: string;
+  slug: string;
+  name: string;
+  /**
+   * May this actor work in this project? False when the project exists in their
+   * org but they are on none of its teams. The project layout turns that into a
+   * "ask an admin to add you" screen instead of letting every page inside 403.
+   */
+  isMember: boolean;
+};
+
+/** Who the current request is signed in as, read from the Session row. */
+export type SessionIdentity = {
+  userId: string;
+  role: string;
+  organizationId: string;
+  email: string;
+};
 
 /** A resolved tenant, or the precise reason it could not be resolved. */
 export type TenantResult<T> = { ok: true; data: T } | { ok: false; failure: TenantFailure };
@@ -144,6 +162,52 @@ async function backendGet<T>(path: string): Promise<TenantResult<T>> {
     return { ok: false, failure: classifyBackendFailure(upstream.status, null) };
   }
 }
+
+/**
+ * Who is signed in, for layout decisions that do not need a backend call.
+ *
+ * The org layout compares this against the slug's owning organization: a signed
+ * in user on another tenant's URL is not a member, and "ask an admin" is not the
+ * right answer for them (they cannot be added to someone else's workspace by a
+ * request to the same org). They are sent back out to sign in instead.
+ *
+ * Null means no usable session: the caller lets `requireTenant` turn that into
+ * the usual redirect to /login.
+ */
+export const getSessionIdentity = cache(
+  async function getSessionIdentity(): Promise<SessionIdentity | null> {
+    const cookieStore = await cookies();
+    const cookieValue = readSessionCookie(cookieStore)?.value ?? null;
+    if (cookieValue === null) return null;
+
+    let sessionToken: string;
+    try {
+      const decoded = decodeURIComponent(cookieValue);
+      sessionToken = decoded.split('.')[0] ?? '';
+    } catch {
+      sessionToken = cookieValue.split('.')[0] ?? '';
+    }
+    if (sessionToken.length === 0) return null;
+
+    const session = await prisma.session.findFirst({
+      where: { token: sessionToken },
+      select: {
+        expiresAt: true,
+        user: {
+          select: { id: true, role: true, organizationId: true, email: true },
+        },
+      },
+    });
+    if (session === null || session.expiresAt.getTime() <= Date.now()) return null;
+
+    return {
+      userId: session.user.id,
+      role: session.user.role,
+      organizationId: session.user.organizationId,
+      email: session.user.email,
+    };
+  },
+);
 
 /**
  * Resolve an organization by slug (the `[orgSlug]` URL segment). Cached per

@@ -1,7 +1,8 @@
 import { OrganizationProvider, type OrgContextValue } from '@/lib/tenant-context';
-import { getOrganizationBySlug } from '@/lib/server/tenant';
+import { getOrganizationBySlug, getSessionIdentity } from '@/lib/server/tenant';
 import { requireTenant } from '@/lib/server/tenant-guard';
 import { AuthenticatedShell } from '@/components/authenticated-shell';
+import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,11 +28,26 @@ export const dynamic = 'force-dynamic';
 export default async function OrgLayout({ children, params }: LayoutProps<'/[orgSlug]'>) {
   const { orgSlug } = await params;
 
-  const organization = requireTenant(
-    await getOrganizationBySlug(orgSlug),
-    `/${orgSlug}`,
-    'your workspace',
-  );
+  // A signed-in user opening another organization's URL is not a member of it,
+  // and no admin of that org can add them; "ask an admin" is the wrong answer
+  // there. RLS makes the lookup fail, so the failure IS the membership answer:
+  // session present but no tenant means "not yours" or "does not exist", and
+  // either way sign-in is the honest destination. proxy.ts bounces a session
+  // cookie on /login back into the app, so this lands them in their own
+  // workspace instead of looping. 2026-11-28.
+  const [identity, orgResult] = await Promise.all([
+    getSessionIdentity(),
+    getOrganizationBySlug(orgSlug),
+  ]);
+
+  if (!orgResult.ok && identity !== null) {
+    const kind = orgResult.failure.kind;
+    if (kind === 'forbidden' || kind === 'not-found') {
+      redirect('/login');
+    }
+  }
+
+  const organization = requireTenant(orgResult, `/${orgSlug}`, 'your workspace');
 
   const org: OrgContextValue = {
     id: organization.id,

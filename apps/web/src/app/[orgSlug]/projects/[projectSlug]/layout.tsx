@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 
 import { DOCUMENT_TITLE_SUFFIX } from '@/lib/document-title';
-import { getProjectBySlug } from '@/lib/server/tenant';
+import { decideProjectAccess } from '@/lib/server/project-access';
+import { getProjectBySlug, getSessionIdentity } from '@/lib/server/tenant';
 import { requireTenant } from '@/lib/server/tenant-guard';
 import { ProjectProvider, type ProjectContextValue } from '@/lib/tenant-context';
+
+import { ProjectNotAMember } from './project-not-a-member';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,8 +54,23 @@ export default async function ProjectLayout({
 }: LayoutProps<'/[orgSlug]/projects/[projectSlug]'>) {
   const { projectSlug, orgSlug } = await params;
 
+  const projectResult = await getProjectBySlug(projectSlug);
+  const decision = decideProjectAccess(projectResult, await getSessionIdentity());
+
+  // Org member, but not on this project's teams (or, for a team-scoped role, a
+  // project RLS will not confirm). Say so once, here, instead of letting each
+  // page inside answer with its own 403. 2026-11-28.
+  if (decision === 'show-notice') {
+    return (
+      <ProjectNotAMember
+        projectName={projectResult.ok ? projectResult.data.name : null}
+        orgSlug={orgSlug}
+      />
+    );
+  }
+
   const project = requireTenant(
-    await getProjectBySlug(projectSlug),
+    projectResult,
     // `params` carries ancestor segments (Next docs: "from the root segment
     // down to that layout"), so orgSlug is available here.
     `/${orgSlug}/projects/${projectSlug}`,
