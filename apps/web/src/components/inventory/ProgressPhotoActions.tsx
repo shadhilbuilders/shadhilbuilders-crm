@@ -34,6 +34,12 @@ export function ProgressPhotoActions({ photo, unitId }: { photo: TimelinePhoto; 
   const [confirming, setConfirming] = useState(false);
   const remove = useDeletePhoto(unitId);
 
+  // The row decides the noun. A site clip was labelled "Delete photo" all the
+  // way through the confirm, so the one screen that exists to make someone stop
+  // and read was telling them they were removing a still. `kind` is absent on
+  // older rows, and those are all photos.
+  const noun = photo.kind === 'VIDEO' ? 'video' : 'photo';
+
   // The server answers whether this session may act on this row; a buyer gets
   // false on every row.
   if (photo.canMutate !== true) return null;
@@ -49,7 +55,7 @@ export function ProgressPhotoActions({ photo, unitId }: { photo: TimelinePhoto; 
             variant="ghost"
             size="sm"
             className="size-11 shrink-0 pointer-fine:size-9"
-            aria-label={`Actions for the photo from ${new Date(photo.takenAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+            aria-label={`Actions for the ${noun} from ${new Date(photo.takenAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
             data-qa={`progress-photo-menu-${photo.id}`}
           >
             <LuEllipsisVertical className="size-5" aria-hidden="true" />
@@ -74,7 +80,7 @@ export function ProgressPhotoActions({ photo, unitId }: { photo: TimelinePhoto; 
                 className="flex items-center gap-2"
                 data-qa={`progress-photo-delete-${photo.id}`}
               >
-                <LuTrash2 className="size-4" aria-hidden="true" /> Delete photo
+                <LuTrash2 className="size-4" aria-hidden="true" /> Delete {noun}
               </span>
             ),
             variant: 'destructive',
@@ -101,24 +107,23 @@ export function ProgressPhotoActions({ photo, unitId }: { photo: TimelinePhoto; 
         }}
         trigger={null}
         header={{
-          title: 'Delete this photo?',
+          title: `Delete this ${noun}?`,
           // Says what is permanent and what the buyer sees, because a buyer may
-          // already have seen this photo in their portal.
-          description:
-            'The photo is removed for everyone, including the customer portal, and cannot be recovered. This cannot be undone.',
+          // already have seen this row in their portal.
+          description: `The ${noun} is removed for everyone, including the customer portal, and cannot be recovered. This cannot be undone.`,
         }}
         cancelButtonText="Cancel"
-        confirmButtonText={remove.isPending ? 'Deleting...' : 'Delete photo'}
+        confirmButtonText={remove.isPending ? 'Deleting...' : `Delete ${noun}`}
         confirmButtonProps={{ variant: 'destructive', disabled: remove.isPending }}
         onConfirm={() =>
           remove.mutate(photo.id, {
             onSuccess: () => {
               setConfirming(false);
-              toast.success('Photo deleted');
+              toast.success(noun === 'video' ? 'Video deleted' : 'Photo deleted');
             },
             onError: (error: unknown) => {
               setConfirming(false);
-              toast.error(error instanceof Error ? error.message : 'Could not delete the photo');
+              toast.error(error instanceof Error ? error.message : `Could not delete the ${noun}`);
             },
           })
         }

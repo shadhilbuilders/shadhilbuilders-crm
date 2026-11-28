@@ -232,6 +232,28 @@ describe('ProgressPhotoActions behaviour', () => {
     expect(document.body.textContent).toContain('customer portal');
   });
 
+  it('protects= a video row is called a video in the menu and in the confirm', () => {
+    // The confirm is the last thing between a tap and a deleted clip, and it used
+    // to call every row a photo. 2026-11-28.
+    mount(photo({ canMutate: true, kind: 'VIDEO', filename: 'clip.mp4' }));
+    openMenu();
+    expect(document.body.textContent).toContain('Delete video');
+    expect(document.body.textContent).not.toContain('Delete photo');
+
+    clickQa('progress-photo-delete-photo-1');
+    expect(document.body.textContent).toContain('Delete this video?');
+    expect(document.body.textContent).toContain('The video is removed for everyone');
+    expect(mocks.deletePhoto).not.toHaveBeenCalled();
+  });
+
+  it('protects= a photo row keeps the photo wording', () => {
+    mount(photo({ canMutate: true, kind: 'PHOTO' }));
+    openMenu();
+    expect(document.body.textContent).toContain('Delete photo');
+    clickQa('progress-photo-delete-photo-1');
+    expect(document.body.textContent).toContain('Delete this photo?');
+  });
+
   it('fails_when= a server denial is swallowed (the message must surface)', async () => {
     mocks.updatePhoto.mockImplementation(
       (_v: unknown, opts?: { onError?: (e: unknown) => void }) => {
