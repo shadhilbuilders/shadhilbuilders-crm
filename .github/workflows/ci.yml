@@ -545,6 +545,32 @@ jobs:
       # 10-lead set in src/seed.ts).
       - run: pnpm --filter @shadhil/database seed
       - run: pnpm --filter @shadhil/database setup-demo-user
+      # T-TENANT-TOKEN. Every RLS policy now resolves its organisation through
+      # app_org_id(), which returns NULL unless app.tenant_token matches the row in
+      # TenantKey for that org. The seed above creates three orgs with generated ids,
+      # so the pairs cannot be written into this file; mint them here and export the
+      # line, which the servers started below inherit. Without this the whole suite
+      # runs against an API that sees zero rows, and it does not fail fast - it grinds
+      # through timeouts for 45 minutes (run 46164444417 cancelled at 48 min).
+      #
+      # SEED_DATABASE_URL is the bootstrap superuser on purpose: TenantKey has RLS
+      # enabled (not forced), so the reconciler needs a connection that is not the app
+      # role, exactly like the migration that creates the table.
+      - name: Mint tenant tokens for the seeded organisations
+        env:
+          # The reconciler reads SEED_DATABASE_URL and needs a role that can write
+          # TenantKey. The bootstrap user is the same credential the migration and
+          # the seed use; the app role cannot reach this table at all.
+          SEED_DATABASE_URL: postgresql://shadhil:${{ env.SHADHIL_OWNER_PASSWORD }}@localhost:5432/shadhil_crm?schema=public
+        run: |
+          set -euo pipefail
+          line=$(cd packages/database && pnpm exec tsx scripts/provision-tenant-tokens.ts --generate | grep '^TENANT_TOKENS=' | tail -1)
+          if [ -z "$line" ]; then
+            echo "the reconciler printed no TENANT_TOKENS line; refusing to start the stack without one"
+            exit 1
+          fi
+          echo "minted ${#line} chars of tenant tokens across $(echo "${line#TENANT_TOKENS=}" | tr ',' '\n' | wc -l) organisations"
+          echo "$line" >> "$GITHUB_ENV"
       # Build the workspace so the backend can run, then start both servers in
       # the background and wait for real readiness instead of sleeping.
       - run: pnpm --filter @shadhil/database build
