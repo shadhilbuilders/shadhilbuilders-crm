@@ -47,11 +47,20 @@ docker exec "$CTR" psql -U shadhil -d shadhil_crm -q -c "
   end \$\$;"
 docker cp "$DUMP" "$CTR:/tmp/p.dump" >/dev/null
 docker exec "$CTR" pg_restore -U shadhil -d shadhil_crm --no-owner --role=shadhil /tmp/p.dump >/dev/null 2>&1 || true
-for f in owner-state.sql owner-cutover.sql owner-rollback.sql; do
+for f in owner-state.sql owner-cutover.sql owner-rollback.sql acl-sweep.sql; do
   docker cp "$HERE/$f" "$CTR:/tmp/$f" >/dev/null
 done
 
 fingerprint() { docker exec "$CTR" psql -U shadhil -d shadhil_crm -q -f /tmp/owner-state.sql; }
+
+# The fixture has to be a PRE-cutover database, or the cutover being tested is a no-op and
+# the rehearsal passes while proving nothing. A post-cutover dump also carries ACLs that
+# name roles the fresh container does not have, which surfaces as "permission denied for
+# table" in the first smoke check rather than as the real problem.
+PRE_CUTOVER=$(docker exec "$CTR" psql -U shadhil -d shadhil_crm -tAc \
+  "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and pg_get_userbyid(c.relowner) = 'shadhil'")
+[ "${PRE_CUTOVER:-0}" -gt 0 ] || fail "this dump is already cut over ($PRE_CUTOVER relations on shadhil); rehearse against a pre-cutover dump"
 
 fingerprint > "$SCRATCH/before.txt" 2>&1
 [ "$(grep -c ERROR "$SCRATCH/before.txt" || true)" = "0" ] || fail "fingerprint had errors"
@@ -112,6 +121,21 @@ fi
 docker exec "$CTR" psql -U shadhil_seed -d shadhil_crm -tAc \
   "insert into \"_rehearsal_probe\" values ('b','y')" >/dev/null 2>&1 || fail "seed could not write"
 docker exec "$CTR" psql -U shadhil_owner -d shadhil_crm -q -c 'DROP TABLE "_rehearsal_probe";'
+
+say "acl sweep (moves the record out of public before the rollback reads it)"
+set +e
+docker exec "$CTR" psql -U shadhil -d shadhil_crm -v ON_ERROR_STOP=1 \
+  -f /tmp/acl-sweep.sql > "$SCRATCH/sweep.log" 2>&1
+sweep_rc=$?
+set -e
+grep -E 'NOTICE|ERROR' "$SCRATCH/sweep.log" || true
+[ "$sweep_rc" = "0" ] || fail "acl sweep exited $sweep_rc"
+if docker exec "$CTR" psql -U shadhil -d shadhil_crm -tAc \
+     "select to_regclass('public._owner_split_acl') is null" | grep -q t; then
+  printf 'sweep: public is clean, record moved\n'
+else
+  fail "the ACL record is still in public after the sweep"
+fi
 
 say "rollback"
 set +e

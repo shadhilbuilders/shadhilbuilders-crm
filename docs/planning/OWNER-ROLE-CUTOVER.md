@@ -22,6 +22,24 @@ reporting. It holds SELECT on all 41 tables, granted by `shadhil`. The cutover p
 because `ALTER ... OWNER` keeps grantees, and the rollback restores it explicitly because
 `DROP OWNED BY` would otherwise take it away.
 
+**It carried BYPASSRLS, which this line originally got wrong.** Corrected 2026-11-28: the
+role was created with the attribute, so it read every tenant by default, and nothing had ever
+listed the roles that could cross a tenant. It now has `NOBYPASSRLS` and an explicit EXECUTE
+grant on the 19 DEFINER helpers (without that grant every policy query fails with
+`42501 permission denied for function team_member_exists`, which is what BYPASSRLS had been
+hiding). Measured after the change: 0 rows with no context, 0 rows naming an org without a
+user, 159 rows with a fully forged user context. So the change removes accidental read-all
+and does not provide isolation: the policies trust session GUCs, and any login can set them.
+The role had no live sessions and no reference in the repo, the Coolify envs or root's
+scripts when it was measured.
+
+### The ACL record lives in `shadhil_ops`
+
+`scripts/prod/acl-sweep.sql` moves `_owner_split_acl` out of `public` into `shadhil_ops`,
+which no application role can reach. The record is kept rather than dropped: it is the only
+exact source for the rollback's privilege restore, and `owner-rollback.sql` now refuses to
+run at all when it cannot find it. Rehearsed on 2026-11-28 including the sweep step.
+
 ## What changes
 
     before                                  after

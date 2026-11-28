@@ -128,6 +128,9 @@ SELECT c.relkind::text,
   JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN LATERAL aclexplode(c.relacl) AS x
  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S')
+   -- The record records itself otherwise: it exists in public before the walk, so aclexplode
+   -- captures it, and a later replay tries to GRANT on a table that acl-sweep.sql moved.
+   AND c.relname <> '_owner_split_acl'
  GROUP BY 1, 2, 3;
 
 -- 4. Ownership walk -----------------------------------------------------------

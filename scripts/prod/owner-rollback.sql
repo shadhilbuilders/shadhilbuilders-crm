@@ -131,14 +131,26 @@ DO $$
 DECLARE
   r record;
   missing int;
+  rec text;
 BEGIN
-  IF to_regclass('public._owner_split_acl') IS NULL THEN
-    RAISE NOTICE 'no ACL record found; restoring schema USAGE and function EXECUTE only';
-    RETURN;
+  -- The record lives in shadhil_ops once scripts/prod/acl-sweep.sql has run, and in public
+  -- before that. Both are resolved here rather than assuming, because a rollback that
+  -- silently takes the wrong branch is the failure this whole mechanism exists to prevent.
+  rec := CASE
+           WHEN to_regclass('shadhil_ops._owner_split_acl') IS NOT NULL
+             THEN 'shadhil_ops._owner_split_acl'
+           WHEN to_regclass('public._owner_split_acl') IS NOT NULL
+             THEN 'public._owner_split_acl'
+         END;
+  IF rec IS NULL THEN
+    RAISE EXCEPTION 'no ACL record found: refusing to roll back blind, because a guessed '
+                    're-grant was measured to hand out privileges that never existed';
   END IF;
+  RAISE NOTICE 'replaying ACLs from %', rec;
 
   -- Strip every non-owner grantee from tables and sequences, so the re-grant below lands
   -- on a clean slate instead of layering onto whatever the ownership rewrite left behind.
+  -- (This part reads pg_class directly; only the record table needs the dynamic name.)
   FOR r IN
     SELECT c.relname, c.relkind::text AS kind,
            CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(x.grantee)) END AS grantee
@@ -156,7 +168,9 @@ BEGIN
     );
   END LOOP;
 
-  FOR r IN SELECT relkind, obj, grantee, privs FROM public._owner_split_acl LOOP
+  FOR r IN EXECUTE format(
+    'SELECT relkind, obj, grantee, privs FROM %s WHERE obj <> %L', rec, '_owner_split_acl'
+  ) LOOP
     EXECUTE format(
       'GRANT %s ON %s public.%I TO %s',
       array_to_string(r.privs, ', '),
@@ -169,25 +183,21 @@ BEGIN
   -- Verify against the record, not against a guess about what the app should hold. One
   -- table in production deliberately has no app grant at all, so "every table is granted"
   -- is the wrong assertion and it fires on a rollback that is perfectly correct.
-  SELECT count(*) INTO missing
-    FROM public._owner_split_acl a
-   WHERE a.grantee = 'shadhil_app'
-     AND 'SELECT' = ANY (a.privs)
-     AND NOT EXISTS (
-       SELECT 1
-         FROM pg_class c
-         JOIN pg_namespace n ON n.oid = c.relnamespace
-         CROSS JOIN LATERAL aclexplode(c.relacl) AS x
-        WHERE n.nspname = 'public'
-          AND c.relname = a.obj
-          AND x.grantee = 'shadhil_app'::regrole
-          AND x.privilege_type = 'SELECT'
-     );
+  EXECUTE format(
+    'SELECT count(*) FROM %s a ' ||
+    'WHERE a.grantee = %L AND %L = ANY (a.privs) AND NOT EXISTS (' ||
+    '  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ' ||
+    '  CROSS JOIN LATERAL aclexplode(c.relacl) AS x ' ||
+    '   WHERE n.nspname = %L AND c.relname = a.obj ' ||
+    '     AND x.grantee = %L::regrole AND x.privilege_type = %L)',
+    rec, 'shadhil_app', 'SELECT', 'public', 'shadhil_app', 'SELECT'
+  ) INTO missing;
   IF missing > 0 THEN
     RAISE EXCEPTION 'rollback lost the app SELECT grant on % object(s) that had it', missing;
   END IF;
 
-  DROP TABLE public._owner_split_acl;
+  -- The record is kept deliberately: it is the rollback's evidence for any future attempt.
+  RAISE NOTICE 'rollback complete; the ACL record stays in % as evidence', rec;
 END
 $$;
 
