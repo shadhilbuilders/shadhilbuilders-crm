@@ -56,12 +56,20 @@ const PUBLIC_PATHS = [
 export default function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
 
+  // The pathname as a request header, for the org layout (2026-11-28). The
+  // project lookup has to run above the segment's loading boundary to produce a
+  // real 404 status, and a layout only receives its own segment, so this is how
+  // the org layout learns which project the URL names. Set on every pass-through
+  // so nothing downstream has to special-case it.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-pathname', pathname);
+
   if (PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
     // Signed-in user hitting /login → send them to the app.
     if (pathname === '/login' && hasSessionCookie(request.cookies)) {
       return NextResponse.redirect(new URL('/', request.url));
     }
-    return NextResponse.next();
+    return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
   if (!hasSessionCookie(request.cookies)) {
@@ -75,7 +83,7 @@ export default function proxy(request: NextRequest): NextResponse {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {

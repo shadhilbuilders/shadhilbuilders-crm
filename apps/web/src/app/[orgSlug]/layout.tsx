@@ -1,8 +1,12 @@
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+
 import { OrganizationProvider, type OrgContextValue } from '@/lib/tenant-context';
-import { getOrganizationBySlug, getSessionIdentity } from '@/lib/server/tenant';
+import { decideProjectAccess } from '@/lib/server/project-access';
+import { projectSlugFromPath } from '@/lib/server/project-path';
+import { getOrganizationBySlug, getProjectBySlug, getSessionIdentity } from '@/lib/server/tenant';
 import { requireTenant } from '@/lib/server/tenant-guard';
 import { AuthenticatedShell } from '@/components/authenticated-shell';
-import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +52,24 @@ export default async function OrgLayout({ children, params }: LayoutProps<'/[org
   }
 
   const organization = requireTenant(orgResult, `/${orgSlug}`, 'your workspace');
+
+  // Project routes resolve their project HERE, one level above the segment that
+  // streams. `notFound()` inside the project layout cannot set the status: by
+  // then `/[orgSlug]/loading.tsx` has flushed 200 + shell, so a missing project
+  // arrived as "Page not found" with a 200, which crawlers and uptime checks read
+  // as a working page. This layout runs before that boundary, so the same
+  // decision produces a real 404. `getProjectBySlug` is request-cached, so the
+  // project layout's own call is free. 2026-11-28.
+  const projectSlug = projectSlugFromPath((await headers()).get('x-pathname') ?? '');
+  if (projectSlug !== null) {
+    const projectResult = await getProjectBySlug(projectSlug);
+    // `show-notice` is handled by the project layout, which is the only place
+    // that can render inside the shell; only the 404/redirect/outage branch is
+    // the guard's business.
+    if (decideProjectAccess(projectResult, identity) === 'pass-to-guard') {
+      requireTenant(projectResult, `/${orgSlug}/projects/${projectSlug}`, 'this project');
+    }
+  }
 
   const org: OrgContextValue = {
     id: organization.id,
