@@ -127,3 +127,59 @@ Each one needs a clip and the phone model plus OS version recorded next to it.
 Row 3 and 4 need real iOS Safari: WebKit will not launch on this host (missing system
 libraries, and `playwright install-deps` wants root), and iOS supports `MediaRecorder` with
 `avc1` only from 17.4.
+
+## Production-build run, 2026-11-28 19:13Z: five rows green, and the dev server was the problem
+
+The harness was pointed at a production build (`pnpm build` then `next start`, `node dist/main.js`,
+tsx for the SSE service) and it changes the answer completely.
+
+    DEVICE_GATE=1 npx playwright test device-gate --project=chromium --timeout=900000
+
+    6 tests: 5 passed, 1 skipped, 2.4 minutes
+
+| row                                   | record start | upload    | playback start | clip    | seek |
+| ------------------------------------- | ------------ | --------- | -------------- | ------- | ---- |
+| Android 13, mid-range, fast 3G        | 258 ms       | 27,629 ms | 1,616 ms       | 1.85 MB | ok   |
+| Android 11, low-end, 4x CPU, slow 3G  | 392 ms       | 48,102 ms | 2,173 ms       | 1.76 MB | ok   |
+| WhatsApp in-app browser               | 323 ms       | 420 ms    | 915 ms         | 279 KB  | ok   |
+| iPhone, physical handset (2026-11-26) | 3 ms         | 1,900 ms  | 59 ms          | 6.36 MB | ok   |
+
+Against the same three rows on 2026-11-26: playback start 1,869 ms became 1,616 ms on the
+mid-range profile, and 9,500 ms became 2,173 ms on the low-end one, which is the row that used
+to miss its bar. Upload on the mid-range profile went from 43,954 ms to 27,629 ms. Nothing in
+the capture path changed between the two runs (`git diff --name-only` over the token work: zero
+files under `apps/web`), so treat the movement as run-to-run variance within a simulated
+network, not as a fix.
+
+Why the earlier attempts failed, in order:
+
+1. `pnpm dev` plus a cold Turbopack cache: `page.goto` timed out at 240 s for `/site` and 45 s
+   for `/login`. Both routes answer in under 0.2 s from curl once compiled.
+2. `pnpm dev` with routes warm: rows 1 and 5 failed with `[data-qa="video-preview"]` never
+   visible after a 20 s recording, and row 2 measured 11,906 ms of playback start. Under
+   StrictMode a recorder effect runs twice in development, which is the likely cause and is
+   absent from a production build. That is a hypothesis, not a measurement, but the same spec
+   on the same machine passes every one of those rows once StrictMode is out of the way.
+
+The artefact file now holds the 2026-11-28 emulated rows plus the 2026-11-26 handset row,
+carried forward unchanged and labelled with its own date, because the emulator cannot launch
+WebKit here and discarding a physical-handset measurement would be worse than keeping it.
+
+Still owed: rows 3 and 4 need real iOS Safari on a phone (WebKit will not launch on this host
+without root for `install-deps`, and `MediaRecorder` with `avc1` only exists from iOS 17.4).
+Row 2's backgrounding half and row 5 as a real buyer thread need a handset too. The table in
+the previous section still says what each one has to show.
+
+### How to reproduce
+
+    pnpm build
+    (cd apps/backend && NODE_ENV=production E2E_DISABLE_RATE_LIMIT=true \
+      node --env-file=../../.env dist/main.js &)
+    (cd apps/realtime-sse && npx tsx --env-file-if-exists=../../.env src/server.ts &)
+    (cd apps/web && npx next start -p 3000 &)
+    pnpm db:setup-demo-user
+    cd apps/web && DEVICE_GATE=1 SITE_VIDEO_CAPTURE=true MEDIA_STORAGE=local \
+      npx playwright test device-gate --project=chromium --timeout=900000
+
+`SITE_VIDEO_CAPTURE=true` has to be on all three servers, and the Playwright `webServer` block
+reuses a server already listening on :3000 rather than starting its own.

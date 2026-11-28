@@ -1,5 +1,5 @@
 {
-  "takenAt": "2026-11-26T22:56:00.000Z",
+  "takenAt": "2026-11-28T19:13:31.388Z",
   "rows": [
     {
       "row": "android-13-midrange (emulated Chromium, Pixel-class viewport, fake camera)",
@@ -13,10 +13,10 @@
         }
       },
       "metrics": {
-        "recordStartMs": 314,
-        "uploadMs": 43954,
-        "playbackMs": 1869,
-        "clipBytes": 921009,
+        "recordStartMs": 258,
+        "uploadMs": 27629,
+        "playbackMs": 1616,
+        "clipBytes": 1847808,
         "seekLanded": true,
         "clipSeconds": 20
       },
@@ -30,10 +30,10 @@
         "notes": "backgrounding mid-upload cannot be emulated in headless Chromium"
       },
       "metrics": {
-        "recordStartMs": 524,
-        "uploadMs": 44580,
-        "playbackMs": 9500,
-        "clipBytes": 1343569,
+        "recordStartMs": 392,
+        "uploadMs": 48102,
+        "playbackMs": 2173,
+        "clipBytes": 1760646,
         "seekLanded": true,
         "clipSeconds": 20
       },
@@ -45,10 +45,10 @@
         "ua": "SM-A536B Android 13 WhatsApp/2.24.25.79"
       },
       "metrics": {
-        "recordStartMs": 328,
-        "uploadMs": 494,
-        "playbackMs": 778,
-        "clipBytes": 305090,
+        "recordStartMs": 323,
+        "uploadMs": 420,
+        "playbackMs": 915,
+        "clipBytes": 279451,
         "seekLanded": true,
         "playsInline": true,
         "playbackAdvanced": true
@@ -78,7 +78,12 @@
         "The review panel inside the recorder measured 76 ms on the same handset, mount to loadeddata of the fresh clip. A different span, kept here only so the two are not confused.",
         "Numbers agree with the stored row: ProgressPhoto 2026-11-26 22:52:27Z, durationMs 29935, sizeBytes 6359104, hasAudio true, aac 48 kHz beside h264 720x1280.",
         "Seek on the phone was not exercised; left null rather than guessed."
-      ]
+      ],
+      "source": "measured 2026-11-26T22:56:00Z on a physical handset over LAN HTTP; preserved through the 2026-11-28 emulated re-run, which cannot launch WebKit here"
     }
+  ],
+  "notes": [
+    "emulated rows re-measured against a production build (next start, not the dev server): 5 passed, 1 skipped, 2.4 min",
+    "the iphone-safari row is the 2026-11-26 physical-handset measurement, carried forward unchanged"
   ]
 }
