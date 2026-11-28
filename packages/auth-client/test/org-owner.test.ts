@@ -17,16 +17,19 @@ import { createOrgForSignup, type OrgOwnerHookInput } from '../src/org-owner';
 type MockPrisma = any;
 
 function makePrisma(overrides: Record<string, unknown> = {}) {
+  // T-TENANT-TOKEN (2026-11-28): the org and its tenant token are created by
+  // app_create_tenant(), because `organization.create` cannot RETURN a row that the SELECT
+  // policy cannot see (an org that does not exist yet has no token). The mock records the
+  // SQL call so the test can assert the arguments that reach the function.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose mock
-  const orgCreate = vi.fn().mockImplementation(async (args: any) => ({
-    id: `org-${args.data.slug}`,
-  }));
+  const orgCreate = vi.fn().mockResolvedValue(1);
   const userUpdate = vi.fn().mockResolvedValue({ id: 'user-1' });
   const orgFindUnique = vi.fn().mockResolvedValue(null); // no slug clash by default
   // Spread `organization` after the base so an override like
   // `{ organization: { findUnique } }` doesn't drop `create`.
   const prisma = {
     ...overrides,
+    $executeRawUnsafe: orgCreate,
     organization: {
       create: orgCreate,
       findUnique: orgFindUnique,
@@ -72,15 +75,16 @@ describe('createOrgForSignup (T-ORG-OWNER, Gap A hardening)', () => {
     );
 
     expect(orgId).toBeTruthy();
-    // 1. Org created with the creator as createdBy + a slugified name.
+    // 1. The org AND its tenant token are created in one call, with the creator recorded and
+    // a slugified name. Creating them separately would leave a window where the org exists
+    // and every page for it renders empty.
     expect(orgCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          name: 'Acme Constructions',
-          slug: 'acme-constructions',
-          createdBy: 'user-1',
-        }),
-      }),
+      expect.stringContaining('app_create_tenant'),
+      expect.any(String), // generated org id
+      expect.any(String), // generated tenant token
+      'Acme Constructions',
+      'acme-constructions',
+      'user-1',
     );
     // 2. The creator is promoted to OWNER and bound to the new org.
     expect(userUpdate).toHaveBeenCalledWith({
@@ -119,11 +123,14 @@ describe('createOrgForSignup (T-ORG-OWNER, Gap A hardening)', () => {
     const orgId = await createOrgForSignup(
       hookInput(prisma, { organizationName: 'Acme Constructions' }),
     );
-    expect(orgId).toBe('org-acme-constructions-2');
+    expect(orgId).toBeTruthy();
     expect(orgCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ slug: 'acme-constructions-2' }),
-      }),
+      expect.stringContaining('app_create_tenant'),
+      expect.any(String),
+      expect.any(String),
+      'Acme Constructions',
+      'acme-constructions-2',
+      'user-1',
     );
   });
 });

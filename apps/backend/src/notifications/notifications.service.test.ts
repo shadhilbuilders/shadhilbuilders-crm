@@ -85,9 +85,13 @@ describe('list - current-user inbox', () => {
         createdAt: new Date('2026-01-01T00:00:00Z'),
       },
     ]);
-    client.notification.count
-      .mockResolvedValueOnce(1) // total (unfiltered)
-      .mockResolvedValueOnce(3); // unread
+    // Keyed on the filter, not on call order. The two counts run inside Promise.all and
+    // each now awaits tenant-token resolution before its transaction, so a
+    // mockResolvedValueOnce chain is consumed in whichever order the runtime happens to
+    // resolve them - that is a race in the test, not in the service.
+    client.notification.count.mockImplementation(({ where }: { where?: { read?: boolean } }) =>
+      Promise.resolve(where?.read === false ? 3 : 1),
+    );
 
     const result = await service.list(makeActor(), {
       unreadOnly: false,
@@ -477,14 +481,17 @@ describe('emit - service hook for notification creation', () => {
       leadId: 'l-1',
     });
 
-    // pushBestEffort is fire-and-forget async; flush the microtask queue.
-    await new Promise((r) => setTimeout(r, 0));
-    expect(sendToUser).toHaveBeenCalledWith(
-      'recipient-1',
-      expect.objectContaining({
-        url: '/shadhil-builders/projects/metro-heights/leads/l-1',
-      }),
-      'org-1',
+    // pushBestEffort is fire-and-forget async, and it now resolves a tenant token before it
+    // reaches the push (T-TENANT-TOKEN), so a single macrotask flush is no longer a reliable
+    // wait: poll instead of guessing how many ticks the work needs.
+    await vi.waitFor(() =>
+      expect(sendToUser).toHaveBeenCalledWith(
+        'recipient-1',
+        expect.objectContaining({
+          url: '/shadhil-builders/projects/metro-heights/leads/l-1',
+        }),
+        'org-1',
+      ),
     );
   });
 
@@ -580,13 +587,15 @@ describe('emit - service hook for notification creation', () => {
       bookingId: 'b-42',
     });
 
-    await new Promise((r) => setTimeout(r, 0));
-    expect(sendToUser).toHaveBeenCalledWith(
-      'recipient-1',
-      expect.objectContaining({
-        url: '/shadhil-builders/projects/metro-heights/bookings/b-42',
-      }),
-      'org-1',
+    // Same fire-and-forget wait as the lead case above: poll, do not count ticks.
+    await vi.waitFor(() =>
+      expect(sendToUser).toHaveBeenCalledWith(
+        'recipient-1',
+        expect.objectContaining({
+          url: '/shadhil-builders/projects/metro-heights/bookings/b-42',
+        }),
+        'org-1',
+      ),
     );
   });
 

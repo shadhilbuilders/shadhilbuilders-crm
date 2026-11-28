@@ -13,6 +13,7 @@
 // Skips cleanly without DATABASE_URL, like the other RLS suites.
 import { afterAll, describe, expect, it } from 'vitest';
 import { createId } from '@paralleldrive/cuid2';
+import { randomBytes } from 'node:crypto';
 import { prisma as runtimePrisma, withRlsContext, type PrismaClient } from '@shadhil/database';
 
 import { hashPassword, verifyPassword, verifyPasswordAsync } from './credentials';
@@ -53,22 +54,26 @@ const createdOrgIds: string[] = [];
 /**
  * Create a throwaway organisation and return its id.
  *
- * `Organization` is FORCE ROW LEVEL SECURITY. The INSERT policy is open, but
- * Prisma's create also RETURNINGs the row, and that half is judged by the SELECT
- * policy, which needs `app.user_org_id` to equal the row's id. Setting the RLS
- * context to the NEW org's id satisfies both halves in one statement.
+ * `Organization` is FORCE ROW LEVEL SECURITY and Prisma's create also RETURNINGs the
+ * row, which is judged by the SELECT policy. Since T-TENANT-TOKEN that policy resolves
+ * the org through `app_org_id()`, and an organisation that does not exist yet has no
+ * TenantKey row, so asserting the new id in `app.user_org_id` no longer works - which is
+ * the point of the change.
+ *
+ * Creation goes through `app_create_tenant()`, the same function signup uses: it writes the
+ * organisation and its token together, and refuses to touch an existing one.
  */
 async function createOrgThroughRls(tag: string): Promise<string> {
   if (prisma === null) throw new Error('prisma missing');
   const id = createId();
-  await withRlsContext(
-    prisma,
-    { userId: createId(), role: 'OWNER', organizationId: id },
-    async (tx) => {
-      await (tx as unknown as PrismaClient).organization.create({
-        data: { id, name: `Login Test ${tag}`, slug: `${tag}-${id.slice(0, 8)}` },
-      });
-    },
+  const tenantToken = randomBytes(32).toString('base64url');
+  await prisma.$executeRawUnsafe(
+    `SELECT app_create_tenant($1, $2, $3, $4, $5)`,
+    id,
+    tenantToken,
+    `Login Test ${tag}`,
+    `${tag}-${id.slice(0, 8)}`,
+    null,
   );
   createdOrgIds.push(id);
   return id;

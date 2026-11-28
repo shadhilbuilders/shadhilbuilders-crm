@@ -16,6 +16,10 @@
 // ADMIN at the RLS layer (full org-wide authority in every policy). No other
 // signup path (admin-created users, the seed) supplies `organizationName`,
 // so those never create an org.
+import { randomBytes } from 'node:crypto';
+
+import { createId } from '@paralleldrive/cuid2';
+
 import type { PrismaClient, Role } from '@shadhil/database';
 
 /**
@@ -54,14 +58,28 @@ export async function createOrgForSignup({
       : undefined;
   if (orgName === undefined) return undefined;
 
-  const org = await prisma.organization.create({
-    data: {
-      name: orgName,
-      slug: await uniqueSlug(prisma, slugify(orgName)),
-      createdBy: user.id,
-    },
-    select: { id: true },
-  });
+  // T-TENANT-TOKEN (2026-11-28): the organisation and its tenant token are created by one
+  // SECURITY DEFINER function, for two reasons.
+  //
+  // First, `organization.create` cannot work here at all under forced RLS: Prisma's
+  // `INSERT ... RETURNING` is judged by the SELECT policy as well, and an organisation that
+  // does not exist yet has no TenantKey row, so `app_org_id()` is NULL and the insert is
+  // refused. Second, a new tenant with no token is a tenant whose every page renders empty,
+  // and creating the two rows atomically makes that state impossible.
+  //
+  // The function refuses to touch an existing organisation, so this credential cannot mint
+  // itself a token for someone else's tenant; it can only create a new empty one.
+  const orgId = createId();
+  const tenantToken = randomBytes(32).toString('base64url');
+  await prisma.$executeRawUnsafe(
+    `SELECT app_create_tenant($1, $2, $3, $4, $5)`,
+    orgId,
+    tenantToken,
+    orgName,
+    await uniqueSlug(prisma, slugify(orgName)),
+    user.id,
+  );
+  const org = { id: orgId };
 
   // Promote the creator to OWNER and bind them to the new org. The role is
   // set here (not in the user.create.before/after insert) because at `after`

@@ -26,6 +26,8 @@
 
 import type { PrismaClient } from './generated/prisma/client';
 
+import { resolveTenantToken } from './tenant-tokens';
+
 // OWNER is org-owner (DB enum has it) but carries no RLS powers of its
 // own - withRlsContext downcasts it to ADMIN. There is EXACTLY ONE owner
 // (partial unique index one_owner, migration 20260831110200); they
@@ -77,6 +79,14 @@ export interface RlsContext {
   /** T-ORG: the tenant the actor belongs to. Drives app.user_org_id so
    *  every org-scoped policy gates on it. */
   organizationId: string;
+  /**
+   * T-TENANT-TOKEN (2026-11-28): the secret that proves this caller may act as
+   * `organizationId`. Optional because the normal resolution order (the API's
+   * TENANT_TOKENS environment) covers every production caller without touching
+   * them; pass it explicitly only when the token does not come from there.
+   * No token anywhere is a throw, not an empty result.
+   */
+  tenantToken?: string;
   /**
    * 2026-11-20: sha256 of the RAW staff-invite token (hex). Set ONLY by the
    * accept path. Drives `app.invite_token_hash`, which is the entire fence
@@ -203,9 +213,17 @@ export async function withRlsContext<T>(
     throw new Error(`withRlsContext: organizationId is required (got "${ctx.organizationId}")`);
   }
 
+  // Resolved BEFORE the transaction opens, so a missing token fails as a clear error rather
+  // than as a transaction that sets nothing and matches no rows.
+  const tenantToken = await resolveTenantToken(orgValue, ctx.tenantToken);
+
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL app.user_id = ${sqlLiteral(ctx.userId)}`);
+      // T-TENANT-TOKEN: the org GUC is only worth something next to this one. Every org
+      // comparison reads (SELECT app_org_id()), which returns the org only when this token
+      // matches that organisation's row in `TenantKey`.
+      await tx.$executeRawUnsafe(`SET LOCAL app.tenant_token = ${sqlLiteral(tenantToken)}`);
       await tx.$executeRawUnsafe(`SET LOCAL app.user_role = ${sqlLiteral(rlsRole)}`);
       await tx.$executeRawUnsafe(`SET LOCAL app.user_org_id = ${sqlLiteral(orgValue)}`);
 

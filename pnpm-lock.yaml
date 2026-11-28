@@ -529,6 +529,9 @@ importers:
 
   packages/auth-client:
     dependencies:
+      '@paralleldrive/cuid2':
+        specifier: ^3.3.0
+        version: 3.3.0
       '@shadhil/database':
         specifier: workspace:*
         version: link:../database

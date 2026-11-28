@@ -81,31 +81,83 @@ organisations, both belonging to the same client family; a leaked connection str
 exposes one client's data to that client. The moment a second paying client shares this
 database, the same leak becomes somebody else's data, and that is when B earns its cost.
 
-Until the trigger, the operating rule stands: `DIRECT_DATABASE_URL` is a privileged
-secret, never in a BI tool, an ad hoc script or a laptop session that is not a migration,
-and the app role's own credential is rotated on the same schedule as any other secret. The
-password split on 2026-11-28 and the FORCE RLS migration are already in place, and
-`tenant-forgery.test.ts` stays as the red test so the gap cannot be forgotten.
+**Built on 2026-11-28 anyway, on instruction.** The reasoning above stands as the record of
+what the trigger was; what follows is what exists now and what it actually buys.
 
-## If B is built, the order
+## What was built
 
-1. `TenantKey` table, RLS forced, no policy, `REVOKE ALL` from `shadhil_app`.
-2. `app_tenant_ok(text)` `SECURITY DEFINER` with a pinned `search_path`, owned by a role
-   the app is not.
-3. Regenerate `policies.sql` with the extra predicate, then copy the delta into a
-   migration like every other policy change.
-4. `withRlsContext` sets `app.tenant_token` beside the three GUCs it already sets, and
-   the test helper follows.
-5. `tenant-forgery.test.ts` flips from pinning the forgery to pinning the refusal. That
-   flip is the definition of done.
-6. Token rotation runbook: rotate the row, redeploy the app with the new token, no
-   downtime if the function accepts the previous token for one release.
+- `TenantKey(organizationId, token, createdAt, rotatedAt)`: one secret per organisation, RLS
+  enabled with zero policies, nothing granted to `shadhil_app`. It is **not** FORCEd, and that
+  is deliberate: the two helpers below read and write it, and migrations run as a role that is
+  not a member of the bypass role, so forcing it would leave a freshly migrated helper owned by
+  a role that sees nothing. Enabling without forcing keeps the app role out and lets the
+  platform's own functions in.
+- `app_org_id()`: SECURITY DEFINER, returns `app.user_org_id` only when `app.tenant_token`
+  matches that organisation's row. Missing token, wrong token and forged org all resolve to
+  NULL, and `col = NULL` matches nothing.
+- Every one of the 128 policies that read the org GUC now reads `(SELECT app_org_id())`.
+  Written as `(SELECT ...)` rather than a bare call because an uncorrelated scalar subquery
+  becomes an InitPlan: measured at 22 ms against 153 ms for the inline form on a 500k-row scan.
+- `withRlsContext` sets `app.tenant_token`. Resolution order: `ctx.tenantToken`, then
+  `TENANT_TOKENS`, then the harness under `NODE_ENV=test`. A miss throws, because a silent
+  NULL reads as an empty page.
+- `SENTINEL_TENANT_TOKEN` for the cron's list-every-organisation pass, which must not hold a
+  real tenant's secret.
+- `app_create_tenant(org, token, name, slug, createdBy)`: creating a tenant is not a
+  tenant-scoped act. Signup used to work by asserting the new org's id in `app.user_org_id`
+  before creating it, which is the hole itself. The function writes the organisation and its
+  token together and refuses to touch an organisation that already exists, so a leaked
+  application credential can still create a new empty tenant (as `org_insert_policy` always
+  allowed) and cannot mint itself into an existing one.
+- `scripts/provision-tenant-tokens.ts` keeps the table in step with the environment, and
+  refuses on a conflict rather than silently picking a winner.
 
-Estimated at roughly a day, most of it the policy regeneration and proving the flip,
-because 128 policies change mechanically and the function itself is small.
+Measured after the change, as `shadhil_app`: forged org 0 rows, wrong token 0 rows, correct
+token the tenant's rows (66 on the demo organisation). `test/tenant-forgery.test.ts` flipped
+from pinning the forgery at 1 row to pinning the refusal at 0, including the positive case, so
+a mechanism that refused everything would not pass.
+
+## The limit that remains
+
+It moves the secret from the connection string to the application environment. A leaked
+`DATABASE_URL` alone no longer reads another tenant, which is the exposure path that actually
+occurs: a BI tool, a laptop psql session, an ad hoc script. A leaked application environment
+still forges, because it holds both halves. Two secrets instead of one, and the second one is
+the one that gets copied into a dashboard.
+
+Option A, a login per tenant, is the only shape that closes that. It stays unbuilt for the
+connection arithmetic reason recorded above.
+
+## Operating it
+
+- New organisation: `provision-tenant-tokens.ts --generate`, paste the printed line into
+  `TENANT_TOKENS`, redeploy. The table is already written by then.
+- Rotating one tenant: write the new token in both places, redeploy. A mismatch fails closed
+  rather than half-working, and the script reports it instead of repairing it.
+- Every deployed API must carry a token for every organisation it serves, cron included.
+  Without one, `app_org_id()` is NULL and that tenant's pages are empty rather than wrong,
+  which is the failure mode to watch for in logs if `TENANT_TOKENS` is ever forgotten.
 
 ## What this page does not decide
 
 - The owner superuser. Covered by `OWNER-ROLE-MIGRATION.md`; independent of this.
 - `User` has no RLS at all, so every read of a user by id is a hand-written org check.
   That class of bug was worked once in Round 61 and is not fixed by any option here.
+
+The operating rule still stands alongside the token: `DIRECT_DATABASE_URL` is a privileged
+secret, never in a BI tool, an ad hoc script or a laptop session that is not a migration, and
+the app role's own credential is rotated on the same schedule as any other secret. The token
+does not make a careless credential harmless; it makes the blast radius of the pooled
+credential stop at the tenant boundary rather than run through the whole database.
+
+## What the build diverged from
+
+The plan on this page said `app_tenant_ok(org)` taking the org as an argument. The function
+that shipped takes no argument and reads both GUCs, and every policy calls it as
+`(SELECT app_org_id())`. The argument form measured at 153 ms per 500k-row scan because it is
+evaluated per row; the subquery form is an InitPlan at 22 ms. Same semantics, one hundred and
+twenty-eight policy bodies, one measurement that decided it.
+
+The plan also said FORCE the table. It is enabled and not forced, for the migration-ownership
+reason recorded above, which only showed up when a deploy-shaped rehearsal asked who owns the
+function that reads it.

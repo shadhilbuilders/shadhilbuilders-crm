@@ -1,0 +1,22 @@
+-- T-TENANT-TOKEN, part 3: `TenantKey` is RLS-enabled but NOT forced.
+--
+-- Forced RLS on this table created an ordering trap that would have taken the product down
+-- on the first deploy after it landed.
+--
+-- `app_org_id()` and `app_create_tenant()` both read or write `TenantKey`, so with FORCE they
+-- must be owned by a bypass role (`shadhil_rls`). But migrations run as `shadhil_owner`,
+-- which is deliberately not a member of that role, so a freshly migrated function lands owned
+-- by a non-bypass role, sees zero rows and returns NULL: every query on every page returns
+-- nothing until someone remembers to run `scripts/rls-post-migrate.sql` out of band. That is
+-- not a risk worth carrying for a table whose only reader is the platform itself.
+--
+-- Without FORCE:
+--   * the table owner (the migration role, and the two helper functions) reads it, which is
+--     exactly what the helpers need, with no ownership dance and no deploy ordering;
+--   * `shadhil_app` is NOT the owner, so policies apply to it and, with no policy below, it
+--     reads nothing and cannot mint a token;
+--   * `shadhil_seed` and `shadhil_test` bypass, which is how fixtures are provisioned.
+--
+-- The owner can already read the whole database, so this grants it nothing new. FORCE here
+-- was protecting the table from its own helpers, not from a tenant.
+ALTER TABLE "TenantKey" NO FORCE ROW LEVEL SECURITY;

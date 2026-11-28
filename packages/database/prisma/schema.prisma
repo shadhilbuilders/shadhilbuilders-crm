@@ -321,8 +321,25 @@ model Organization {
   storageUsage            StorageUsage?
   projectStorageUsage     ProjectStorageUsage[]
   siteUpdateDeliveries    SiteUpdateDelivery[]
+  tenantKey               TenantKey?
 
   @@index([slug])
+}
+
+/// T-TENANT-TOKEN (2026-11-28). One row per organisation holding the secret the API must
+/// present before `app_org_id()` will return that org. RLS is FORCED with zero policies, so
+/// `shadhil_app` reads nothing from this table and cannot mint a token; only the SECURITY
+/// DEFINER resolver, owned by a bypass role, can read it.
+///
+/// The API's `TENANT_TOKENS` environment is the source of truth and this table is the mirror:
+/// `scripts/provision-tenant-tokens.ts` upserts from it. A token that exists in one and not
+/// the other fails closed, because a mismatch resolves to NULL and matches no rows.
+model TenantKey {
+  organizationId String       @id
+  token          String
+  createdAt      DateTime     @default(now())
+  rotatedAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -884,8 +901,8 @@ model Project {
   projectOptions ProjectOption[]
   milestones     ProjectMilestone[]
   storageUsage   ProjectStorageUsage?
-  staffRoles     ProjectStaffRole[] @relation("ProjectStaffRoleProject")
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffRoles     ProjectStaffRole[]   @relation("ProjectStaffRoleProject")
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, slug])
   @@index([slug])
@@ -1033,7 +1050,7 @@ model Unit {
 // ────────────────────────────────────────────────────────────────────────────
 
 model Lead {
-  id                  String        @id @default(cuid())
+  id                  String          @id @default(cuid())
   name                String
   // T-E2b (2026-09-04): `phone` keeps the user-entered display format
   // (e.g. "98765 43210"); `phoneE164` is the E.164-normalized form
@@ -1074,7 +1091,7 @@ model Lead {
   // what, when). This is the current state of what we know, editable in
   // place, and shown back in the edit dialog - the same split as
   // Consent.note.
-  notes               String?       @db.Text
+  notes               String?         @db.Text
   // T-LEAD-BUDGET (2026-11-27): the budget band the buyer gave us. Null means
   // nobody has asked; NOT_DECIDED means they were asked and have not chosen.
   // Free text about the figure (a broker's note, "stretches to 2.4 if the
@@ -1082,7 +1099,7 @@ model Lead {
   // report filters on.
   budget              LeadBudgetBand?
   source              String?
-  state               LeadState     @default(NEW)
+  state               LeadState       @default(NEW)
   ownerId             String
   ownerType           LeadOwnerType
   coOwnerId           String?
@@ -1108,8 +1125,8 @@ model Lead {
   // `onDelete: Restrict` replaces `SetNull`: deleting a project must not be able
   // to re-create project-less leads as a side effect. Reassign the leads first.
   projectId           String
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
   // T-OVERDUE-ALERTS (2026-09-18): last time the overdue-alert cron pushed a
   // reminder for this lead (owner/team-manager/org-owner). NULL = never nagged.
   // Drives the every-1-hour cadence: the cron only re-pushes leads whose last
@@ -1218,17 +1235,17 @@ model Activity {
 // ────────────────────────────────────────────────────────────────────────────
 
 model SiteVisit {
-  id             String      @id @default(cuid())
-  leadId         String
+  id              String      @id @default(cuid())
+  leadId          String
   // T-ORG: denormalized from parent Lead.
-  organizationId String
-  userId         String
-  scheduledFor   DateTime
-  status         VisitStatus @default(SCHEDULED)
-  outcome        String?     @db.Text
-  notes          String?     @db.Text
+  organizationId  String
+  userId          String
+  scheduledFor    DateTime
+  status          VisitStatus @default(SCHEDULED)
+  outcome         String?     @db.Text
+  notes           String?     @db.Text
   // T-VISIT-REMINDER: set once the pre-visit reminder has been sent.
-  reminderSentAt DateTime?
+  reminderSentAt  DateTime?
   // T-WA-VISIT-REPLY (2026-11-28): set when the CUSTOMER acknowledged the visit
   // from WhatsApp ("Reply YES"). Nullable because most visits are never
   // confirmed by the customer, and absence means "not acknowledged", never "no".
@@ -1241,12 +1258,12 @@ model SiteVisit {
   confirmedVia    String?
   // Quiet hours (2026-11-24): when the completed-visit check-in may go out. NULL
   // means nothing is owed - every visit completed before this column existed.
-  checkinDueAt   DateTime?
+  checkinDueAt    DateTime?
   // The claim. Non-null means the check-in already produced its outbox row, or
   // was deliberately dropped as too late to be worth sending.
   checkinQueuedAt DateTime?
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1729,65 +1746,65 @@ model WebhookEvent {
 // keep - only the latest is meaningful for the delivery-receipt
 // correlation).
 model OutboundMessage {
-  id             String           @id @default(cuid())
+  id                   String           @id @default(cuid())
   // FK to Message. 1:1 - one outbox row per outbound message. Cascade
   // delete so removing a Message also removes its outbox row (e.g. on
   // a chat retract - not implemented yet but the schema supports it).
-  messageId      String           @unique
+  messageId            String           @unique
   // T-WA-INBOX (2026-09-25): mirrors Message - an outbound row targets the
   // same single thread (lead OR unknown contact). The cron resolves the
   // destination phone from whichever is set.
-  leadId         String?
-  contactId      String?
+  leadId               String?
+  contactId            String?
   // T-ORG: denormalized from parent thread.
-  organizationId String
+  organizationId       String
   // Send type: FREEFORM (within 24h of lead's last inbound) or TEMPLATE
   // (after 24h, or for proactive outreach like the visit_followup and
   // visit_reminder templates). Recorded for analytics - "how much of our
   // outbound is 24h+?" is a useful business question.
-  sendType       OutboundSendType @default(FREEFORM)
+  sendType             OutboundSendType @default(FREEFORM)
   // Template name + variable values, populated when sendType=TEMPLATE.
   // For FREEFORM, templateName is null and templateVars is null.
-  templateName   String?
-  templateVars   Json?
+  templateName         String?
+  templateVars         Json?
   // Freeform text body, populated when sendType=FREEFORM. Truncated
   // to 1000 chars by the chat service before write (leaves headroom
   // under Meta's 1024-char limit).
-  freeformBody   String?          @db.Text
+  freeformBody         String?          @db.Text
   // MEDIA (2026-09-17): set when the staff message carries an attachment.
   // mediaKey is the storage key (same value the Message.mediaUrl holds);
   // mediaType + mediaFilename drive the Meta /media upload for outbound.
   // When populated, the cron uploads the bytes then sends a media message
   // instead of (or in addition to) a text body.
-  mediaKey       String?
-  mediaType      String?
-  mediaFilename  String?
-  status         OutboundStatus   @default(PENDING)
-  attempts       Int              @default(0)
-  lastAttemptAt  DateTime?
-  lastError      String?          @db.Text
+  mediaKey             String?
+  mediaType            String?
+  mediaFilename        String?
+  status               OutboundStatus   @default(PENDING)
+  attempts             Int              @default(0)
+  lastAttemptAt        DateTime?
+  lastError            String?          @db.Text
   // Site-update delivery that this row serves (2026-11-23). The delivery row is
   // written by the customer-progress save and then parked at PENDING until the
   // send is known; this is the only link back to it from the worker, which is
   // what lets the staff row say "sent" instead of "sending" forever. Null for
   // every other outbound message (chat replies, welcome, visit follow-ups).
-  siteUpdateDeliveryId String?   @unique
+  siteUpdateDeliveryId String?          @unique
   // Meta's message ID, set on successful send. Used by the status
   // webhook to update status (sent → delivered → read).
-  wamid          String?
+  wamid                String?
   // T-G4-style claim bookkeeping, for the cron lease pattern.
-  claimedAt      DateTime?
-  claimedBy      String?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  claimedAt            DateTime?
+  claimedBy            String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
 
-  message      Message                 @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  lead         Lead?                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  contact      WhatsappUnknownContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  message            Message                 @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  lead               Lead?                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contact            WhatsappUnknownContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  organization       Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   // SetNull, not Cascade: deleting the delivery row must not delete the buyer's
   // message, and a delivered message must not keep a delivery row alive.
-  siteUpdateDelivery SiteUpdateDelivery? @relation(fields: [siteUpdateDeliveryId], references: [id], onDelete: SetNull)
+  siteUpdateDelivery SiteUpdateDelivery?     @relation(fields: [siteUpdateDeliveryId], references: [id], onDelete: SetNull)
 
   @@index([status, lastAttemptAt]) // cron scan: PENDING rows that aren't being retried too soon
   @@index([leadId])
@@ -2087,7 +2104,6 @@ model SiteUpdateDelivery {
    * timestamp (2026-11-23). Paired with readAt so the staff row can say how long
    * the buyer sat on it, which is the difference between "they have not seen it"
    * and "they have seen it and not replied".
-   *
    * A read receipt also fills this when it is still null: a read proves delivery,
    * and the read time is then the only evidence we have. That understates the
    * wait (a 0 gap) rather than inventing one, and never goes negative.
@@ -2096,8 +2112,8 @@ model SiteUpdateDelivery {
   createdAt      DateTime                 @default(now())
   updatedAt      DateTime                 @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  unit         Unit         @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  unit            Unit             @relation(fields: [unitId], references: [id], onDelete: Cascade)
   // The outbox row that carries this delivery's message, if one was ever queued
   // (a skipped delivery queues nothing). Set by the worker on send, which is what
   // moves the status off PENDING.
@@ -2147,7 +2163,9 @@ enum SiteUpdateDeliveryStatus {
    * something happened on the other end.
    */
   DELIVERED
-  /** The buyer opened the message. Terminal: nothing in this flow goes higher. */
+  /**
+   * The buyer opened the message. Terminal: nothing in this flow goes higher.
+   */
   READ
   SKIPPED_WINDOW
   SKIPPED_NO_TEMPLATE

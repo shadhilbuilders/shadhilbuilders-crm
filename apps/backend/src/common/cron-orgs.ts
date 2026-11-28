@@ -7,7 +7,7 @@
 // CRON_SERVICE context, so RLS and the stamped organizationId always agree with
 // the rows being touched.
 import { Logger } from '@nestjs/common';
-import { withRlsContext, type PrismaClient } from '@shadhil/database';
+import { SENTINEL_TENANT_TOKEN, type PrismaClient, withRlsContext } from '@shadhil/database';
 
 /** The cron service account. Both fields must match the RLS impersonation guard. */
 export const CRON_USER_ID = 'cron-service';
@@ -33,7 +33,15 @@ export function cronContextFor(organizationId: string): CronContext {
 export async function listOrganizationIds(client: PrismaClient): Promise<string[]> {
   const rows = await withRlsContext(
     client,
-    { userId: CRON_USER_ID, role: 'CRON_SERVICE', organizationId: LIST_ORGS_CONTEXT_ORG },
+    {
+      userId: CRON_USER_ID,
+      role: 'CRON_SERVICE',
+      organizationId: LIST_ORGS_CONTEXT_ORG,
+      // Not a tenant: this context only reaches cron_list_org_ids(), which ignores the org
+      // GUC. The sentinel token matches no TenantKey row, so app_org_id() yields NULL and
+      // no ordinary table is readable from here.
+      tenantToken: SENTINEL_TENANT_TOKEN,
+    },
     (tx) =>
       (tx as unknown as PrismaClient).$queryRaw<Array<{ cron_list_org_ids: string }>>`
         SELECT cron_list_org_ids() AS cron_list_org_ids

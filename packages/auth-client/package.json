@@ -30,6 +30,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@paralleldrive/cuid2": "^3.3.0",
     "@shadhil/database": "workspace:*",
     "better-auth": "^1.7.23",
     "jose": "^6.2.10",

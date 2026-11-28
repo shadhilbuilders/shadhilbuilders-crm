@@ -334,6 +334,14 @@ jobs:
             if vps_ssh 'docker ps --format "{{.Names}} {{.Status}}" | grep -q "shadhil-api.* Up "' 2>/dev/null; then
               echo "api container up after ~$((i*10))s"
               vps_ssh 'docker exec shadhil-api-0bjahklz8gtdtr4do4r7ae6m sh -lc "cd /app/packages/database && node node_modules/prisma/build/index.js migrate deploy"'
+              # T-TENANT-TOKEN: the migration rewrites 128 policies to read app_org_id(), which
+              # returns NULL unless TenantKey holds a row matching the token the API was handed.
+              # Without this step the window between the migration and the rows existing is a
+              # live product rendering empty pages, so the reconcile runs here, in the container
+              # that already has both TENANT_TOKENS and an owner connection, immediately after
+              # the migration. It fails the deploy on an empty TENANT_TOKENS or on a token that
+              # disagrees with the table, because both cases mean a tenant would go dark.
+              vps_ssh 'docker exec shadhil-api-0bjahklz8gtdtr4do4r7ae6m sh -lc "cd /app/packages/database && SEED_DATABASE_URL=\$DIRECT_DATABASE_URL npx tsx scripts/provision-tenant-tokens.ts"'
               if [ "${SEED_TEST_TENANT}" = "true" ]; then
                 echo "seed_test_tenant=true - re-applying the test-tenant seed"
                 vps_ssh 'docker exec shadhil-api-0bjahklz8gtdtr4do4r7ae6m sh -lc "cd /app/packages/database && npx tsx --env-file-if-exists=/dev/null scripts/seed-test-user.ts"'

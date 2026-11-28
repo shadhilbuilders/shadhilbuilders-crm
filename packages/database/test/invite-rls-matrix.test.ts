@@ -17,7 +17,7 @@
 // count 0), while an expected RLS violation asserts a thrown error.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { prisma } from '../src/index';
+import { prisma, resolveTenantToken } from '../src/index';
 import { createDirectPrismaClient } from '../src/test-db-isolation';
 import { DATABASE_AVAILABLE } from './setup';
 
@@ -70,6 +70,12 @@ async function asApp(
       await tx.$executeRawUnsafe(`SET LOCAL app.user_id = '${gucs.userId}'`);
       await tx.$executeRawUnsafe(`SET LOCAL app.user_role = '${gucs.role}'`);
       await tx.$executeRawUnsafe(`SET LOCAL app.user_org_id = '${gucs.orgId}'`);
+      // T-TENANT-TOKEN: the org above means nothing without the token that proves it, and
+      // this helper sets GUCs by hand instead of going through withRlsContext, which would
+      // have resolved one. Same resolution order as the app: the fixture's org gets a token
+      // minted through the harness client.
+      const tenantToken = await resolveTenantToken(gucs.orgId);
+      await tx.$executeRawUnsafe(`SET LOCAL app.tenant_token = '${tenantToken}'`);
       if (gucs.tokenHash !== undefined) {
         await tx.$executeRawUnsafe(`SET LOCAL app.invite_token_hash = '${gucs.tokenHash}'`);
       }

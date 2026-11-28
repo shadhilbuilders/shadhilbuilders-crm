@@ -7,6 +7,22 @@
 --   app.user_id       cuid of the authenticated user
 --   app.user_role     ADMIN | MANAGER | SALES_EXEC | TELECALLER
 --   app.user_org_id   cuid of the organization the actor belongs to
+--   app.tenant_token  the secret proving the caller may act as that org
+--
+-- T-TENANT-TOKEN (2026-11-28): `app.user_org_id` alone was forgeable. Any role
+-- that can open a connection could SET it to another org and read that org, which is
+-- what `test/tenant-forgery.test.ts` pinned. Every org comparison is now written as
+--
+--     "organizationId" = (SELECT app_org_id())
+--
+-- and `app_org_id()` returns the org ONLY when `app.tenant_token` matches that org's
+-- row in `TenantKey`, a table with RLS forced and no policy at all, so the app role
+-- reads nothing from it. A forged org, a missing token and a wrong token all yield
+-- NULL, and `col = NULL` matches nothing: fail-closed, not fail-open.
+--
+-- Why a subquery instead of a bare call: an uncorrelated scalar subquery becomes an
+-- InitPlan, so the token check runs once per query. Called inline it ran once per
+-- row, measured at 153 ms against 22 ms for a 500k-row scan.
 --
 -- T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover, Decision Audit Trail
 -- #40): a fourth GUC, app.user_team_id (the user's single legacy team),
@@ -18,7 +34,7 @@
 -- T-ORG (2026-09-11): EVERY policy is now org-scoped. A user can never see
 -- or touch another org's rows because every policy ALSO requires
 --
---     "<Table>"."organizationId" = current_setting('app.user_org_id', true)
+--     "<Table>"."organizationId" = (SELECT app_org_id())
 --
 -- T-MANAGER-SEAT (2026-11-24): a MANAGER named on a visit carries the same
 -- per-lead seat a SALES_EXEC gets from `Lead.coOwnerId`. A manager's own read
@@ -62,18 +78,18 @@ ALTER TABLE "Organization" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY org_select_own ON "Organization"
   FOR SELECT
   USING (
-    "id" = current_setting('app.user_org_id', true)
+    "id" = (SELECT app_org_id())
   );
 
 CREATE POLICY org_cron_service_all ON "Organization"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "id" = current_setting('app.user_org_id', true)
+    AND "id" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "id" = current_setting('app.user_org_id', true)
+    AND "id" = (SELECT app_org_id())
   );
 
 -- T-ORG-OWNER (2026-09-17): INSERT-only policy so the better-auth self-signup
@@ -93,7 +109,7 @@ CREATE POLICY lead_select_telecaller ON "Lead"
       "ownerId" = current_setting('app.user_id', true)
       OR "coOwnerId" = current_setting('app.user_id', true)
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-TEAM-AUTHORITATIVE (2026-09-13, Decision Audit Trail #39 clean cutover):
@@ -107,7 +123,7 @@ CREATE POLICY lead_select_manager ON "Lead"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "Lead"."teamId"
@@ -119,7 +135,7 @@ CREATE POLICY lead_select_admin ON "Lead"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): a TELECALLER/SALES_EXEC
@@ -140,7 +156,7 @@ CREATE POLICY lead_insert_telecaller ON "Lead"
       WHERE tm."teamId" = "teamId"
         AND tm."userId" = current_setting('app.user_id', true)
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): a manager may INSERT a
@@ -152,7 +168,7 @@ CREATE POLICY lead_insert_manager ON "Lead"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "Lead"."teamId"
@@ -172,7 +188,7 @@ CREATE POLICY lead_insert_admin ON "Lead"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY lead_update_telecaller ON "Lead"
@@ -183,7 +199,7 @@ CREATE POLICY lead_update_telecaller ON "Lead"
       "ownerId" = current_setting('app.user_id', true)
       OR "coOwnerId" = current_setting('app.user_id', true)
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC', 'MANAGER')
@@ -191,7 +207,7 @@ CREATE POLICY lead_update_telecaller ON "Lead"
       "ownerId" = current_setting('app.user_id', true)
       OR "coOwnerId" = current_setting('app.user_id', true)
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): EXISTS-based
@@ -202,7 +218,7 @@ CREATE POLICY lead_update_manager ON "Lead"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "Lead"."teamId"
@@ -211,7 +227,7 @@ CREATE POLICY lead_update_manager ON "Lead"
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "Lead"."teamId"
@@ -223,18 +239,18 @@ CREATE POLICY lead_update_admin ON "Lead"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY lead_delete_admin ON "Lead"
   FOR DELETE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── Activity (scoped via its parent Lead + denormalized org) ───────────────
@@ -246,11 +262,11 @@ ALTER TABLE "Activity" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY activity_select_team ON "Activity"
   FOR SELECT
   USING (
-    "Activity"."organizationId" = current_setting('app.user_org_id', true)
+    "Activity"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Activity"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'ADMIN')
           OR (current_setting('app.user_role', true) = 'MANAGER'
@@ -281,11 +297,11 @@ CREATE POLICY activity_select_team ON "Activity"
 CREATE POLICY activity_insert_team ON "Activity"
   FOR INSERT
   WITH CHECK (
-    "Activity"."organizationId" = current_setting('app.user_org_id', true)
+    "Activity"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Activity"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -306,7 +322,7 @@ CREATE POLICY activity_insert_admin ON "Activity"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-WA-VISIT-REPLY (2026-11-28): the SYSTEM writes a timeline row.
@@ -320,7 +336,7 @@ CREATE POLICY activity_insert_cron_service ON "Activity"
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-WA-VISIT-REPLY (2026-11-28): the same account reads back what it wrote.
@@ -332,7 +348,7 @@ CREATE POLICY activity_select_cron_service ON "Activity"
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── SiteVisit (team-scoped via lead + denormalized org) ────────────────────
@@ -371,14 +387,14 @@ ALTER TABLE "SiteVisit" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_visit_select_team ON "SiteVisit"
   FOR SELECT
   USING (
-    "SiteVisit"."organizationId" = current_setting('app.user_org_id', true)
+    "SiteVisit"."organizationId" = (SELECT app_org_id())
     AND (
       (current_setting('app.user_role', true) = 'ADMIN')
       OR (current_setting('app.user_role', true) = 'MANAGER'
           AND EXISTS (
             SELECT 1 FROM "Lead" l
             WHERE l.id = "SiteVisit"."leadId"
-              AND l."organizationId" = current_setting('app.user_org_id', true)
+              AND l."organizationId" = (SELECT app_org_id())
               AND EXISTS (
                 SELECT 1 FROM "Team" t
                 WHERE t."id" = l."teamId"
@@ -391,7 +407,7 @@ CREATE POLICY site_visit_select_team ON "SiteVisit"
             OR EXISTS (
               SELECT 1 FROM "Lead" l
               WHERE l.id = "SiteVisit"."leadId"
-                AND l."organizationId" = current_setting('app.user_org_id', true)
+                AND l."organizationId" = (SELECT app_org_id())
                 AND (
                   l."ownerId" = current_setting('app.user_id', true)
                   OR l."coOwnerId" = current_setting('app.user_id', true)
@@ -414,11 +430,11 @@ CREATE POLICY site_visit_select_team ON "SiteVisit"
 CREATE POLICY site_visit_write_team ON "SiteVisit"
   FOR ALL
   USING (
-    "SiteVisit"."organizationId" = current_setting('app.user_org_id', true)
+    "SiteVisit"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "SiteVisit"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -435,11 +451,11 @@ CREATE POLICY site_visit_write_team ON "SiteVisit"
     )
   )
   WITH CHECK (
-    "SiteVisit"."organizationId" = current_setting('app.user_org_id', true)
+    "SiteVisit"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "SiteVisit"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -475,14 +491,14 @@ CREATE POLICY site_visit_write_team ON "SiteVisit"
 CREATE POLICY site_visit_update_assignee ON "SiteVisit"
   FOR UPDATE
   USING (
-    "SiteVisit"."organizationId" = current_setting('app.user_org_id', true)
+    "SiteVisit"."organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC', 'MANAGER')
     AND (
       "SiteVisit"."userId" = current_setting('app.user_id', true)
       OR EXISTS (
         SELECT 1 FROM "Lead" l
         WHERE l.id = "SiteVisit"."leadId"
-          AND l."organizationId" = current_setting('app.user_org_id', true)
+          AND l."organizationId" = (SELECT app_org_id())
           AND (
             l."ownerId" = current_setting('app.user_id', true)
             OR l."coOwnerId" = current_setting('app.user_id', true)
@@ -491,14 +507,14 @@ CREATE POLICY site_visit_update_assignee ON "SiteVisit"
     )
   )
   WITH CHECK (
-    "SiteVisit"."organizationId" = current_setting('app.user_org_id', true)
+    "SiteVisit"."organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC', 'MANAGER')
     AND (
       "SiteVisit"."userId" = current_setting('app.user_id', true)
       OR EXISTS (
         SELECT 1 FROM "Lead" l
         WHERE l.id = "SiteVisit"."leadId"
-          AND l."organizationId" = current_setting('app.user_org_id', true)
+          AND l."organizationId" = (SELECT app_org_id())
           AND (
             l."ownerId" = current_setting('app.user_id', true)
             OR l."coOwnerId" = current_setting('app.user_id', true)
@@ -518,11 +534,11 @@ CREATE POLICY site_visit_write_admin ON "SiteVisit"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── Message (team-scoped via lead + denormalized org) ───────────────────────
@@ -535,11 +551,11 @@ ALTER TABLE "Message" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY message_select_team ON "Message"
   FOR SELECT
   USING (
-    "Message"."organizationId" = current_setting('app.user_org_id', true)
+    "Message"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Message"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'ADMIN')
           OR (current_setting('app.user_role', true) = 'MANAGER'
@@ -564,11 +580,11 @@ CREATE POLICY message_select_team ON "Message"
 CREATE POLICY message_insert_team ON "Message"
   FOR INSERT
   WITH CHECK (
-    "Message"."organizationId" = current_setting('app.user_org_id', true)
+    "Message"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Message"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -596,7 +612,7 @@ CREATE POLICY message_insert_admin ON "Message"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── MessageRecipient (TARGETED @mention) - T-MENTION-TARGET (2026-09-29) ────
@@ -615,7 +631,7 @@ ALTER TABLE "MessageRecipient" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY message_recipient_select_own ON "MessageRecipient"
   FOR SELECT
   USING (
-    "MessageRecipient"."organizationId" = current_setting('app.user_org_id', true)
+    "MessageRecipient"."organizationId" = (SELECT app_org_id())
     AND "MessageRecipient"."userId" = current_setting('app.user_id', true)
   );
 
@@ -624,7 +640,7 @@ CREATE POLICY message_recipient_select_own ON "MessageRecipient"
 CREATE POLICY message_recipient_insert_author ON "MessageRecipient"
   FOR INSERT
   WITH CHECK (
-    "MessageRecipient"."organizationId" = current_setting('app.user_org_id', true)
+    "MessageRecipient"."organizationId" = (SELECT app_org_id())
     AND "MessageRecipient"."userId" <> current_setting('app.user_id', true)
     AND current_setting('app.user_role', true) IN ('ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC')
   );
@@ -640,12 +656,12 @@ CREATE POLICY lead_select_mentioned ON "Lead"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC')
-    AND "Lead"."organizationId" = current_setting('app.user_org_id', true)
+    AND "Lead"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "MessageRecipient" mr
       WHERE mr."leadId" = "Lead"."id"
         AND mr."userId" = current_setting('app.user_id', true)
-        AND mr."organizationId" = current_setting('app.user_org_id', true)
+        AND mr."organizationId" = (SELECT app_org_id())
     )
   );
 
@@ -659,12 +675,12 @@ CREATE POLICY lead_select_mentioned ON "Lead"
 CREATE POLICY message_select_recipient ON "Message"
   FOR SELECT
   USING (
-    "Message"."organizationId" = current_setting('app.user_org_id', true)
+    "Message"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "MessageRecipient" mr
       WHERE mr."leadId" = "Message"."leadId"
         AND mr."userId" = current_setting('app.user_id', true)
-        AND mr."organizationId" = current_setting('app.user_org_id', true)
+        AND mr."organizationId" = (SELECT app_org_id())
         AND mr."leadId" IS NOT NULL
     )
   );
@@ -679,11 +695,11 @@ ALTER TABLE "Booking" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY booking_select_team ON "Booking"
   FOR SELECT
   USING (
-    "Booking"."organizationId" = current_setting('app.user_org_id', true)
+    "Booking"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Booking"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'ADMIN')
           OR (current_setting('app.user_role', true) = 'MANAGER'
@@ -708,11 +724,11 @@ CREATE POLICY booking_select_team ON "Booking"
 CREATE POLICY booking_write_team ON "Booking"
   FOR ALL
   USING (
-    "Booking"."organizationId" = current_setting('app.user_org_id', true)
+    "Booking"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Booking"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -729,11 +745,11 @@ CREATE POLICY booking_write_team ON "Booking"
     )
   )
   WITH CHECK (
-    "Booking"."organizationId" = current_setting('app.user_org_id', true)
+    "Booking"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Booking"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -762,11 +778,11 @@ CREATE POLICY booking_write_admin ON "Booking"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── Reminder (ownerId-scoped; team visibility for managers) ─────────────────
@@ -775,7 +791,7 @@ ALTER TABLE "Reminder" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY reminder_select_owner ON "Reminder"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       "userId" = current_setting('app.user_id', true)
       OR current_setting('app.user_role', true) = 'ADMIN'
@@ -786,11 +802,11 @@ CREATE POLICY reminder_select_owner ON "Reminder"
 CREATE POLICY reminder_write_owner ON "Reminder"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
@@ -815,7 +831,7 @@ CREATE POLICY reminder_cron_service ON "Reminder"
   FOR ALL
   TO shadhil_app
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       (
         current_setting('app.user_role', true) = 'CRON_SERVICE'
@@ -825,7 +841,7 @@ CREATE POLICY reminder_cron_service ON "Reminder"
     )
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       (
         current_setting('app.user_role', true) = 'CRON_SERVICE'
@@ -841,32 +857,32 @@ ALTER TABLE "Notification" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY notification_select_owner ON "Notification"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY notification_update_owner ON "Notification"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY notification_delete_owner ON "Notification"
   FOR DELETE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY notification_insert_owner ON "Notification"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
@@ -876,32 +892,32 @@ ALTER TABLE "PushSubscription" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY push_subscription_select_owner ON "PushSubscription"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY push_subscription_insert_owner ON "PushSubscription"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY push_subscription_update_owner ON "PushSubscription"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY push_subscription_delete_owner ON "PushSubscription"
   FOR DELETE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
@@ -911,14 +927,14 @@ ALTER TABLE "PushNotification" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY push_notification_select_owner ON "PushNotification"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
 CREATE POLICY push_notification_insert_owner ON "PushNotification"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "userId" = current_setting('app.user_id', true)
   );
 
@@ -928,7 +944,7 @@ ALTER TABLE "AuditLog" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY auditlog_select_admin_or_owner ON "AuditLog"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR "userId" = current_setting('app.user_id', true)
@@ -939,7 +955,7 @@ CREATE POLICY auditlog_insert_any_authenticated ON "AuditLog"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_id', true) IS NOT NULL
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── Consent (admin sees all in org; others see leads they own) ─────────────
@@ -948,13 +964,13 @@ ALTER TABLE "Consent" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY consent_select_admin_or_owner ON "Consent"
   FOR SELECT
   USING (
-    "Consent"."organizationId" = current_setting('app.user_org_id', true)
+    "Consent"."organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR EXISTS (
         SELECT 1 FROM "Lead" l
         WHERE l.id = "Consent"."leadId"
-          AND l."organizationId" = current_setting('app.user_org_id', true)
+          AND l."organizationId" = (SELECT app_org_id())
           AND (
             -- T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): EXISTS-based
             -- Team.managerId check; the app.user_team_id GUC equality
@@ -984,11 +1000,11 @@ CREATE POLICY consent_select_admin_or_owner ON "Consent"
 CREATE POLICY consent_insert_owner ON "Consent"
   FOR INSERT
   WITH CHECK (
-    "Consent"."organizationId" = current_setting('app.user_org_id', true)
+    "Consent"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "Consent"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -1009,14 +1025,14 @@ CREATE POLICY consent_insert_admin ON "Consent"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     -- T-CONSENT-ORG (2026-11-26): the row's org must be its LEAD's org, not
     -- only the actor's. Same predicate `consent_insert_owner` already carries.
     AND EXISTS (
       SELECT 1
         FROM "Lead" l
        WHERE l."id" = "Consent"."leadId"
-         AND l."organizationId" = current_setting('app.user_org_id', true)
+         AND l."organizationId" = (SELECT app_org_id())
     )
   );
 
@@ -1081,7 +1097,7 @@ ALTER TABLE "ManagerAssignmentRule" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY managerassignmentrule_select_team ON "ManagerAssignmentRule"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       (
         current_setting('app.user_role', true) = 'MANAGER'
@@ -1198,11 +1214,11 @@ CREATE POLICY webhook_cron_service_all ON "WebhookEvent"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY webhook_select_admin ON "WebhookEvent"
@@ -1212,7 +1228,7 @@ CREATE POLICY webhook_select_admin ON "WebhookEvent"
       current_setting('app.user_role', true) = 'ADMIN'
       OR current_setting('app.user_role', true) = 'OWNER'
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- Outbound delivery feed: ADMIN/OWNER SELECT for the integrations
@@ -1226,18 +1242,18 @@ CREATE POLICY outbound_select_admin ON "OutboundMessage"
       current_setting('app.user_role', true) = 'ADMIN'
       OR current_setting('app.user_role', true) = 'OWNER'
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY webhook_update_admin ON "WebhookEvent"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- WhatsappUnknownContact.organizationId is NULLABLE (eng review Finding 3) -
@@ -1249,11 +1265,11 @@ CREATE POLICY wa_unknown_cron_service_all ON "WhatsappUnknownContact"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   );
 
 -- Admin-class (ADMIN/OWNER/MANAGER) can see and update the follow-up
@@ -1265,18 +1281,18 @@ CREATE POLICY wa_unknown_select_admin_class ON "WhatsappUnknownContact"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) IN ('ADMIN', 'OWNER', 'MANAGER')
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   );
 
 CREATE POLICY wa_unknown_update_admin_class ON "WhatsappUnknownContact"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) IN ('ADMIN', 'OWNER', 'MANAGER')
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   )
   WITH CHECK (
     current_setting('app.user_role', true) IN ('ADMIN', 'OWNER', 'MANAGER')
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   );
 
 -- T-E2b follow-up (2026-09-05): INSERT bypass for admin-class so
@@ -1288,7 +1304,7 @@ CREATE POLICY wa_unknown_insert_admin_class ON "WhatsappUnknownContact"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) IN ('ADMIN', 'OWNER', 'MANAGER')
-    AND ("organizationId" IS NULL OR "organizationId" = current_setting('app.user_org_id', true))
+    AND ("organizationId" IS NULL OR "organizationId" = (SELECT app_org_id()))
   );
 
 -- ────────────────────────────────────────────────────────────────────
@@ -1324,14 +1340,14 @@ CREATE POLICY outbound_cron_service_select ON "OutboundMessage"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY outbound_cron_service_insert ON "OutboundMessage"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ────────────────────────────────────────────────────────────────────
@@ -1352,7 +1368,7 @@ CREATE POLICY message_insert_cron_service ON "Message"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- Message DELETE bypass for ADMIN/CRON_SERVICE (cleanup paths,
@@ -1368,7 +1384,7 @@ CREATE POLICY message_delete_admin_or_cron ON "Message"
       current_setting('app.user_role', true) = 'ADMIN'
       OR current_setting('app.user_role', true) = 'CRON_SERVICE'
     )
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- OutboundMessage status updates from the WhatsApp status webhook
@@ -1380,11 +1396,11 @@ CREATE POLICY outbound_update_cron_service ON "OutboundMessage"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- The inbound handler also needs to SELECT the Lead (to look it
@@ -1400,7 +1416,7 @@ CREATE POLICY lead_select_cron_service ON "Lead"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-OVERDUE-ALERTS (2026-09-18): the overdue-alert cron updates
@@ -1413,12 +1429,12 @@ CREATE POLICY lead_update_cron_service ON "Lead"
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- WhatsappUnknownContact SELECT for the upsert: the existing
@@ -1442,32 +1458,32 @@ CREATE POLICY project_select_any_authenticated ON "Project"
   USING (
     current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC', 'CRON_SERVICE')
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY project_insert_admin ON "Project"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY project_update_admin ON "Project"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY project_delete_admin ON "Project"
   FOR DELETE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── Team (T-TEAM-CRUD, 2026-09-13) ──────────────────────────────────────────
@@ -1486,7 +1502,7 @@ CREATE POLICY team_select_any_authenticated ON "Team"
   USING (
     current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC', 'CRON_SERVICE')
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- Issue #7 slice 1 fix (2026-10-27): member-scoped ENGINEER SELECT.
@@ -1504,7 +1520,7 @@ CREATE POLICY team_select_any_authenticated ON "Team"
 CREATE POLICY team_select_engineer ON "Team"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND team_member_exists("Team"."id", current_setting('app.user_id', true))
   );
@@ -1513,25 +1529,25 @@ CREATE POLICY team_insert_admin ON "Team"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY team_update_admin ON "Team"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY team_delete_admin ON "Team"
   FOR DELETE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ── TeamMember / ProjectTeam (T-TEAM-AUTHORITATIVE, 2026-09-13) ─────────────
@@ -1552,7 +1568,7 @@ ALTER TABLE "TeamMember" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY teammember_select_own_or_managed_or_admin ON "TeamMember"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR "userId" = current_setting('app.user_id', true)
@@ -1568,11 +1584,11 @@ CREATE POLICY teammember_write_admin ON "TeamMember"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-MANAGER-MEMBERSHIP-WRITE (2026-09-13): a MANAGER may add/remove
@@ -1606,7 +1622,7 @@ CREATE POLICY teammember_write_manager ON "TeamMember"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "TeamMember"."teamId"
@@ -1615,7 +1631,7 @@ CREATE POLICY teammember_write_manager ON "TeamMember"
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'MANAGER'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Team" t
       WHERE t."id" = "TeamMember"."teamId"
@@ -1634,18 +1650,18 @@ CREATE POLICY projectteam_select_any_authenticated ON "ProjectTeam"
   USING (
     current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC', 'CRON_SERVICE')
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY projectteam_write_admin ON "ProjectTeam"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-TEAM-ROUND-ROBIN (2026-10-08): ProjectTeam."lastAssignedAt" is the
@@ -1722,7 +1738,7 @@ ALTER TABLE "ProgressPhoto" FORCE ROW LEVEL SECURITY;
 CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -1735,7 +1751,7 @@ CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
             current_setting('app.user_role', true) <> 'ENGINEER'
             OR u."assignedEngineerId" = current_setting('app.user_id', true)
           )
-            AND pt."organizationId" = current_setting('app.user_org_id', true)
+            AND pt."organizationId" = (SELECT app_org_id())
             AND (
               EXISTS (
                 SELECT 1 FROM "TeamMember" tm
@@ -1758,7 +1774,7 @@ CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
 CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -1772,7 +1788,7 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
             current_setting('app.user_role', true) <> 'ENGINEER'
             OR u."assignedEngineerId" = current_setting('app.user_id', true)
           )
-            AND pt."organizationId" = current_setting('app.user_org_id', true)
+            AND pt."organizationId" = (SELECT app_org_id())
             AND (
               EXISTS (
                 SELECT 1 FROM "TeamMember" tm
@@ -1798,7 +1814,7 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
 CREATE POLICY progress_photo_update ON "ProgressPhoto"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -1824,7 +1840,7 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
     )
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -1853,7 +1869,7 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
 CREATE POLICY progress_photo_delete ON "ProgressPhoto"
   FOR DELETE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -1885,7 +1901,7 @@ ALTER TABLE "ProjectStaffRole" FORCE ROW LEVEL SECURITY;
 CREATE POLICY project_staff_role_select_own_or_admin ON "ProjectStaffRole"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       "userId" = current_setting('app.user_id', true)
       OR current_setting('app.user_role', true) = 'ADMIN'
@@ -1896,14 +1912,14 @@ CREATE POLICY project_staff_role_write_admin ON "ProjectStaffRole"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY project_staff_role_delete_admin ON "ProjectStaffRole"
   FOR DELETE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ENGINEER reads on the dependency surfaces (member-scoped, never org-wide):
@@ -1949,11 +1965,11 @@ ALTER TABLE "LeadFact" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY lead_fact_select_team ON "LeadFact"
   FOR SELECT
   USING (
-    "LeadFact"."organizationId" = current_setting('app.user_org_id', true)
+    "LeadFact"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "LeadFact"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'ADMIN')
           OR (current_setting('app.user_role', true) = 'MANAGER'
@@ -1974,11 +1990,11 @@ CREATE POLICY lead_fact_select_team ON "LeadFact"
 CREATE POLICY lead_fact_insert_team ON "LeadFact"
   FOR INSERT
   WITH CHECK (
-    "LeadFact"."organizationId" = current_setting('app.user_org_id', true)
+    "LeadFact"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "LeadFact"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -1999,22 +2015,22 @@ CREATE POLICY lead_fact_insert_admin ON "LeadFact"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "LeadFact"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
     )
   );
 
 CREATE POLICY lead_fact_update_team ON "LeadFact"
   FOR UPDATE
   USING (
-    "LeadFact"."organizationId" = current_setting('app.user_org_id', true)
+    "LeadFact"."organizationId" = (SELECT app_org_id())
     AND EXISTS (
       SELECT 1 FROM "Lead" l
       WHERE l.id = "LeadFact"."leadId"
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND l."organizationId" = (SELECT app_org_id())
         AND (
           (current_setting('app.user_role', true) = 'MANAGER'
               AND EXISTS (
@@ -2031,25 +2047,25 @@ CREATE POLICY lead_fact_update_team ON "LeadFact"
     )
   )
   WITH CHECK (
-    "LeadFact"."organizationId" = current_setting('app.user_org_id', true)
+    "LeadFact"."organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY lead_fact_update_admin ON "LeadFact"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY lead_fact_delete_admin ON "LeadFact"
   FOR DELETE
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ════════════════════════════════════════════════════════════════════════════
@@ -2060,7 +2076,7 @@ CREATE POLICY lead_fact_delete_admin ON "LeadFact"
 CREATE POLICY project_select_team_member ON "Project"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND EXISTS (
       SELECT 1 FROM "ProjectTeam" pt
@@ -2073,7 +2089,7 @@ CREATE POLICY project_select_team_member ON "Project"
 CREATE POLICY phase_select_team_member ON "Phase"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND EXISTS (
       SELECT 1 FROM "ProjectTeam" pt
@@ -2086,7 +2102,7 @@ CREATE POLICY phase_select_team_member ON "Phase"
 CREATE POLICY project_team_select_engineer ON "ProjectTeam"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND team_member_exists("ProjectTeam"."teamId", current_setting('app.user_id', true))
   );
@@ -2096,7 +2112,7 @@ CREATE POLICY project_team_select_engineer ON "ProjectTeam"
 CREATE POLICY unit_select_assigned_engineer ON "Unit"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND "assignedEngineerId" = current_setting('app.user_id', true)
   );
@@ -2111,7 +2127,7 @@ CREATE OR REPLACE FUNCTION project_unit_ids(p_project_id TEXT)
     FROM "Unit" u
     JOIN "Phase" ph ON ph."id" = u."phaseId"
     WHERE ph."projectId" = p_project_id
-      AND u."organizationId" = current_setting('app.user_org_id', true)
+      AND u."organizationId" = (SELECT app_org_id())
   $$;
 REVOKE ALL ON FUNCTION project_unit_ids(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION project_unit_ids(TEXT) TO shadhil_app;
@@ -2135,7 +2151,7 @@ CREATE OR REPLACE FUNCTION customer_lead_id() RETURNS TEXT
     SELECT u."customerLeadId"
     FROM "User" u
     WHERE u."id" = current_setting('app.user_id', true)
-      AND u."organizationId" = current_setting('app.user_org_id', true)
+      AND u."organizationId" = (SELECT app_org_id())
       AND u."role"::text = 'CUSTOMER'
       AND u."deletedAt" IS NULL
       AND u."customerLeadId" IS NOT NULL
@@ -2155,7 +2171,7 @@ CREATE OR REPLACE FUNCTION customer_self_phone() RETURNS TEXT
     SELECT l."phone"
     FROM "Lead" l
     WHERE l."id" = customer_lead_id()
-      AND l."organizationId" = current_setting('app.user_org_id', true)
+      AND l."organizationId" = (SELECT app_org_id())
   $$;
 REVOKE ALL ON FUNCTION customer_self_phone() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_self_phone() TO shadhil_app;
@@ -2168,8 +2184,8 @@ CREATE OR REPLACE FUNCTION customer_can_read_unit(p_unit_id TEXT) RETURNS BOOLEA
       JOIN "Lead" l ON l."id" = b."leadId"
       WHERE b."unitId" = p_unit_id
         AND b."status" = 'APPROVED'
-        AND b."organizationId" = current_setting('app.user_org_id', true)
-        AND l."organizationId" = current_setting('app.user_org_id', true)
+        AND b."organizationId" = (SELECT app_org_id())
+        AND l."organizationId" = (SELECT app_org_id())
         AND b."leadId" = customer_lead_id()
     )
   $$;
@@ -2184,9 +2200,9 @@ CREATE OR REPLACE FUNCTION unit_customer_user_ids(p_unit_id TEXT) RETURNS SETOF 
     JOIN "User" u ON u."customerLeadId" = l."id"
     WHERE b."unitId" = p_unit_id
       AND b."status" = 'APPROVED'
-      AND b."organizationId" = current_setting('app.user_org_id', true)
-      AND l."organizationId" = current_setting('app.user_org_id', true)
-      AND u."organizationId" = current_setting('app.user_org_id', true)
+      AND b."organizationId" = (SELECT app_org_id())
+      AND l."organizationId" = (SELECT app_org_id())
+      AND u."organizationId" = (SELECT app_org_id())
       AND u."role"::text = 'CUSTOMER'
       AND u."deletedAt" IS NULL
   $$;
@@ -2205,7 +2221,7 @@ CREATE OR REPLACE FUNCTION customer_can_read_phase(p_phase_id TEXT) RETURNS BOOL
       SELECT 1
       FROM "Unit" u
       WHERE u."phaseId" = p_phase_id
-        AND u."organizationId" = current_setting('app.user_org_id', true)
+        AND u."organizationId" = (SELECT app_org_id())
         AND customer_can_read_unit(u."id")
     )
   $$;
@@ -2220,7 +2236,7 @@ CREATE OR REPLACE FUNCTION customer_can_read_project(p_project_id TEXT) RETURNS 
       FROM "Phase" ph
       JOIN "Unit" u ON u."phaseId" = ph."id"
       WHERE ph."projectId" = p_project_id
-        AND u."organizationId" = current_setting('app.user_org_id', true)
+        AND u."organizationId" = (SELECT app_org_id())
         AND customer_can_read_unit(u."id")
     )
   $$;
@@ -2230,7 +2246,7 @@ GRANT EXECUTE ON FUNCTION customer_can_read_project(TEXT) TO shadhil_app;
 
 CREATE POLICY booking_select_customer ON "Booking"
   FOR SELECT USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CUSTOMER'
     AND "status" = 'APPROVED'
     AND "leadId" = customer_lead_id()
@@ -2238,25 +2254,25 @@ CREATE POLICY booking_select_customer ON "Booking"
 
 CREATE POLICY unit_select_customer ON "Unit"
   FOR SELECT USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND customer_can_read_unit("id")
   );
 
 CREATE POLICY phase_select_customer ON "Phase"
   FOR SELECT USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND customer_can_read_phase("id")
   );
 
 CREATE POLICY project_select_customer ON "Project"
   FOR SELECT USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND customer_can_read_project("id")
   );
 
 CREATE POLICY progress_photo_select_customer ON "ProgressPhoto"
   FOR SELECT USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND customer_can_read_unit("unitId")
   );
 
@@ -2282,8 +2298,8 @@ CREATE OR REPLACE FUNCTION project_site_update_recipient_ids(p_project_id TEXT)
     JOIN "User" u ON u."id" = psr."userId"
     WHERE psr."projectId" = p_project_id
       AND psr."kind" = 'PHOTO_LEAD'
-      AND psr."organizationId" = current_setting('app.user_org_id', true)
-      AND u."organizationId" = current_setting('app.user_org_id', true)
+      AND psr."organizationId" = (SELECT app_org_id())
+      AND u."organizationId" = (SELECT app_org_id())
       AND u."deletedAt" IS NULL
     UNION
     SELECT DISTINCT u."id"
@@ -2291,9 +2307,9 @@ CREATE OR REPLACE FUNCTION project_site_update_recipient_ids(p_project_id TEXT)
     JOIN "Team" t ON t."id" = pt."teamId"
     JOIN "User" u ON u."id" = t."managerId"
     WHERE pt."projectId" = p_project_id
-      AND pt."organizationId" = current_setting('app.user_org_id', true)
+      AND pt."organizationId" = (SELECT app_org_id())
       AND t."deletedAt" IS NULL
-      AND u."organizationId" = current_setting('app.user_org_id', true)
+      AND u."organizationId" = (SELECT app_org_id())
       AND u."deletedAt" IS NULL
   $$;
 
@@ -2315,13 +2331,13 @@ CREATE POLICY project_milestone_select_staff ON "ProjectMilestone"
   USING (
     current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC', 'CRON_SERVICE')
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 CREATE POLICY project_milestone_select_engineer ON "ProjectMilestone"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ENGINEER'
     AND EXISTS (
       SELECT 1 FROM "ProjectTeam" pt
@@ -2334,7 +2350,7 @@ CREATE POLICY project_milestone_select_engineer ON "ProjectMilestone"
 CREATE POLICY project_milestone_select_customer ON "ProjectMilestone"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND customer_can_read_project("projectId")
   );
 
@@ -2342,11 +2358,11 @@ CREATE POLICY project_milestone_write_admin ON "ProjectMilestone"
   FOR ALL
   USING (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   )
   WITH CHECK (
     current_setting('app.user_role', true) = 'ADMIN'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- ────────────────────────────────────────────────────────────────────────────
@@ -2463,7 +2479,7 @@ GRANT EXECUTE ON FUNCTION invite_resolve_token(TEXT) TO shadhil_app;
 CREATE POLICY invite_select_admin ON "Invite"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN ('ADMIN', 'OWNER')
   );
 
@@ -2471,7 +2487,7 @@ CREATE POLICY invite_select_admin ON "Invite"
 CREATE POLICY invite_select_manager ON "Invite"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'MANAGER'
     AND "teamId" IS NOT NULL
     AND team_manager_is_self("Invite"."teamId", current_setting('app.user_id', true))
@@ -2481,7 +2497,7 @@ CREATE POLICY invite_select_manager ON "Invite"
 CREATE POLICY invite_select_token ON "Invite"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.invite_token_hash', true) IS NOT NULL
     AND "tokenHash" = current_setting('app.invite_token_hash', true)
   );
@@ -2490,11 +2506,11 @@ CREATE POLICY invite_select_token ON "Invite"
 CREATE POLICY invite_write_admin ON "Invite"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN ('ADMIN', 'OWNER')
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN ('ADMIN', 'OWNER')
   );
 
@@ -2505,13 +2521,13 @@ CREATE POLICY invite_write_admin ON "Invite"
 CREATE POLICY invite_write_manager ON "Invite"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'MANAGER'
     AND "teamId" IS NOT NULL
     AND team_manager_is_self("Invite"."teamId", current_setting('app.user_id', true))
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'MANAGER'
     AND "teamId" IS NOT NULL
     AND team_manager_is_self("Invite"."teamId", current_setting('app.user_id', true))
@@ -2522,12 +2538,12 @@ CREATE POLICY invite_update_accept ON "Invite"
   FOR UPDATE
   USING (
     current_setting('app.user_role', true) = 'INVITE_ACCEPT'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND "tokenHash" = current_setting('app.invite_token_hash', true)
     AND "status" = 'PENDING'
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND "status" = 'ACCEPTED'
   );
 
@@ -2537,7 +2553,7 @@ CREATE POLICY teammember_write_invite_accept ON "TeamMember"
   FOR INSERT
   WITH CHECK (
     current_setting('app.user_role', true) = 'INVITE_ACCEPT'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
     AND "teamId" = current_setting('app.invite_team_id', true)
     AND "userId" = current_setting('app.user_id', true)
   );
@@ -2548,7 +2564,7 @@ CREATE POLICY auditlog_insert_invite_accept ON "AuditLog"
   WITH CHECK (
     current_setting('app.user_role', true) = 'INVITE_ACCEPT'
     AND current_setting('app.user_id', true) IS NOT NULL
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 -- T-WA-VISIT-REPLY (2026-11-28): the cron service account reads the audit rows
@@ -2561,7 +2577,7 @@ CREATE POLICY auditlog_select_cron_service ON "AuditLog"
   USING (
     current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
-    AND "organizationId" = current_setting('app.user_org_id', true)
+    AND "organizationId" = (SELECT app_org_id())
   );
 
 
@@ -2604,12 +2620,12 @@ ALTER TABLE "SiteUpdateDelivery" FORCE ROW LEVEL SECURITY;
 -- here as well would let a forged role borrow a real user's id.
 CREATE POLICY storage_usage_select_member ON "StorageUsage"
   FOR SELECT
-  USING ("organizationId" = current_setting('app.user_org_id', true));
+  USING ("organizationId" = (SELECT app_org_id()));
 
 CREATE POLICY storage_usage_insert_staff ON "StorageUsage"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   );
@@ -2617,12 +2633,12 @@ CREATE POLICY storage_usage_insert_staff ON "StorageUsage"
 CREATE POLICY storage_usage_update_staff ON "StorageUsage"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   );
@@ -2633,12 +2649,12 @@ CREATE POLICY storage_usage_update_staff ON "StorageUsage"
 CREATE POLICY storage_usage_cron_service ON "StorageUsage"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   );
@@ -2657,7 +2673,7 @@ CREATE POLICY storage_usage_cron_service ON "StorageUsage"
 CREATE POLICY site_update_delivery_select_member ON "SiteUpdateDelivery"
   FOR SELECT
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -2669,7 +2685,7 @@ CREATE POLICY site_update_delivery_select_member ON "SiteUpdateDelivery"
           JOIN "Phase" ph ON ph."id" = u."phaseId"
           JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
           WHERE u."id" = "SiteUpdateDelivery"."unitId"
-            AND pt."organizationId" = current_setting('app.user_org_id', true)
+            AND pt."organizationId" = (SELECT app_org_id())
             AND (
               current_setting('app.user_role', true) <> 'ENGINEER'
               OR u."assignedEngineerId" = current_setting('app.user_id', true)
@@ -2697,7 +2713,7 @@ CREATE POLICY site_update_delivery_select_member ON "SiteUpdateDelivery"
 CREATE POLICY site_update_delivery_insert_member ON "SiteUpdateDelivery"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
@@ -2709,7 +2725,7 @@ CREATE POLICY site_update_delivery_insert_member ON "SiteUpdateDelivery"
           JOIN "Phase" ph ON ph."id" = u."phaseId"
           JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
           WHERE u."id" = "SiteUpdateDelivery"."unitId"
-            AND pt."organizationId" = current_setting('app.user_org_id', true)
+            AND pt."organizationId" = (SELECT app_org_id())
             AND (
               current_setting('app.user_role', true) <> 'ENGINEER'
               OR u."assignedEngineerId" = current_setting('app.user_id', true)
@@ -2738,12 +2754,12 @@ CREATE POLICY site_update_delivery_insert_member ON "SiteUpdateDelivery"
 CREATE POLICY site_update_delivery_update_staff ON "SiteUpdateDelivery"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   );
@@ -2752,7 +2768,7 @@ CREATE POLICY site_update_delivery_update_staff ON "SiteUpdateDelivery"
 CREATE POLICY site_update_delivery_delete_admin ON "SiteUpdateDelivery"
   FOR DELETE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'ADMIN'
   );
 
@@ -2762,12 +2778,12 @@ CREATE POLICY site_update_delivery_delete_admin ON "SiteUpdateDelivery"
 CREATE POLICY site_update_delivery_cron_service ON "SiteUpdateDelivery"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   );
@@ -2780,12 +2796,12 @@ ALTER TABLE "ProjectStorageUsage" FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY project_storage_usage_select_member ON "ProjectStorageUsage"
   FOR SELECT
-  USING ("organizationId" = current_setting('app.user_org_id', true));
+  USING ("organizationId" = (SELECT app_org_id()));
 
 CREATE POLICY project_storage_usage_insert_staff ON "ProjectStorageUsage"
   FOR INSERT
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   );
@@ -2793,12 +2809,12 @@ CREATE POLICY project_storage_usage_insert_staff ON "ProjectStorageUsage"
 CREATE POLICY project_storage_usage_update_staff ON "ProjectStorageUsage"
   FOR UPDATE
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) IN
       ('ADMIN', 'MANAGER', 'ENGINEER', 'SALES_EXEC', 'TELECALLER')
   );
@@ -2806,12 +2822,12 @@ CREATE POLICY project_storage_usage_update_staff ON "ProjectStorageUsage"
 CREATE POLICY project_storage_usage_cron_service ON "ProjectStorageUsage"
   FOR ALL
   USING (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   )
   WITH CHECK (
-    "organizationId" = current_setting('app.user_org_id', true)
+    "organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   );

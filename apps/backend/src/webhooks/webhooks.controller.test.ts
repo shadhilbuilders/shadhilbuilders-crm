@@ -15,6 +15,10 @@
 // would let us skip the schema and the policies.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma as runtimePrisma, type PrismaClient, withRlsContext } from '@shadhil/database';
+import { createDirectPrismaClient } from '@shadhil/database/test-db-isolation';
+
+/** The harness credential (bypass), for fixture rows a tenant context cannot create. */
+const directFixtureClient = createDirectPrismaClient();
 
 import { describeMetaErrors, WebhooksController } from './webhooks.controller';
 
@@ -110,20 +114,16 @@ beforeAll(async () => {
   // here rather than reused: this suite runs against shadhil_crm_test, which only
   // carries the shadhil-builders tenant. Seeding has no catch, so a database
   // problem fails the suite instead of silently skipping these tests.
-  await withRlsContext(
-    adminClient,
-    { userId: TEST_USER_ID, role: 'ADMIN', organizationId: OTHER_ORG_ID },
-    async (tx) => {
-      // org_insert_public allows the row itself; everything below needs this
-      // org's own context because the child tables' policies compare
-      // organizationId to app.user_org_id.
-      await tx.organization.upsert({
-        where: { id: OTHER_ORG_ID },
-        update: {},
-        create: { id: OTHER_ORG_ID, name: 'WA Handler Other Org', slug: 'wa-handler-other-org' },
-      });
-    },
-  );
+  // The organisation is created through the harness client, not inside a tenant context.
+  // Since T-TENANT-TOKEN a context resolves its org through app_org_id(), which needs a
+  // TenantKey row, and an organisation that does not exist yet cannot have one: creating it
+  // from inside the context it is about to populate is no longer possible, and pretending
+  // otherwise is what the "assert the new org id in app.user_org_id" trick used to do.
+  await directFixtureClient.organization.upsert({
+    where: { id: OTHER_ORG_ID },
+    update: {},
+    create: { id: OTHER_ORG_ID, name: 'WA Handler Other Org', slug: 'wa-handler-other-org' },
+  });
   await withRlsContext(
     adminClient,
     { userId: OTHER_USER_ID, role: 'ADMIN', organizationId: OTHER_ORG_ID },
