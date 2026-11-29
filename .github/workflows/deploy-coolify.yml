@@ -376,60 +376,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Runs LAST, and only warns: app code must ship even when Coolify's
-      # compose round-trip misbehaves. This closes the hole that made fb0e73b
-      # look deployed when nothing had changed.
+      # Runs LAST and asks the VPS what is actually running.
       #
-      # Compare NORMALIZED, not raw. Coolify stores `docker_compose_raw` as
-      # re-serialized YAML: it strips every comment (0 vs 19 in the repo file)
-      # and re-quotes scalars (`image: 'postgres:16-alpine'`), so a byte or even
-      # a plain-YAML comparison ALWAYS reports a mismatch - verified against the
-      # live service on 2026-10-01. `docker compose config` resolves both sides
-      # into the same canonical form; pinning -p keeps the project name out of
-      # the diff (compose derives it from the directory, which differs between
-      # the checkout and /tmp). python3 is already used in this workflow, so no
-      # pyyaml dependency is needed. Keep the python one-liners SINGLE-LINE: a
-      # multi-line heredoc inside a `run: |` block scalar must be indented, and
-      # Python rejects a uniformly-indented script ("unexpected indent").
-      - name: Verify the compose actually landed
+      # It used to compare Coolify's stored `docker_compose_raw` with the repo
+      # file, and it could not: the repo token can write to Coolify but carries no
+      # `read` permission, so the API answers 403 and the field is absent. The step
+      # decoded nothing, warned "compose sync UNVERIFIED" on every run, and a
+      # warning that always fires is a warning nobody reads. Confirmed against the
+      # live API on 2026-11-28: 403 "Missing required permissions: read".
+      #
+      # Asking the box is both reachable and closer to the question that matters.
+      # fb0e73b was a deploy that reported success while prod kept the previous
+      # images; the image tags on the running containers answer exactly that. This
+      # fails the run rather than warning, because "could not check" is not
+      # "verified" and the whole point of the step is to notice the difference.
+      - name: Verify the running stack is this commit
         run: |
-          set -uo pipefail
-          SVC="0bjahklz8gtdtr4do4r7ae6m"
-          BASE="https://coolify.shadhilbuilders.in/api/v1"
-          AUTH="Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}"
-          rm -f /tmp/stored-raw.yml
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/vps_key
+          chmod 600 ~/.ssh/vps_key
 
-          if ! curl -sS -H "$AUTH" -H "Accept: application/json" \
-                 "$BASE/services/$SVC" -o /tmp/svc.json; then
-            echo "::warning::could not read the service back - compose sync UNVERIFIED"
-            exit 0
-          fi
+          ssh -i ~/.ssh/vps_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+              -o ConnectTimeout=20 -o ConnectionAttempts=3 \
+              deploy@187.126.115.174 \
+              "docker ps --format '{{.Names}}|{{.Image}}'" > /tmp/running.txt
 
-          # `docker_compose_raw` comes back as plain YAML text on this Coolify
-          # build, not base64, so decoding it unconditionally produced an empty
-          # file and the step always warned UNVERIFIED even when the sync was
-          # fine. Verified against the live service on 2026-11-28. Accept either
-          # shape: anything containing a `:` is treated as YAML, and a base64
-          # blob is only decoded when the string is plain base64 characters.
-          python3 -c "import base64,json;d=json.load(open('/tmp/svc.json'));v=(d.get('docker_compose_raw') or '');v=v if ':' in v else (base64.b64decode(v).decode('utf-8','replace') if v and v.replace('=','').replace('+','').replace('/','').isalnum() else v);open('/tmp/stored-raw.yml','w').write(v)" 2>/dev/null || true
-          if [ ! -s /tmp/stored-raw.yml ]; then
-            echo "::warning::Coolify returned no readable docker_compose_raw - compose sync UNVERIFIED"
-            exit 0
-          fi
+          echo "running containers:"
+          sed 's/^/  /' /tmp/running.txt
 
-          # Canonicalize both sides. -p pins the project name (compose otherwise
-          # derives it from the directory name). `tail -n +2` drops the line-1
-          # `name:` field, the only other environment-dependent part.
-          if ! docker compose -p coolify-shadhil -f /tmp/stored-raw.yml config > /tmp/stored.norm 2>/dev/null; then
-            echo "::warning::the compose Coolify is storing does not parse - inspect the service"
-            exit 0
-          fi
-          docker compose -p coolify-shadhil -f docker/coolify-compose.yml config > /tmp/repo.norm 2>/dev/null
+          expected="prod-${GITHUB_SHA::7}"
+          missing=0
+          for repo in api web sse; do
+            image="ghcr.io/shadhilbuilders/shadhil-crm-${repo}:${expected}"
+            # tolerate a digest suffix: some docker versions print
+            # repo:tag@sha256:... instead of the bare tag.
+            if grep -qE "shadhil-crm-${repo}:${expected}(@|$)" /tmp/running.txt; then
+              echo "  ${repo}: running ${expected}"
+            else
+              echo "::error::${repo} is not running ${expected} - the deploy did not swap this image"
+              missing=$((missing + 1))
+            fi
+          done
 
-          if diff -q <(tail -n +2 /tmp/stored.norm) <(tail -n +2 /tmp/repo.norm) >/dev/null; then
-            echo "compose VERIFIED: Coolify's stored definition matches docker/coolify-compose.yml"
-          else
-            echo "::warning::compose MISMATCH - the running stack does NOT match docker/coolify-compose.yml"
-            echo '("<" = what Coolify has, ">" = what this commit expects)'
-            diff <(tail -n +2 /tmp/stored.norm) <(tail -n +2 /tmp/repo.norm) | head -60 || true
+          if [ "$missing" -gt 0 ]; then
+            echo "Images actually running for those repos:"
+            grep -oE "ghcr\.io/shadhilbuilders/shadhil-crm-(api|web|sse):[^ ]+" /tmp/running.txt | sort -u | sed 's/^/  /' || true
+            exit 1
           fi
+          echo "stack VERIFIED: all three images are ${expected}, the commit that triggered this run"
