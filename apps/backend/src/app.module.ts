@@ -33,6 +33,7 @@ import { WhatsappUnknownContactsModule } from './whatsapp-unknown-contacts/whats
 import { FeedbacksModule } from './feedbacks/feedbacks.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { PublicLeadsModule } from './public-leads/public-leads.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import { CustomerProgressModule } from './customer-progress/customer-progress.module';
 import { CustomerPortalModule } from './customer-portal/customer-portal.module';
 import { MilestonesModule } from './milestones/milestones.module';
@@ -87,6 +88,7 @@ import { StorageModule } from './storage/storage.module';
     // in-app inbox row and the browser push.
     OverdueAlertsModule,
     VisitRemindersModule,
+    MaintenanceModule,
     NotificationsModule,
     PushModule,
     AuditModule,
