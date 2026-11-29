@@ -19,6 +19,11 @@ export * from './lead-state-labels';
 // service and the Next.js users/teams surfaces so the rule cannot drift.
 export * from './reporting';
 
+// Per-project site media authority (capture / site page / photo lead).
+// Imported by the NestJS services, the web app, and pinned against the RLS
+// migration by packages/database/test/progress-rls.test.ts.
+export * from './site-authority';
+
 // Per-module DTOs
 export * from './auth';
 export * from './leads';

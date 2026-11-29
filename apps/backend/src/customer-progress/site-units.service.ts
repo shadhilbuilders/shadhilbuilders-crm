@@ -6,13 +6,21 @@
 //   ADMIN / OWNER -> every villa of the project                 (ALL)
 //   anyone else   -> 403 (TELECALLER / SALES_EXEC / CUSTOMER have no site page)
 //
-// Read-only for MANAGER/ADMIN/OWNER (`canCapture` is true for ENGINEER alone).
+// Capture is ENGINEER + MANAGER (2026-11-29): the engineer on their assigned
+// villas, the manager on the villas of the engineers on the teams they lead.
+// ADMIN/OWNER review everything read-only. `canCapture` comes from
+// CAPTURE_ROLES in @shadhil/api-types, the same list the API and RLS enforce.
 // Money is never selected: the site page has no use for it, and the engineer
 // shape is the least-privilege one for every audience.
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { JwtPayload } from '@shadhil/auth';
 import { rlsContextFrom, withRlsContext, type Prisma, type PrismaClient } from '@shadhil/database';
-import type { SiteUnitScope, SiteUnitsResult } from '@shadhil/api-types';
+import {
+  canCaptureMedia,
+  hasSitePage,
+  type SiteUnitScope,
+  type SiteUnitsResult,
+} from '@shadhil/api-types';
 
 import { toUnitRow, unitRowSelectFor } from '../inventory/unit-row';
 import { extrasFor, loadUnitUpdateExtras } from '../inventory/unit-update-summary';
@@ -23,6 +31,9 @@ export const SITE_UNITS_CAP = 200;
 
 /** Scope for a role, or null when the role has no Site updates page. */
 export function siteScopeFor(role: JwtPayload['role']): SiteUnitScope | null {
+  // One shipped list (@shadhil/api-types SITE_PAGE_ROLES); the role-to-scope map
+  // below stays local because it is about what the page SHOWS, not who may see it.
+  if (!hasSitePage(role)) return null;
   if (role === 'ENGINEER') return 'ASSIGNED';
   if (role === 'MANAGER') return 'MANAGED';
   if (role === 'ADMIN' || role === 'OWNER') return 'ALL';
@@ -78,7 +89,7 @@ export class SiteUnitsService {
       );
       return {
         scope,
-        canCapture: actor.role === 'ENGINEER',
+        canCapture: canCaptureMedia(actor.role),
         total,
         rows: rows.map((r) => toUnitRow(r, false, extrasFor(extras, r.id))),
       };

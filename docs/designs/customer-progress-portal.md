@@ -76,6 +76,16 @@ MANAGER-role users and NOT via the sales CRM pages.
   their team is linked (ProjectTeam) and they hold a TeamMember row. No leads,
   no chats, no bookings, no revenue anywhere. Site staff never hold MANAGER;
   MANAGER stays the sales leadership role it is today.
+
+> **Amendment 2026-11-29 (shipped, Round 73).** Capture is ENGINEER + MANAGER: the
+> engineer on assigned villas, the manager on villas assigned to an engineer on a team
+> they lead. The "NOT by MANAGER-role users" line above is superseded by the owner's
+> instruction; MANAGER capture is restricted to the villas on the manager's Site updates
+> page. Correct/delete is creator + ADMIN + the MANAGER of a linked team + the project's
+> photo lead, and the flag is grantable only to ENGINEER or MANAGER. The shipped lists
+> live in `packages/api-types/src/site-authority.ts` and are restated by the RLS
+> migration `20261129120000_site_role_matrix`.
+
 - Supervision is a team permission, not a role: `TeamMember.photoLead: boolean`
   (default false). photoLead=true adds exactly two powers: correct/delete
   another engineer's photo (T7 correction work, supervisor-only) and

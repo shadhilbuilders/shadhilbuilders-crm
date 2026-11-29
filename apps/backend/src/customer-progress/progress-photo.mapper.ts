@@ -228,13 +228,21 @@ export interface ViewerScope {
   viewer: { userId: string; role: string } | null;
   /** True when the viewer holds PHOTO_LEAD on this photo's project. */
   leadsProject: boolean;
+  /**
+   * True when the viewer MANAGES a team linked to this photo's project
+   * (2026-11-29). Rank, not the flag: a manager supervises the villas of the
+   * engineers on the teams they lead, which is exactly the SELECT arm RLS
+   * already gives them, and it is the everyday "fix my engineer's caption" path
+   * that used to require an admin to grant photo lead first.
+   */
+  managesProject: boolean;
 }
 
 /** The RLS mutation predicate, restated for the UI. ADMIN (OWNER travels as ADMIN). */
 export function canMutateRow(row: { createdBy: string | null }, scope: ViewerScope): boolean {
   if (scope.viewer === null) return false; // buyer: read-only by design (D5)
   if (scope.viewer.role === 'ADMIN' || scope.viewer.role === 'OWNER') return true;
-  if (scope.leadsProject) return true;
+  if (scope.leadsProject || scope.managesProject) return true;
   return row.createdBy !== null && row.createdBy === scope.viewer.userId;
 }
 

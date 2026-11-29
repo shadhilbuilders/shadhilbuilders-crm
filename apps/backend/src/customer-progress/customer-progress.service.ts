@@ -19,7 +19,7 @@ import {
   ServiceUnavailableException,
   forwardRef,
 } from '@nestjs/common';
-import { ConstructionStageSchema } from '@shadhil/api-types';
+import { ConstructionStageSchema, canCaptureMedia, canLeadPhotos } from '@shadhil/api-types';
 import { z } from 'zod';
 
 import { isAdminClass } from '../users/roles';
@@ -46,6 +46,24 @@ import {
   type TimelinePhotoDto,
   type TimelineResponseDto,
 } from './progress-photo.mapper';
+
+// ── Access roles ─────────────────────────────────────────────────────────────
+
+/**
+ * Roles that may READ a unit's site timeline even though they cannot capture.
+ *
+ * Deliberately wider than `CAPTURE_ROLES` until the Site updates page changes:
+ * a project member who is not site staff still opens the timeline from the
+ * inventory sheet. Capture is narrowed separately and for a different reason
+ * (see assertUnitAccess). If this list ever needs to grow, change it here and
+ * nowhere else; the RLS SELECT policy is the wall, this is the message.
+ */
+const READ_ROLES: readonly JwtPayload['role'][] = [
+  'ENGINEER',
+  'MANAGER',
+  'SALES_EXEC',
+  'TELECALLER',
+];
 
 // ── DTOs ────────────────────────────────────────────────────────────────────
 
@@ -179,6 +197,7 @@ export class CustomerProgressService {
   async assertUnitAccess(
     actor: JwtPayload,
     unitId: string,
+    intent: 'read' | 'capture',
   ): Promise<{ projectId: string; unitNumber: string; plotNumber: number | null }> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const unit = await tx.unit.findFirst({
@@ -206,12 +225,18 @@ export class CustomerProgressService {
           unitNumber: unit.unitNumber,
           plotNumber: unit.plotNumber,
         };
-      if (
-        actor.role === 'ENGINEER' ||
-        actor.role === 'MANAGER' ||
-        actor.role === 'SALES_EXEC' ||
-        actor.role === 'TELECALLER'
-      ) {
+
+      // Capture is NARROWER than reading (2026-11-29). A project member may open
+      // the timeline, but putting a photo on a villa fires a buyer-facing WhatsApp
+      // site update (first photo of the day), so the roles allowed to capture are
+      // one shipped list in @shadhil/api-types - the same list the RLS insert
+      // policy restates and the web capture controls read.
+      if (intent === 'capture' && !canCaptureMedia(actor.role)) {
+        throw new ForbiddenException(
+          `${actor.role} cannot capture site media. Ask an admin if this is wrong.`,
+        );
+      }
+      if (READ_ROLES.includes(actor.role)) {
         const member = await tx.projectTeam.findFirst({
           where: {
             projectId: unit.phase.projectId,
@@ -223,19 +248,52 @@ export class CustomerProgressService {
           },
           select: { projectId: true },
         });
-        if (member !== null)
+        if (member !== null) {
+          // MANAGER capture is scoped to the villas on their Site updates page:
+          // assigned to an engineer who sits on a team this manager leads. RLS
+          // enforces the same shape in progress_photo_insert_member; without this
+          // branch the service would allow an upload the page never offers.
+          if (intent === 'capture' && actor.role === 'MANAGER') {
+            if (unit.assignedEngineerId === null) {
+              throw new ForbiddenException(
+                'This villa has no assigned engineer, so it is not on your site list.',
+              );
+            }
+            const managed = await tx.projectTeam.findFirst({
+              where: {
+                projectId: unit.phase.projectId,
+                organizationId: actor.organizationId,
+                team: {
+                  deletedAt: null,
+                  managerId: actor.sub,
+                  teamMembers: { some: { userId: unit.assignedEngineerId } },
+                },
+              },
+              select: { projectId: true },
+            });
+            if (managed === null) {
+              throw new ForbiddenException(
+                'This villa is assigned to an engineer outside the teams you lead.',
+              );
+            }
+          }
           return {
             projectId: unit.phase.projectId,
             unitNumber: unit.unitNumber,
             plotNumber: unit.plotNumber,
           };
+        }
       }
       throw new ForbiddenException('You are not assigned to this project.');
     });
   }
 
   async upload(actor: JwtPayload, unitId: string, dto: UploadPhotoDto): Promise<TimelinePhotoDto> {
-    const { projectId, unitNumber, plotNumber } = await this.assertUnitAccess(actor, unitId);
+    const { projectId, unitNumber, plotNumber } = await this.assertUnitAccess(
+      actor,
+      unitId,
+      'capture',
+    );
 
     const buf = Buffer.from(dto.base64, 'base64');
     if (buf.length === 0) throw new BadRequestException('Empty file');
@@ -422,7 +480,7 @@ export class CustomerProgressService {
     unitId: string,
     cursorRaw: string | undefined,
   ): Promise<TimelineResponseDto> {
-    const { projectId } = await this.assertUnitAccess(actor, unitId);
+    const { projectId } = await this.assertUnitAccess(actor, unitId, 'read');
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       // Staff-only advisory flag (slice 4): should this viewer be offered the
       // edit/delete controls? Read here rather than in the mapper because the
@@ -437,11 +495,30 @@ export class CustomerProgressService {
         },
         select: { projectId: true },
       });
+      // Rank arm (2026-11-29): does this viewer LEAD a team linked to the project?
+      // One indexed findFirst per page, computed once - never per row. This is the
+      // advisory flag behind the edit/delete controls; the mutation routes read the
+      // row inside the caller's context, so RLS stays the wall.
+      const manages =
+        lead !== null
+          ? { projectId }
+          : await tx.projectTeam.findFirst({
+              where: {
+                projectId,
+                organizationId: actor.organizationId,
+                team: { managerId: actor.sub, deletedAt: null },
+              },
+              select: { projectId: true },
+            });
       return readTimelinePage(tx, {
         unitId,
         organizationId: actor.organizationId,
         cursorRaw,
-        scope: { viewer: { userId: actor.sub, role: actor.role }, leadsProject: lead !== null },
+        scope: {
+          viewer: { userId: actor.sub, role: actor.role },
+          leadsProject: lead !== null,
+          managesProject: manages !== null,
+        },
       });
     });
   }
@@ -464,9 +541,20 @@ export class CustomerProgressService {
       if (project === null) throw new NotFoundException('Project not found.');
       const user = await tx.user.findFirst({
         where: { id: userId, organizationId: actor.organizationId, deletedAt: null },
-        select: { id: true },
+        select: { id: true, role: true },
       });
       if (user === null) throw new NotFoundException('User not found.');
+
+      // 2026-11-29: the flag is only useful to someone with a site surface.
+      // Granting it to a TELECALLER used to succeed (the only rule was
+      // "staffed"), toast a success, and hand out authority no page could use.
+      // PHOTO_LEAD_ROLES is the shipped list the RLS lead arm also checks, so a
+      // hand-written row for another role stays inert.
+      if (!canLeadPhotos(user.role)) {
+        throw new BadRequestException(
+          `A ${user.role} has no site surface. Photo lead is for an ENGINEER or a MANAGER.`,
+        );
+      }
 
       // 2026-11-07: on GRANT, the target must actually be STAFFED on this
       // project.
@@ -729,7 +817,13 @@ export class CustomerProgressService {
         organizationId: actor.organizationId,
         cursorRaw: undefined,
         onlyPhotoId: photo.id,
-        scope: { viewer: { userId: actor.sub, role: actor.role }, leadsProject: true },
+        // The actor just wrote this row through an authorized route, so both
+        // advisory flags are true: the response keeps the edit controls visible.
+        scope: {
+          viewer: { userId: actor.sub, role: actor.role },
+          leadsProject: true,
+          managesProject: true,
+        },
       });
       return page.photos[0] ?? null;
     });

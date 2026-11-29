@@ -5,6 +5,8 @@ import { useCallback } from 'react';
 
 import { authClient } from '@/lib/auth-client';
 
+import { canCaptureMedia, hasSitePage } from '@shadhil/api-types';
+
 import { sessionUserFromSession, type SessionUser } from '@/apis/client';
 
 type SessionResult = {
@@ -214,17 +216,25 @@ export function isSiteOnlyRole(role: Role | undefined): boolean {
 
 /**
  * Roles with a Site updates page (2026-11-10): the engineer (captures), plus
- * MANAGER/ADMIN/OWNER (review, read-only). TELECALLER is deliberately out.
+ * MANAGER/ADMIN/OWNER (review). TELECALLER is deliberately out.
  * Do NOT widen `isSiteRole` instead - the inventory page uses that to hide the
  * money columns, which admins and managers must keep.
+ *
+ * 2026-11-29: the list lives in @shadhil/api-types (SITE_PAGE_ROLES) because the
+ * NestJS page gate and this nav gate must not be able to disagree. Import-time
+ * parity is pinned by session.test.ts.
  */
 export function canViewSiteUpdates(role: Role | undefined): boolean {
-  return role === 'ENGINEER' || role === 'MANAGER' || role === 'ADMIN' || role === 'OWNER';
+  return hasSitePage(role);
 }
 
-/** Only the ENGINEER captures site photos; every other viewer is read-only. */
+/**
+ * Capture roles (2026-11-29): ENGINEER on assigned villas, MANAGER on the villas
+ * of the engineers on the teams they lead. Same shipped list the API enforces
+ * (CAPTURE_ROLES); this function only decides whether the controls render.
+ */
 export function canCaptureSitePhotos(role: Role | undefined): boolean {
-  return role === 'ENGINEER';
+  return canCaptureMedia(role);
 }
 
 /** Telecaller is the only role that schedules + confirms visits (Model C). */ export function canScheduleVisits(

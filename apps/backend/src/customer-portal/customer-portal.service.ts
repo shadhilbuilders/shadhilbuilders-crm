@@ -280,7 +280,7 @@ export class CustomerPortalService {
         // A buyer has no write arm on any table (spec D5), so canMutate is
         // false on every row. Passed explicitly to keep the wire shape
         // identical to the staff timeline.
-        scope: { viewer: null, leadsProject: false },
+        scope: { viewer: null, leadsProject: false, managesProject: false },
       });
     });
   }

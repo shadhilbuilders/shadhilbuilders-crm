@@ -2156,3 +2156,50 @@ Still open by design: this moves the secret from the connection string to the ap
 environment, so a leaked application environment still forges. A login per tenant is the only
 shape that closes that, and it stays unbuilt for the connection arithmetic reason already
 recorded in `TENANT-IDENTITY.md`.
+
+## Round 73 - 2026-11-29 - Site media authority becomes one list, and sales roles lose capture
+
+The question was "is photo lead working?". Three layers said yes (18 RLS cases, 302 backend
+tests, 17 web cases) and production showed the switch had been flipped four times by the owner
+on 2026-11-22 and ended OFF, with no grant standing. Auditing it found the rule written on four
+surfaces that had drifted:
+
+| surface                              | said who may capture                      |
+| ------------------------------------ | ----------------------------------------- |
+| `assertUnitAccess` (service)         | ENGINEER, MANAGER, SALES_EXEC, TELECALLER |
+| `canCaptureSitePhotos` (web)         | ENGINEER                                  |
+| `progress_photo_insert_member` (RLS) | any role with a TeamMember row            |
+| the design doc                       | "NOT by MANAGER-role users"               |
+
+The consequence was not cosmetic: the first photo of the day per villa fires a buyer-facing
+WhatsApp site update, so a TELECALLER or SALES_EXEC on a linked team could put a message on a
+buyer's phone by calling an endpoint the UI never offered them.
+
+Decisions (owner, 2026-11-29):
+
+1. **Capture = ENGINEER + MANAGER.** ENGINEER on assigned villas; MANAGER on villas assigned to
+   an engineer on a team they lead (the MANAGED scope of the Site updates page, so capture and
+   the page cannot disagree). TELECALLER and SALES_EXEC removed from the service, the RLS
+   INSERT policy, and the page gate.
+2. **Correct/delete by rank.** A MANAGER may mutate a photo on a project one of their teams is
+   linked to. This replaces "an admin must grant photo lead first" for the everyday correction
+   and mirrors the SELECT arm they already had: fix what you can see.
+3. **Photo lead survives as cross-team supervision, restricted to the site roles.** Granting it
+   to a TELECALLER used to succeed and toast a success for authority no page could exercise;
+   the service refuses it with a reason and the RLS lead arm checks the role, so a hand-written
+   row is inert.
+4. **Unassigned villas stay invisible to managers.** No new read scope rides along with a role
+   gate. A manager cannot document a villa before an engineer owns it; that is additive later.
+
+The lists now live once, in `packages/api-types/src/site-authority.ts`. The migration
+`20261129120000_site_role_matrix` restates them in SQL, and `progress-rls.test.ts` parses both
+the source and the migration and fails if they diverge. The web gates delegate instead of
+restating, pinned by `apps/web/src/lib/site-authority.test.ts`.
+
+One measurement that shaped the design: an ENGINEER holding photo lead can only act on the
+villas assigned to them, because the lead arm's subquery resolves the project THROUGH `Unit`
+and `unit_select_assigned_engineer` hides everything else. The grant was silently narrower than
+the toast promised. Under the new matrix that is coherent (rank and assignment are the same
+question for a manager), and the lead is what covers the sibling-team case assignment cannot
+express. `references/progress-photo-authority.md` in the shadhil-crm-dev skill records the
+probe recipe.

@@ -95,10 +95,19 @@ describe('SiteUnitsService.list', () => {
     expect(call.take).toBe(200);
   });
 
-  it('MANAGER is read-only and team-scoped', async () => {
+  it('MANAGER is team-scoped and MAY capture on those villas (2026-11-29)', async () => {
     const { service, unit } = makeService();
     const res = await service.list(actorAs('MANAGER', 'mgr-1'), 'proj-1');
-    expect(res).toMatchObject({ scope: 'MANAGED', canCapture: false });
+    expect(res).toMatchObject({ scope: 'MANAGED', canCapture: true });
     expect(unit.findMany.mock.calls[0]?.[0]?.where).toHaveProperty('assignedEngineer');
+  });
+
+  it('fails_when= a sales role inherits capture from team membership', async () => {
+    for (const role of ['TELECALLER', 'SALES_EXEC'] as const) {
+      const { service } = makeService();
+      await expect(service.list(actorAs(role), 'proj-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    }
   });
 });

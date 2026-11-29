@@ -22,6 +22,9 @@
 // test, real cuid2 ids, idempotent upserts. Reuses the RLS matrix's two-org
 // fixture ids where overlapping (project/phase/unit/team A) so the suites
 // share a fixture world rather than inventing a second one.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { prisma } from '../src/index';
@@ -53,6 +56,17 @@ const ENG_A_ID = 'cq9kvh1p2m7n3r8s4t5u6vwa'; // engineer on team A
 const ENG_B_ID = 'cq9kvh1p2m7n3r8s4t5u6vwb'; // engineer on team B (sibling org surface)
 const ENG_N_ID = 'cq9kvh1p2m7n3r8s4t5u6vwc'; // engineer with NO team membership
 const PL_A_ID = 'cq9kvh1p2m7n3r8s4t5u6vwd'; // photo-lead (manager of team A, no TeamMember row)
+
+// ── 2026-11-29 site role matrix ──────────────────────────────────────────────
+// TC_A / SE_A are ordinary team-A members whose role has no site surface: the
+// pair that used to reach the upload route. MGR_B leads team B, so the manager
+// arm is proven on the project they lead and denied on project A.
+const TC_A_ID = 'cq9kvh1p2m7n3r8s4t5u6vt3';
+const SE_A_ID = 'cq9kvh1p2m7n3r8s4t5u6vt4';
+const MGR_B_ID = 'cq9kvh1p2m7n3r8s4t5u6vt5';
+const MGR_B_PHOTO_ID = 'cq9kvh1p2m7n3r8s4t5u6vt6'; // project B, created by eng-B
+const TC_PHOTO_ID = 'cq9kvh1p2m7n3r8s4t5u6vt7'; // project A, created by the telecaller
+const MATRIX_PHOTO_IDS = [MGR_B_PHOTO_ID, TC_PHOTO_ID] as const;
 
 const PHOTO_SELF_ID = 'cq9kvh1p2m7n3r8s4t5u6vwe'; // eng A's own photo
 const PHOTO_OTHER_ID = 'cq9kvh1p2m7n3r8s4t5u6vwf'; // eng B's photo (same unit - cross-project probe)
@@ -86,6 +100,9 @@ async function buildFixture(): Promise<void> {
     { id: ENG_B_ID, role: 'ENGINEER' as const, email: 'eng-b@fixture.x' },
     { id: ENG_N_ID, role: 'ENGINEER' as const, email: 'eng-n@fixture.x' },
     { id: PL_A_ID, role: 'MANAGER' as const, email: 'pl-a@fixture.x' },
+    { id: TC_A_ID, role: 'TELECALLER' as const, email: 'tc-a@fixture.x' },
+    { id: SE_A_ID, role: 'SALES_EXEC' as const, email: 'se-a@fixture.x' },
+    { id: MGR_B_ID, role: 'MANAGER' as const, email: 'mgr-b@fixture.x' },
   ];
   for (const u of users) {
     await adminPrisma.user.upsert({
@@ -112,8 +129,13 @@ async function buildFixture(): Promise<void> {
   });
   await adminPrisma.team.upsert({
     where: { id: TEAM_B_ID },
-    update: {},
-    create: { id: TEAM_B_ID, name: 'Fixture B', organizationId: ORG_ID },
+    update: { managerId: MGR_B_ID },
+    create: {
+      id: TEAM_B_ID,
+      name: 'Fixture B',
+      managerId: MGR_B_ID,
+      organizationId: ORG_ID,
+    },
   });
 
   // Projects + phases + units (the matrix fixture world may not exist when
@@ -200,6 +222,15 @@ async function buildFixture(): Promise<void> {
     create: { userId: ENG_B_ID, teamId: TEAM_B_ID, organizationId: ORG_ID },
   });
 
+  // 2026-11-29: the two roles that lost capture, as ordinary team members.
+  for (const userId of [TC_A_ID, SE_A_ID] as const) {
+    await adminPrisma.teamMember.upsert({
+      where: { userId_teamId: { userId, teamId: TEAM_A_ID } },
+      update: {},
+      create: { userId, teamId: TEAM_A_ID, organizationId: ORG_ID },
+    });
+  }
+
   // Photo-lead grant on project A only (never project B - sibling-project
   // leak is the thing the per-project table exists to prevent).
   await adminPrisma.projectStaffRole.upsert({
@@ -252,6 +283,9 @@ const engN = { userId: ENG_N_ID, role: 'ENGINEER' as const, organizationId: ORG_
 const engB = { userId: ENG_B_ID, role: 'ENGINEER' as const, organizationId: ORG_ID };
 const plA = { userId: PL_A_ID, role: 'MANAGER' as const, organizationId: ORG_ID };
 const admin = { userId: 'admin-fixture', role: 'ADMIN' as const, organizationId: ORG_ID };
+const tcA = { userId: TC_A_ID, role: 'TELECALLER' as const, organizationId: ORG_ID };
+const seA = { userId: SE_A_ID, role: 'SALES_EXEC' as const, organizationId: ORG_ID };
+const mgrB = { userId: MGR_B_ID, role: 'MANAGER' as const, organizationId: ORG_ID };
 
 const maybe = DATABASE_AVAILABLE ? describe : describe.skip;
 
@@ -272,7 +306,15 @@ maybe('Customer progress RLS (issue #7 slice 1)', () => {
     // ProgressPhoto_pkey.
     await adminPrisma.progressPhoto.deleteMany({
       where: {
-        id: { in: [PHOTO_SELF_ID, PHOTO_OTHER_ID, PHOTO_ADMIN_ID, ...DELETE_TEST_PHOTO_IDS] },
+        id: {
+          in: [
+            PHOTO_SELF_ID,
+            PHOTO_OTHER_ID,
+            PHOTO_ADMIN_ID,
+            ...DELETE_TEST_PHOTO_IDS,
+            ...MATRIX_PHOTO_IDS,
+          ],
+        },
       },
     });
     await adminPrisma.projectStaffRole.deleteMany({
@@ -496,6 +538,155 @@ maybe('Customer progress RLS (issue #7 slice 1)', () => {
     // The denied row survived.
     const survivor = await adminPrisma.progressPhoto.findUnique({ where: { id: D_NONE_ID } });
     expect(survivor).not.toBeNull();
+  });
+
+  // ── 2026-11-29 site role matrix ─────────────────────────────────────────────
+  // protects= the manager rank arm (fix what you can see), the capture role gate
+  //           (team membership alone no longer buys an upload), and the lead
+  //           arm's role gate (a flag on a role with no site surface is inert);
+  // fails_when= any of the three drifts back open;
+  // no_claim= these are RLS facts, not the service's 403/400 messages - those
+  //           live in apps/backend/src/customer-progress/*.test.ts.
+  it('protects= a MANAGER who leads a linked team edits and deletes there; fails_when= rank reaches another project', async () => {
+    // MGR-B leads team B, which links project B. PHOTO_OTHER is on project B.
+    const edited = await withRlsContext(prisma, mgrB, async (tx) =>
+      tx.progressPhoto.update({ where: { id: PHOTO_OTHER_ID }, data: { caption: 'manager-edit' } }),
+    );
+    expect(edited.caption).toBe('manager-edit');
+
+    // Project A is led by PL-A: rank must not travel across projects.
+    await expect(
+      withRlsContext(prisma, mgrB, async (tx) =>
+        tx.progressPhoto.update({ where: { id: PHOTO_SELF_ID }, data: { caption: 'nope' } }),
+      ),
+    ).rejects.toThrow();
+
+    // DELETE arm: a throwaway row on project B.
+    await adminPrisma.progressPhoto.create({
+      data: {
+        id: MGR_B_PHOTO_ID,
+        unitId: 'cq9kvh1p2m7n3r8s4t5u6vwj',
+        phaseId: PHASE_B_ID,
+        organizationId: ORG_ID,
+        key: `progress/mgr-b-${MGR_B_PHOTO_ID}.jpg`,
+        mimeType: 'image/jpeg',
+        filename: 'mgr-b.jpg',
+        caption: 'delete me',
+        takenAt: new Date('2026-10-26T13:00:00Z'),
+        createdBy: ENG_B_ID,
+      },
+    });
+    const asManager = await withRlsContext(prisma, mgrB, async (tx) =>
+      tx.progressPhoto.deleteMany({ where: { id: MGR_B_PHOTO_ID } }),
+    );
+    expect(asManager.count).toBe(1);
+  });
+
+  it('protects= TELECALLER and SALES_EXEC cannot INSERT or edit a photo; fails_when= capture rides on team membership', async () => {
+    // A telecaller on team A: SELECT passes (ordinary member), capture does not.
+    for (const actor of [tcA, seA] as const) {
+      await expect(
+        withRlsContext(prisma, actor, async (tx) =>
+          tx.progressPhoto.create({
+            data: {
+              id: TC_PHOTO_ID,
+              unitId: UNIT_A_ID,
+              phaseId: PHASE_A_ID,
+              organizationId: ORG_ID,
+              key: 'progress/telecaller.jpg',
+              mimeType: 'image/jpeg',
+              filename: 'telecaller.jpg',
+              caption: 'should not exist',
+              takenAt: new Date('2026-10-26T14:00:00Z'),
+              createdBy: actor.userId,
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+
+    // A legacy row (harness-created) is visible to its creator but no longer
+    // editable by them: the creator arm is a capture role.
+    await adminPrisma.progressPhoto.create({
+      data: {
+        id: TC_PHOTO_ID,
+        unitId: UNIT_A_ID,
+        phaseId: PHASE_A_ID,
+        organizationId: ORG_ID,
+        key: 'progress/legacy-telecaller.jpg',
+        mimeType: 'image/jpeg',
+        filename: 'legacy.jpg',
+        caption: 'legacy',
+        takenAt: new Date('2026-10-26T14:05:00Z'),
+        createdBy: TC_A_ID,
+      },
+    });
+    const visible = await withRlsContext(prisma, tcA, async (tx) =>
+      tx.progressPhoto.findMany({ where: { id: TC_PHOTO_ID }, select: { id: true } }),
+    );
+    expect(visible).toHaveLength(1);
+
+    const denied = await withRlsContext(prisma, tcA, async (tx) =>
+      tx.progressPhoto.deleteMany({ where: { id: TC_PHOTO_ID } }),
+    );
+    expect(denied.count).toBe(0);
+  });
+
+  it('protects= a PHOTO_LEAD row on a TELECALLER is inert; fails_when= the flag outranks the role', async () => {
+    await adminPrisma.projectStaffRole.create({
+      data: { userId: TC_A_ID, projectId: PROJ_A_ID, kind: 'PHOTO_LEAD', organizationId: ORG_ID },
+    });
+    try {
+      // The row is visible to them (ordinary team member); the lead arm must not
+      // hand them the pen. Prisma surfaces the zero-row UPDATE as P2025.
+      await expect(
+        withRlsContext(prisma, tcA, async (tx) =>
+          tx.progressPhoto.update({ where: { id: PHOTO_SELF_ID }, data: { caption: 'flag' } }),
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await adminPrisma.projectStaffRole.deleteMany({
+        where: { userId: TC_A_ID, kind: 'PHOTO_LEAD' },
+      });
+    }
+  });
+
+  it('protects= the API role lists and the migration SQL agree; fails_when= one surface is edited alone', () => {
+    // Read the SOURCE of the shipped lists rather than importing the package: the
+    // database package does not depend on @shadhil/api-types, and a test that
+    // restates the list would re-encode the bug it exists to catch.
+    const authority = readFileSync(
+      resolve(__dirname, '../../api-types/src/site-authority.ts'),
+      'utf8',
+    );
+    const fromSource = (name: string): string[] => {
+      const m = authority.match(new RegExp(`${name} = \\[([^\\]]+)\\]`));
+      return (m?.[1] ?? '')
+        .split(',')
+        .map((v) => v.trim().replace(/'/g, ''))
+        .filter((v) => v !== '')
+        .sort();
+    };
+    const shipped = [fromSource('CAPTURE_ROLES'), fromSource('PHOTO_LEAD_ROLES')];
+    expect(shipped[0]).toEqual(['ENGINEER', 'MANAGER']);
+    expect(shipped[1]).toEqual(['ENGINEER', 'MANAGER']);
+
+    const sql = readFileSync(
+      resolve(__dirname, '../prisma/migrations/20261129120000_site_role_matrix/migration.sql'),
+      'utf8',
+    );
+    const listed = [
+      ...sql.matchAll(/current_setting\('app\.user_role', true\) IN \(([^)]+)\)/g),
+    ].map((m) =>
+      (m[1] ?? '')
+        .split(',')
+        .map((v) => v.trim().replace(/'/g, ''))
+        .sort(),
+    );
+    expect(listed.length).toBeGreaterThan(0);
+    for (const list of listed) {
+      expect(shipped.map((s) => s.join(',')).includes(list.join(','))).toBe(true);
+    }
   });
 
   it('protects= creator label helper; fails_when= cross-org or no-context reads', async () => {

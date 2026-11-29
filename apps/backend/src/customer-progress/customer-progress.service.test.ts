@@ -572,10 +572,19 @@ describe('UpdatePhotoSchema - partial writes (stage and caption are independent)
 // caller. These pin the four branches directly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function makeAccessService(over: { unit?: unknown; member?: unknown }) {
+function makeAccessService(over: { unit?: unknown; member?: unknown; managed?: unknown }) {
   const built = makeUploadService();
   if ('unit' in over) built.client.unit.findFirst.mockResolvedValue(over.unit);
-  const projectTeamFindFirst = vi.fn().mockResolvedValue(over.member ?? null);
+  // Two different questions reach the same table since 2026-11-29:
+  //   * "is the actor on / manager of a linked team?"  -> the membership arm
+  //   * "is this villa assigned to an engineer on a team they LEAD?" -> capture arm
+  // Answering both with one canned value would make the manager capture gate
+  // untestable, so the mock routes on the query shape.
+  const projectTeamFindFirst = vi.fn(async (args: { where?: { team?: object } }) => {
+    const wantsManagedVilla =
+      args?.where?.team !== undefined && 'teamMembers' in (args.where.team as object);
+    return wantsManagedVilla ? (over.managed ?? null) : (over.member ?? null);
+  });
   Object.assign(built.client, { projectTeam: { findFirst: projectTeamFindFirst } });
   return { ...built, projectTeamFindFirst };
 }
@@ -619,17 +628,38 @@ describe('assertUnitAccess - the service returns a typed status, not a silent em
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('fails_when= the assignment check leaks onto MANAGER (they review via team membership)', async () => {
-    const { service } = makeAccessService({
-      unit: { ...UNIT, assignedEngineerId: null },
+  it('protects= a MANAGER captures on a villa owned by an engineer on their team; fails_when= capture reaches an unowned or foreign villa', async () => {
+    const png = PNG_BYTES.toString('base64');
+    const managed = makeAccessService({
+      unit: { ...UNIT, assignedEngineerId: 'eng-on-my-team' },
       member: { projectId: 'proj-1' },
+      managed: { projectId: 'proj-1' },
     });
     await expect(
-      service.upload(actorAs('MANAGER'), 'unit-1', {
-        ...UPLOAD_DTO,
-        base64: PNG_BYTES.toString('base64'),
-      }),
+      managed.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
     ).resolves.toBeDefined();
+
+    // HC3 of the 2026-11-29 role matrix: no engineer, no manager capture. The
+    // villa is not on the manager's Site updates page either, so a success here
+    // would be an upload nobody asked for.
+    const unassigned = makeAccessService({
+      unit: { ...UNIT, assignedEngineerId: null },
+      member: { projectId: 'proj-1' },
+      managed: { projectId: 'proj-1' },
+    });
+    await expect(
+      unassigned.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // ...and a villa assigned to an engineer outside the teams they lead.
+    const foreign = makeAccessService({
+      unit: { ...UNIT, assignedEngineerId: 'someone-else' },
+      member: { projectId: 'proj-1' },
+      managed: null,
+    });
+    await expect(
+      foreign.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('ADMIN reaches any org unit without a project-team lookup', async () => {
@@ -643,15 +673,31 @@ describe('assertUnitAccess - the service returns a typed status, not a silent em
     expect(projectTeamFindFirst).not.toHaveBeenCalled();
   });
 
-  it('protects= a project member may upload (one row per staff role)', async () => {
-    for (const role of STAFF_ROLES) {
-      const { service } = makeAccessService({ unit: UNIT, member: { projectId: 'proj-1' } });
+  it('protects= only a CAPTURE role uploads; fails_when= team membership alone buys capture (2026-11-29)', async () => {
+    const png = PNG_BYTES.toString('base64');
+    for (const role of ['ENGINEER', 'MANAGER'] as const) {
+      const { service } = makeAccessService({
+        unit: UNIT,
+        member: { projectId: 'proj-1' },
+        managed: { projectId: 'proj-1' },
+      });
       await expect(
-        service.upload(actorAs(role), 'unit-1', {
-          ...UPLOAD_DTO,
-          base64: PNG_BYTES.toString('base64'),
-        }),
+        service.upload(actorAs(role), 'unit-1', { ...UPLOAD_DTO, base64: png }),
       ).resolves.toBeDefined();
+    }
+
+    // The hole this closes: a TELECALLER or SALES_EXEC on a linked team reached
+    // the upload route (they are ordinary team members) and the first photo of
+    // the day per villa fires a buyer-facing WhatsApp site update.
+    for (const role of ['SALES_EXEC', 'TELECALLER'] as const) {
+      const { service } = makeAccessService({
+        unit: UNIT,
+        member: { projectId: 'proj-1' },
+        managed: { projectId: 'proj-1' },
+      });
+      await expect(
+        service.upload(actorAs(role), 'unit-1', { ...UPLOAD_DTO, base64: png }),
+      ).rejects.toThrow(/cannot capture site media/);
     }
   });
 
@@ -745,7 +791,7 @@ describe('assertUnitAccess - the service returns a typed status, not a silent em
 // edit/delete route exists yet - the grant just sat there, waiting to matter.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function makePhotoLeadService(opts: { staffed: boolean }) {
+function makePhotoLeadService(opts: { staffed: boolean; targetRole?: string }) {
   const projectTeamFindFirst = vi
     .fn()
     .mockResolvedValue(opts.staffed ? { projectId: 'proj-1' } : null);
@@ -756,7 +802,9 @@ function makePhotoLeadService(opts: { staffed: boolean }) {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(client)),
     $executeRawUnsafe: vi.fn().mockResolvedValue(undefined),
     project: { findFirst: vi.fn().mockResolvedValue({ id: 'proj-1' }) },
-    user: { findFirst: vi.fn().mockResolvedValue({ id: 'eng-1' }) },
+    user: {
+      findFirst: vi.fn().mockResolvedValue({ id: 'eng-1', role: opts.targetRole ?? 'ENGINEER' }),
+    },
     projectTeam: { findFirst: projectTeamFindFirst },
     projectStaffRole: {
       upsert: projectStaffRoleUpsert,
@@ -839,5 +887,34 @@ describe('setPhotoLead() - staffing gate', () => {
       service.setPhotoLead(managerActor, 'proj-1', 'eng-1', { photoLead: true }),
     ).rejects.toThrow(/Only ADMIN or OWNER/);
     expect(projectTeamFindFirst).not.toHaveBeenCalled();
+  });
+
+  // 2026-11-29 role matrix: the flag is only useful to someone with a site
+  // surface. Granting it to a sales role used to succeed, toast a success, and
+  // hand out authority that no page could exercise.
+  it('refuses a TELECALLER target with a reason that names the role', async () => {
+    const { service, projectStaffRoleUpsert, auditCreate } = makePhotoLeadService({
+      staffed: true,
+      targetRole: 'TELECALLER',
+    });
+
+    await expect(
+      service.setPhotoLead(makeUploadActor(), 'proj-1', 'eng-1', { photoLead: true }),
+    ).rejects.toThrow(/has no site surface/);
+    expect(projectStaffRoleUpsert).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('accepts a MANAGER target (the site supervisor seat the demo seeds)', async () => {
+    const { service, projectStaffRoleUpsert } = makePhotoLeadService({
+      staffed: true,
+      targetRole: 'MANAGER',
+    });
+
+    const res = await service.setPhotoLead(makeUploadActor(), 'proj-1', 'eng-1', {
+      photoLead: true,
+    });
+    expect(res.photoLead).toBe(true);
+    expect(projectStaffRoleUpsert).toHaveBeenCalled();
   });
 });

@@ -23,6 +23,7 @@ const OTHER = 'user-other';
 const scope = (over: Partial<ViewerScope> = {}): ViewerScope => ({
   viewer: { userId: OTHER, role: 'ENGINEER' },
   leadsProject: false,
+  managesProject: false,
   ...over,
 });
 
@@ -41,6 +42,17 @@ describe('canMutateRow', () => {
 
   it('the project photo lead may act on someone else’s photo', () => {
     expect(canMutateRow({ createdBy: CREATOR }, scope({ leadsProject: true }))).toBe(true);
+  });
+
+  it('a MANAGER who leads a linked team may act (rank arm, 2026-11-29)', () => {
+    expect(canMutateRow({ createdBy: CREATOR }, scope({ managesProject: true }))).toBe(true);
+    // The flag never reaches a buyer, even if the caller passes it.
+    expect(
+      canMutateRow(
+        { createdBy: CREATOR },
+        { viewer: null, leadsProject: false, managesProject: true },
+      ),
+    ).toBe(false);
   });
 
   it('the creator may act on their own photo', () => {
@@ -65,7 +77,12 @@ describe('canMutateRow', () => {
   });
 
   it('the buyer portal (no viewer) gets false, never true', () => {
-    expect(canMutateRow({ createdBy: CREATOR }, { viewer: null, leadsProject: false })).toBe(false);
+    expect(
+      canMutateRow(
+        { createdBy: CREATOR },
+        { viewer: null, leadsProject: false, managesProject: false },
+      ),
+    ).toBe(false);
   });
 });
 
@@ -95,7 +112,11 @@ describe('toTimelinePhotoDto canMutate wire shape', () => {
   // header and the parity test both depend on it), so the field is always
   // present - it is false, not absent, for a customer.
   it('always includes the flag, so buyer and staff shapes cannot drift', () => {
-    const buyer = toTimelinePhotoDto(row, label, { viewer: null, leadsProject: false });
+    const buyer = toTimelinePhotoDto(row, label, {
+      viewer: null,
+      leadsProject: false,
+      managesProject: false,
+    });
     expect('canMutate' in buyer).toBe(true);
     expect(buyer.canMutate).toBe(false);
   });
@@ -136,7 +157,7 @@ describe('toTimelinePhotoDto media for a video row (site update video, step 5)',
     archivedAt: null,
   };
   const none = { creator_name: null, creator_is_photo_lead: null };
-  const buyer = { viewer: null, leadsProject: false };
+  const buyer = { viewer: null, leadsProject: false, managesProject: false };
 
   it('points mediaUrl at the POSTER, never at the clip, so an <img> cannot paint an MP4', () => {
     const dto = toTimelinePhotoDto(video, none, buyer);

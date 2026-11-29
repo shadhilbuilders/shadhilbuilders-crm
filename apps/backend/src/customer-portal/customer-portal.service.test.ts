@@ -91,6 +91,10 @@ function baseTx(overrides: Record<string, unknown> = {}) {
     // flag (slice 4). A buyer's context has no ProjectStaffRole row, and the
     // parity test compares the two responses, so this must return null.
     projectStaffRole: { findFirst: vi.fn(async () => null) },
+    // 2026-11-29: the staff timeline now also asks whether the viewer LEADS a
+    // linked team (rank arm for canMutate). A buyer has no Team row, and this fake
+    // must answer the new read or the parity test dies on `undefined.findFirst`.
+    projectTeam: { findFirst: vi.fn(async () => null) },
     // Two different raw queries reach the transaction: the buyer's own phone
     // (customer_self_phone, 2026-11-26) and the creator labels on the timeline.
     // The fake answers by SQL, so a swap between them cannot pass unnoticed.

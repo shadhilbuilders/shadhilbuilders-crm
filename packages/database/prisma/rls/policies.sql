@@ -1717,9 +1717,10 @@ CREATE POLICY projectteam_write_admin ON "ProjectTeam"
 --     Unit.phaseId → Phase.projectId → ProjectTeam → TeamMember, plus the
 --     Team.managerId arm so a team manager keeps the access of their team),
 --   * ADMIN + OWNER org-wide (OWNER travels as ADMIN at the GUC layer).
--- Writes are three-armed (progress_photo_update / _delete): ADMIN org-wide;
--- the CREATOR on their own photo (createdBy = app.user_id, any staff role);
--- or the project's PHOTO_LEAD on any photo of that project.
+-- Writes are FOUR-armed since 2026-11-29 (progress_photo_update / _delete):
+-- ADMIN org-wide; the CREATOR on their own photo (createdBy = app.user_id, and
+-- a capture role); the project's PHOTO_LEAD (also restricted to a capture role);
+-- or the MANAGER of a team linked to the photo's project.
 -- 2026-11-07: this catalog previously described a DIFFERENT set of policies
 -- (progress_photo_write_member / _creator_update / _creator_delete /
 -- _lead_write) that were never created in the database, and omitted the
@@ -1735,6 +1736,23 @@ CREATE POLICY projectteam_write_admin ON "ProjectTeam"
 ALTER TABLE "ProgressPhoto" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "ProgressPhoto" FORCE ROW LEVEL SECURITY;
 
+-- 2026-11-29 SITE ROLE MATRIX: the four surfaces that stated this authority had
+-- drifted (NestJS role list, web capture flag, INSERT policy, UPDATE/DELETE
+-- policy). The shipped lists now live in
+-- packages/api-types/src/site-authority.ts and the migration
+-- 20261129120000_site_role_matrix is the database half:
+--   CAPTURE_ROLES    = ENGINEER, MANAGER   (INSERT)
+--   PHOTO_LEAD_ROLES = ENGINEER, MANAGER   (the lead arm is inert for any other role)
+--   SITE_PAGE_ROLES  = ENGINEER, MANAGER, ADMIN, OWNER (page gate, not a policy)
+-- TELECALLER / SALES_EXEC lost INSERT: they reach the route as ordinary team
+-- members, and the first photo of the day per villa fires a buyer-facing
+-- WhatsApp site update - a messaging permission must not ride on team
+-- membership. A MANAGER inserts only on a villa assigned to an engineer on a
+-- team they lead; UPDATE/DELETE gained the manager arm (fix what you can see).
+-- progress-rls.test.ts parses the API lists and fails when these drift again.
+
+-- 1. SELECT: manager arm stops honouring a soft-deleted team.
+DROP POLICY IF EXISTS progress_photo_select_member ON "ProgressPhoto";
 CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
   FOR SELECT
   USING (
@@ -1762,6 +1780,7 @@ CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
                 SELECT 1 FROM "Team" t
                 WHERE t."id" = pt."teamId"
                   AND t."managerId" = current_setting('app.user_id', true)
+                  AND t."deletedAt" IS NULL
               )
             )
         )
@@ -1769,8 +1788,8 @@ CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
     )
   );
 
--- INSERT (WITH CHECK mirrors SELECT's member arm, plus creator binding:
--- a member can only create rows they own; ADMIN may insert org-wide).
+-- 2. INSERT: capture roles only; a MANAGER only on a villa their team owns.
+DROP POLICY IF EXISTS progress_photo_insert_member ON "ProgressPhoto";
 CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
   FOR INSERT
   WITH CHECK (
@@ -1778,27 +1797,36 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
     AND (
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
-        "createdBy" = current_setting('app.user_id', true)
+        current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
+        AND "createdBy" = current_setting('app.user_id', true)
         AND EXISTS (
           SELECT 1 FROM "Unit" u
           JOIN "Phase" ph ON ph."id" = u."phaseId"
           JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
           WHERE u."id" = "ProgressPhoto"."unitId"
-          AND (
-            current_setting('app.user_role', true) <> 'ENGINEER'
-            OR u."assignedEngineerId" = current_setting('app.user_id', true)
-          )
             AND pt."organizationId" = (SELECT app_org_id())
             AND (
-              EXISTS (
-                SELECT 1 FROM "TeamMember" tm
-                WHERE tm."teamId" = pt."teamId"
-                  AND tm."userId" = current_setting('app.user_id', true)
+              -- ENGINEER: the villa is assigned to them, on a linked team they sit on.
+              (
+                current_setting('app.user_role', true) = 'ENGINEER'
+                AND u."assignedEngineerId" = current_setting('app.user_id', true)
+                AND EXISTS (
+                  SELECT 1 FROM "TeamMember" tm
+                  WHERE tm."teamId" = pt."teamId"
+                    AND tm."userId" = current_setting('app.user_id', true)
+                )
               )
-              OR EXISTS (
-                SELECT 1 FROM "Team" t
-                WHERE t."id" = pt."teamId"
-                  AND t."managerId" = current_setting('app.user_id', true)
+              -- MANAGER: the villa belongs to an engineer on a team they lead.
+              OR (
+                current_setting('app.user_role', true) = 'MANAGER'
+                AND EXISTS (
+                  SELECT 1 FROM "Team" t
+                  JOIN "TeamMember" tm ON tm."teamId" = t."id"
+                  WHERE t."id" = pt."teamId"
+                    AND t."managerId" = current_setting('app.user_id', true)
+                    AND t."deletedAt" IS NULL
+                    AND tm."userId" = u."assignedEngineerId"
+                )
               )
             )
         )
@@ -1806,11 +1834,8 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
     )
   );
 
--- UPDATE / DELETE (shipped shape, migration 20261026160800): three arms -
--- ADMIN org-wide, the CREATOR on their own photo, or the project's PHOTO_LEAD
--- on any photo in that project. Mirrored verbatim; the canonical file had
--- split this into progress_photo_creator_update / _creator_delete /
--- progress_photo_lead_write, none of which exist in the database.
+-- 3. UPDATE: ADMIN | creator (site roles) | photo lead (site roles) | team manager.
+DROP POLICY IF EXISTS progress_photo_update ON "ProgressPhoto";
 CREATE POLICY progress_photo_update ON "ProgressPhoto"
   FOR UPDATE
   USING (
@@ -1819,6 +1844,7 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
         "createdBy" = current_setting('app.user_id', true)
+        AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
         AND (
           current_setting('app.user_role', true) <> 'ENGINEER'
           OR EXISTS (
@@ -1836,6 +1862,17 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
          AND psr."userId" = current_setting('app.user_id', true)
          AND psr."kind" = 'PHOTO_LEAD'
         WHERE u."id" = "ProgressPhoto"."unitId"
+          AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
+      )
+      OR EXISTS (
+        SELECT 1 FROM "Unit" u
+        JOIN "Phase" ph ON ph."id" = u."phaseId"
+        JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
+        JOIN "Team" t ON t."id" = pt."teamId"
+        WHERE u."id" = "ProgressPhoto"."unitId"
+          AND t."managerId" = current_setting('app.user_id', true)
+          AND t."deletedAt" IS NULL
+          AND pt."organizationId" = (SELECT app_org_id())
       )
     )
   )
@@ -1845,6 +1882,7 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
         "createdBy" = current_setting('app.user_id', true)
+        AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
         AND (
           current_setting('app.user_role', true) <> 'ENGINEER'
           OR EXISTS (
@@ -1862,10 +1900,23 @@ CREATE POLICY progress_photo_update ON "ProgressPhoto"
          AND psr."userId" = current_setting('app.user_id', true)
          AND psr."kind" = 'PHOTO_LEAD'
         WHERE u."id" = "ProgressPhoto"."unitId"
+          AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
+      )
+      OR EXISTS (
+        SELECT 1 FROM "Unit" u
+        JOIN "Phase" ph ON ph."id" = u."phaseId"
+        JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
+        JOIN "Team" t ON t."id" = pt."teamId"
+        WHERE u."id" = "ProgressPhoto"."unitId"
+          AND t."managerId" = current_setting('app.user_id', true)
+          AND t."deletedAt" IS NULL
+          AND pt."organizationId" = (SELECT app_org_id())
       )
     )
   );
 
+-- 4. DELETE: same arms as UPDATE, no WITH CHECK.
+DROP POLICY IF EXISTS progress_photo_delete ON "ProgressPhoto";
 CREATE POLICY progress_photo_delete ON "ProgressPhoto"
   FOR DELETE
   USING (
@@ -1874,6 +1925,7 @@ CREATE POLICY progress_photo_delete ON "ProgressPhoto"
       current_setting('app.user_role', true) = 'ADMIN'
       OR (
         "createdBy" = current_setting('app.user_id', true)
+        AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
         AND (
           current_setting('app.user_role', true) <> 'ENGINEER'
           OR EXISTS (
@@ -1891,10 +1943,20 @@ CREATE POLICY progress_photo_delete ON "ProgressPhoto"
          AND psr."userId" = current_setting('app.user_id', true)
          AND psr."kind" = 'PHOTO_LEAD'
         WHERE u."id" = "ProgressPhoto"."unitId"
+          AND current_setting('app.user_role', true) IN ('ENGINEER', 'MANAGER')
+      )
+      OR EXISTS (
+        SELECT 1 FROM "Unit" u
+        JOIN "Phase" ph ON ph."id" = u."phaseId"
+        JOIN "ProjectTeam" pt ON pt."projectId" = ph."projectId"
+        JOIN "Team" t ON t."id" = pt."teamId"
+        WHERE u."id" = "ProgressPhoto"."unitId"
+          AND t."managerId" = current_setting('app.user_id', true)
+          AND t."deletedAt" IS NULL
+          AND pt."organizationId" = (SELECT app_org_id())
       )
     )
   );
-
 ALTER TABLE "ProjectStaffRole" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "ProjectStaffRole" FORCE ROW LEVEL SECURITY;
 

@@ -376,16 +376,22 @@ describe('ProjectTeamList - photo-lead switch visibility', () => {
     expect(checkbox?.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('every non-manager member row carries the switch, regardless of role', async () => {
+  it('protects= the switch renders only for the site roles; fails_when= it offers a flag with no surface (2026-11-29)', async () => {
     rosterWith([
       { userId: 'eng-1', name: 'Ravi', role: 'ENGINEER', photoLead: false },
+      { userId: 'mgr-b', name: 'Suresh', role: 'MANAGER', photoLead: false },
       { userId: 'tc-1', name: 'Priya', role: 'TELECALLER', photoLead: false },
       { userId: 'se-1', name: 'Anil', role: 'SALES_EXEC', photoLead: false },
     ]);
     await mount({ canManage: true });
 
-    for (const id of ['eng-1', 'tc-1', 'se-1']) {
+    for (const id of ['eng-1', 'mgr-b']) {
       expect(container?.querySelector(`[data-qa="photo-lead-toggle-${id}"]`)).not.toBeNull();
+    }
+    // A telecaller or sales exec has no Site updates page: the grant used to
+    // succeed and toast a success for authority nothing could exercise.
+    for (const id of ['tc-1', 'se-1']) {
+      expect(container?.querySelector(`[data-qa="photo-lead-toggle-${id}"]`)).toBeNull();
     }
   });
 

@@ -33,6 +33,7 @@ import {
   TypographyP,
 } from '@paalstack/react-ui';
 import { LuEllipsis, LuPlus } from '@paalstack/react-icons/lu';
+import { canLeadPhotos, type Role } from '@shadhil/api-types';
 
 import { ApiError } from '@/apis/client';
 import { useTeams } from '@/hooks/queries/teams';
@@ -225,14 +226,14 @@ function MemberRoster({
             </Badge>
           ) : null}
           {!m.isManagerSlot && <Badge variant="outline">{labelFor('role', m.role)}</Badge>}
-          {/* The switch follows the ENDPOINT's authority, not the role label:
-              setPhotoLead accepts any staffed member (a MANAGER is commonly
-              the site supervisor), but this used to render only on ENGINEER
-              rows - so the seeded MANAGER grant on Metro Heights could not be
-              revoked from the UI at all, a one-way door. Rendering it for
-              every member row is safe: `canManage` is still OWNER/ADMIN, and
-              setPhotoLead re-checks isAdminClass server-side. */}
-          {canManage ? (
+          {/* The switch follows the ENDPOINT's authority, not the role label.
+              Since 2026-11-29 that authority is ENGINEER or MANAGER only
+              (@shadhil/api-types PHOTO_LEAD_ROLES): a telecaller or sales exec
+              has no site surface, so the grant used to toast a success for
+              something no page could use. `canManage` is still OWNER/ADMIN and
+              setPhotoLead re-checks both gates server-side. */}
+          {/* `m.role` arrives as a wire string; the roster payload types it loosely. */}
+          {canManage && canLeadPhotos(m.role as Role) ? (
             <PhotoLeadToggle
               memberId={m.userId}
               memberName={m.name}
@@ -280,7 +281,7 @@ function PhotoLeadToggle({
             {
               onSuccess: () =>
                 toast.success(
-                  `${memberName} ${checked ? 'can now' : 'can no longer'} edit other members' site photos on this project.`,
+                  `${memberName} ${checked ? 'can now' : 'can no longer'} correct and delete any site photo on this project, including teams they do not lead.`,
                 ),
               onError: (error: unknown) =>
                 toast.error(error instanceof Error ? error.message : 'Photo-lead update failed'),

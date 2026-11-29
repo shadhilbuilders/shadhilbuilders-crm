@@ -110,7 +110,7 @@ export class SiteVideoService {
   /** POST /units/:unitId/videos/upload-auth */
   async uploadAuth(actor: JwtPayload, unitId: string): Promise<UploadGrant> {
     this.requireEnabled();
-    const { projectId } = await this.progress.assertUnitAccess(actor, unitId);
+    const { projectId } = await this.progress.assertUnitAccess(actor, unitId, 'capture');
     await this.limiter.consume({
       organizationId: actor.organizationId,
       userId: actor.sub,
@@ -147,7 +147,7 @@ export class SiteVideoService {
     dto: InlineUploadDto,
   ): Promise<{ key: string; size: number }> {
     this.requireEnabled();
-    await this.progress.assertUnitAccess(actor, unitId);
+    await this.progress.assertUnitAccess(actor, unitId, 'capture');
     this.requireIssuedUploadId(actor, unitId, uploadId);
 
     const grant = this.storage.createUploadAuth?.({
@@ -190,7 +190,7 @@ export class SiteVideoService {
   /** POST /units/:unitId/videos */
   async record(actor: JwtPayload, unitId: string, dto: RecordVideoDto): Promise<RecordResult> {
     this.requireEnabled();
-    const { projectId } = await this.progress.assertUnitAccess(actor, unitId);
+    const { projectId } = await this.progress.assertUnitAccess(actor, unitId, 'capture');
     this.requireIssuedUploadId(actor, unitId, dto.uploadId);
     this.assertKeysInFolder(actor.organizationId, dto);
     // DURATION IS CLIENT-CLAIMED, AND THAT IS ACCEPTED (plan gap 8, closed
@@ -256,7 +256,7 @@ export class SiteVideoService {
     uploadId: string,
   ): Promise<{ cancelled: boolean }> {
     this.requireEnabled();
-    await this.progress.assertUnitAccess(actor, unitId);
+    await this.progress.assertUnitAccess(actor, unitId, 'capture');
     this.requireIssuedUploadId(actor, unitId, uploadId);
 
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
@@ -326,7 +326,13 @@ export class SiteVideoService {
         organizationId: actor.organizationId,
         cursorRaw: undefined,
         onlyPhotoId: found.id,
-        scope: { viewer: { userId: actor.sub, role: actor.role }, leadsProject: false },
+        // Response row after an authorized write; the client refetches the
+        // timeline, which computes both flags for real.
+        scope: {
+          viewer: { userId: actor.sub, role: actor.role },
+          leadsProject: false,
+          managesProject: false,
+        },
       });
       const photo = page.photos[0];
       return photo === undefined ? null : { photo, replayed: true };
@@ -439,7 +445,13 @@ export class SiteVideoService {
         organizationId: actor.organizationId,
         cursorRaw: undefined,
         onlyPhotoId: row.id,
-        scope: { viewer: { userId: actor.sub, role: actor.role }, leadsProject: false },
+        // Response row after an authorized write; the client refetches the
+        // timeline, which computes both flags for real.
+        scope: {
+          viewer: { userId: actor.sub, role: actor.role },
+          leadsProject: false,
+          managesProject: false,
+        },
       });
       const photo = page.photos[0];
       if (photo === undefined) throw new Error('recorded video row not readable back');
