@@ -425,3 +425,50 @@ jobs:
             exit 1
           fi
           echo "stack VERIFIED: all three images are ${expected}, the commit that triggered this run"
+
+      # The image check above catches "green run, old images still serving". This
+      # one catches the other half of the same lie: a compose edit that never
+      # reached Coolify. fb0e73b was that, and `docker/**` in the trigger paths
+      # still fired a green run.
+      #
+      # Coolify returns Compose content only to a token holding `read:sensitive`
+      # (read alone answers 403 "Missing required permissions: read"), which is
+      # why this step spent weeks warning "UNVERIFIED" instead of checking. The
+      # token is `gha-crm-prod-deploy`, documented in
+      # references/coolify-token-and-verify.md of the repo skill. It fails the run
+      # rather than warning, for the same reason as the step above.
+      #
+      # Compare NORMALIZED, not raw: Coolify re-serializes the YAML (quotes
+      # scalars, drops comments), so a byte comparison always mismatches.
+      # `docker compose config` canonicalises both sides; -p pins the project name,
+      # which compose otherwise derives from the directory, and `tail -n +2` drops
+      # the `name:` line, the only other location-dependent field.
+      - name: Verify Coolify is storing this commit's compose
+        run: |
+          set -euo pipefail
+          SVC="0bjahklz8gtdtr4do4r7ae6m"
+          BASE="https://coolify.shadhilbuilders.in/api/v1"
+
+          curl -sS -f -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}" \
+               -H "Accept: application/json" "$BASE/services/$SVC" -o /tmp/svc.json
+
+          # docker_compose_raw arrives as YAML text; tolerate base64 too, since
+          # older builds encoded it.
+          python3 -c "import base64,json;d=json.load(open('/tmp/svc.json'));v=(d.get('docker_compose_raw') or '');v=v if ':' in v else (base64.b64decode(v).decode('utf-8','replace') if v and v.replace('=','').replace('+','').replace('/','').isalnum() else v);open('/tmp/stored-raw.yml','w').write(v)"
+
+          if [ ! -s /tmp/stored-raw.yml ]; then
+            echo "::error::Coolify returned an empty docker_compose_raw - cannot verify the stack definition"
+            exit 1
+          fi
+
+          docker compose -p coolify-shadhil -f /tmp/stored-raw.yml config > /tmp/stored.norm 2>/dev/null
+          docker compose -p coolify-shadhil -f docker/coolify-compose.yml config > /tmp/repo.norm 2>/dev/null
+
+          if diff -q <(tail -n +2 /tmp/stored.norm) <(tail -n +2 /tmp/repo.norm) >/dev/null; then
+            echo "compose VERIFIED: Coolify's stored definition matches docker/coolify-compose.yml"
+          else
+            echo "::error::compose MISMATCH - the stored stack does NOT match docker/coolify-compose.yml"
+            echo '("<" = stored, ">" = this commit)'
+            diff <(tail -n +2 /tmp/stored.norm) <(tail -n +2 /tmp/repo.norm) | head -60 || true
+            exit 1
+          fi
