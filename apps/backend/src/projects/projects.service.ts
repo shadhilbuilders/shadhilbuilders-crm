@@ -46,6 +46,14 @@ import type {
 import { PrismaService } from '../prisma/prisma.module';
 import { isAdminClass } from '../users/roles';
 
+/**
+ * Roles whose `Project` rows are team-scoped by RLS (`project_select_team_member`).
+ * Every other role in the org is granted every project by
+ * `project_select_any_authenticated`. Keep this in step with policies.sql; this is
+ * the one place the backend re-states that policy in TypeScript.
+ */
+const TEAM_SCOPED_ROLES = new Set<string>(['ENGINEER']);
+
 export type { ProjectRow, ProjectListResult } from './projects.types';
 
 /**
@@ -253,13 +261,15 @@ export class ProjectsService {
       });
       if (row === null) return null;
 
-      // "Staffed on this project", NOT "may access it". Admin-class may access
-      // every project in the org, which is exactly why the flag cannot reuse
-      // getAccessibleProjectIds: it would report true for an OWNER who is on
-      // none of the teams and the notice would never appear. The predicate here
-      // is the same one RLS uses for ENGINEER (project_select_team_member):
-      // a ProjectTeam row whose team has a TeamMember row for this user.
-      // 2026-11-28.
+      // "May this caller work in this project", asked the same way the policies
+      // answer it. `project_select_any_authenticated` grants ADMIN (OWNER is
+      // downcast to ADMIN), MANAGER, TELECALLER and SALES_EXEC every project in
+      // the org; only ENGINEER is team-scoped, by `project_select_team_member`.
+      // So the staffing predicate is asked only for ENGINEER. Asking it for
+      // everybody was wrong and shipped: the prod OWNER opens their only project
+      // and reads "ask an admin to add you", when they are the admin. 2026-11-28.
+      if (!TEAM_SCOPED_ROLES.has(actor.role)) return { ...row, isMember: true };
+
       const staffing = await tx.projectTeam.findFirst({
         where: {
           projectId: row.id,

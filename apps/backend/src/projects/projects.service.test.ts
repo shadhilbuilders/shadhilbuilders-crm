@@ -61,7 +61,10 @@ type MockTx = {
     createMany: Mock<(args: MockArgs) => Promise<{ count: number }>>;
     count: Mock<(args: MockArgs) => Promise<number>>;
   };
-  projectTeam: { count: Mock<(args: MockArgs) => Promise<number>> };
+  projectTeam: {
+    count: Mock<(args: MockArgs) => Promise<number>>;
+    findFirst: Mock<(args: MockArgs) => Promise<Record<string, unknown> | null>>;
+  };
   teamMember: { count: Mock<(args: MockArgs) => Promise<number>> };
   user: {
     findUnique: Mock<(args: MockArgs) => Promise<Record<string, unknown> | null>>;
@@ -252,6 +255,13 @@ const telecallerActor: JwtPayload = {
   role: 'TELECALLER',
 };
 
+const engineerActor: JwtPayload = {
+  ...ownerActor,
+  sub: 'eng-1',
+  email: 'engineer@shadhilbuilders.in',
+  role: 'ENGINEER',
+};
+
 describe('slugifyProjectName', () => {
   it('slugifies a normal name', () => {
     expect(slugifyProjectName('Shadhil Metro Heights')).toBe('shadhil-metro-heights');
@@ -328,16 +338,19 @@ describe('ProjectsService.findBySlug', () => {
     vi.clearAllMocks();
   });
 
-  it('reports isMember false for a project the actor has no team on', async () => {
-    // Inside one org every project row is readable, so the layout needs this
-    // flag to say "ask an admin to add you" instead of 404ing later. 2026-11-28.
-    txCapture.current = makeTx({
+  it('protects= a TELECALLER is a member of every project in the org, staffing or not', async () => {
+    // project_select_any_authenticated grants ADMIN, MANAGER, TELECALLER and
+    // SALES_EXEC every project row, so "may they work in it" is yes before any
+    // team exists. Asking the staffing question here shipped a bug: on prod the
+    // OWNER read "ask an admin to add you" on their own project. 2026-11-28.
+    const tx = makeTx({
       projectFindFirst: () => ({
         id: 'proj-metro',
         slug: 'shadhil-metro-heights',
         name: 'Shadhil Metro Heights',
       }),
     });
+    txCapture.current = tx;
     const svc = new ProjectsService({ $client: {} } as never);
     const out = await svc.findBySlug(telecallerActor, 'shadhil-metro-heights');
 
@@ -345,31 +358,24 @@ describe('ProjectsService.findBySlug', () => {
       id: 'proj-metro',
       slug: 'shadhil-metro-heights',
       name: 'Shadhil Metro Heights',
-      isMember: false,
+      isMember: true,
     });
+    expect(tx.projectTeam.findFirst).not.toHaveBeenCalled();
   });
 
-  it('reports isMember true when the project is in the accessible set', async () => {
+  it('protects= an ENGINEER is a member only when a team of theirs is on the project', async () => {
+    // ENGINEER is the one role RLS scopes by team (project_select_team_member).
+    const row = { id: 'proj-metro', slug: 'shadhil-metro-heights', name: 'Shadhil Metro Heights' };
+    const svc = new ProjectsService({ $client: {} } as never);
+
     txCapture.current = makeTx({
-      projectFindFirst: () => ({
-        id: 'proj-metro',
-        slug: 'shadhil-metro-heights',
-        name: 'Shadhil Metro Heights',
-      }),
-    });
-    txCapture.current = makeTx({
-      projectFindFirst: () => ({
-        id: 'proj-metro',
-        slug: 'shadhil-metro-heights',
-        name: 'Shadhil Metro Heights',
-      }),
+      projectFindFirst: () => row,
       staffedOnProject: { projectId: 'proj-metro' },
     });
+    expect((await svc.findBySlug(engineerActor, 'shadhil-metro-heights'))?.isMember).toBe(true);
 
-    const svc = new ProjectsService({ $client: {} } as never);
-    const out = await svc.findBySlug(telecallerActor, 'shadhil-metro-heights');
-
-    expect(out?.isMember).toBe(true);
+    txCapture.current = makeTx({ projectFindFirst: () => row });
+    expect((await svc.findBySlug(engineerActor, 'shadhil-metro-heights'))?.isMember).toBe(false);
   });
 
   it('returns null when the slug does not resolve in the org', async () => {
