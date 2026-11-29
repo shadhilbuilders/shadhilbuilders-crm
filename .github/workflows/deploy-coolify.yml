@@ -405,7 +405,13 @@ jobs:
             exit 0
           fi
 
-          python3 -c "import base64,json;d=json.load(open('/tmp/svc.json'));open('/tmp/stored-raw.yml','w').write(base64.b64decode(d.get('docker_compose_raw') or '').decode('utf-8','replace'))" 2>/dev/null || true
+          # `docker_compose_raw` comes back as plain YAML text on this Coolify
+          # build, not base64, so decoding it unconditionally produced an empty
+          # file and the step always warned UNVERIFIED even when the sync was
+          # fine. Verified against the live service on 2026-11-28. Accept either
+          # shape: anything containing a `:` is treated as YAML, and a base64
+          # blob is only decoded when the string is plain base64 characters.
+          python3 -c "import base64,json;d=json.load(open('/tmp/svc.json'));v=(d.get('docker_compose_raw') or '');v=v if ':' in v else (base64.b64decode(v).decode('utf-8','replace') if v and v.replace('=','').replace('+','').replace('/','').isalnum() else v);open('/tmp/stored-raw.yml','w').write(v)" 2>/dev/null || true
           if [ ! -s /tmp/stored-raw.yml ]; then
             echo "::warning::Coolify returned no readable docker_compose_raw - compose sync UNVERIFIED"
             exit 0
