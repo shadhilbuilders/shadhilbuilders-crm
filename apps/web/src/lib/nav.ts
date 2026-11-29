@@ -441,7 +441,8 @@ function isNavItemVisible(item: Pick<NavItem, 'href' | 'group'>, role: Role | un
   // its own layout and nav. The staff shell must never list anything for them.
   if (role === 'CUSTOMER') return false;
   // Site updates (2026-11-10): engineer (captures) + manager/admin/owner
-  // (read-only review). TELECALLER no longer gets it.
+  // (review). Since the 2026-11-29 role matrix a MANAGER also captures, on the
+  // villas of engineers on a team they lead. TELECALLER no longer gets the page.
   if (item.href === '/site') return canViewSiteUpdates(role);
   if (isSiteRole(role)) {
     // Site staff work out of the site capture surface. `/inventory` is hidden

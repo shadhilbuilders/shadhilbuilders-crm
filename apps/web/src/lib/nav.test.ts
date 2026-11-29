@@ -135,7 +135,7 @@ describe('lib/nav', () => {
       expect(getVisibleNav('SALES_EXEC').map((i) => i.href)).toEqual(workHrefs);
     });
 
-    it('MANAGER, ADMIN and OWNER are offered Site updates (read-only review)', () => {
+    it('MANAGER, ADMIN and OWNER are offered Site updates (a manager also captures)', () => {
       for (const role of ['OWNER', 'ADMIN', 'MANAGER'] as const) {
         expect(flattenNavHrefs(getVisibleNav(role))).toContain('/site');
       }

@@ -246,7 +246,11 @@ export const SITE_EMPTY_COPY = {
 /** Subtitle under "Site updates", per scope: says whose villas these are. */
 export const SITE_SCOPE_COPY = {
   ASSIGNED: 'Villas assigned to you',
-  MANAGED: 'Villas assigned to engineers on your teams (read-only)',
+  // NOT "read-only" (2026-11-29): since the role matrix, a MANAGER captures on
+  // exactly these villas. The page shipped the capture controls while the
+  // subtitle called the same view read-only, which is the sort of contradiction
+  // a manager reads before deciding the feature is broken.
+  MANAGED: 'Villas assigned to engineers on your teams',
   ALL: 'Every villa in this project (read-only)',
 } as const;
 

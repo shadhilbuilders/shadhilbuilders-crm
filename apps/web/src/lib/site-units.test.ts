@@ -210,8 +210,12 @@ describe('siteEmptyCopyFor / SITE_SCOPE_COPY (2026-11-10)', () => {
     expect(siteEmptyCopyFor(null)).toBe(SITE_EMPTY_COPY.noUnits);
   });
 
-  it('labels read-only scopes as read-only', () => {
-    expect(SITE_SCOPE_COPY.MANAGED).toContain('read-only');
+  it('labels read-only scopes as read-only, and the managed scope is not one', () => {
+    // 2026-11-29: a MANAGER captures and corrects on the villas of engineers on a
+    // team they lead, so calling that view read-only was false. ADMIN/OWNER keep
+    // the read-only label because their page offers no capture control.
+    expect(SITE_SCOPE_COPY.MANAGED).not.toContain('read-only');
+    expect(SITE_SCOPE_COPY.MANAGED).toContain('your teams');
     expect(SITE_SCOPE_COPY.ALL).toContain('read-only');
     expect(SITE_SCOPE_COPY.ASSIGNED).not.toContain('read-only');
   });
