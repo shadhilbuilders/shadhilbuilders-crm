@@ -60,11 +60,16 @@ describe('canViewSiteUpdates / canCaptureSitePhotos', () => {
     expect(canViewSiteUpdates(undefined)).toBe(false);
   });
 
-  it('lets only the ENGINEER capture; reviewers are read-only', () => {
+  it('lets ENGINEER and MANAGER capture; the reviewers are read-only', () => {
     expect(canCaptureSitePhotos('ENGINEER')).toBe(true);
-    for (const role of ['MANAGER', 'ADMIN', 'OWNER', 'TELECALLER'] as const) {
+    // 2026-11-29 role matrix: a MANAGER captures on the villas of engineers on a
+    // team they lead. The reach is enforced in the service and the RLS policy,
+    // not here, so this gate only has to stop saying "no" to a real uploader.
+    expect(canCaptureSitePhotos('MANAGER')).toBe(true);
+    for (const role of ['ADMIN', 'OWNER', 'TELECALLER', 'SALES_EXEC', 'CUSTOMER'] as const) {
       expect(canCaptureSitePhotos(role)).toBe(false);
     }
+    expect(canCaptureSitePhotos(undefined)).toBe(false);
   });
 
   it('did not widen isSiteRole (fails_when= admins lose the inventory money columns)', () => {
