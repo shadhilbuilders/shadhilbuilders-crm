@@ -2,14 +2,16 @@
 // Site updates page?" answered server-side, per role.
 //
 //   ENGINEER      -> villas assigned to them                    (scope ASSIGNED)
-//   MANAGER       -> villas assigned to engineers on teams they lead (MANAGED)
-//   ADMIN / OWNER -> every villa of the project                 (ALL)
+//   MANAGER       -> villas assigned to engineers on teams they lead, plus
+//                    unassigned villas of those projects         (scope MANAGED)
+//   ADMIN / OWNER -> every villa of the project                 (scope ALL)
 //   anyone else   -> 403 (TELECALLER / SALES_EXEC / CUSTOMER have no site page)
 //
 // Capture is ENGINEER + MANAGER (2026-11-29): the engineer on their assigned
-// villas, the manager on the villas of the engineers on the teams they lead.
-// ADMIN/OWNER review everything read-only. `canCapture` comes from
-// CAPTURE_ROLES in @shadhil/api-types, the same list the API and RLS enforce.
+// villas, the manager on the villas of the engineers on the teams they lead and
+// on villas no engineer owns yet (2026-11-30). ADMIN/OWNER review everything
+// read-only. `canCapture` comes from CAPTURE_ROLES in @shadhil/api-types, the
+// same list the API and RLS enforce.
 // Money is never selected: the site page has no use for it, and the engineer
 // shape is the least-privilege one for every audience.
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
@@ -46,10 +48,27 @@ export function siteScopeWhere(scope: SiteUnitScope, actorId: string): Prisma.Un
     case 'ASSIGNED':
       return { assignedEngineerId: actorId };
     case 'MANAGED':
+      // Two arms since 2026-11-30. The second one is the unassigned-villa gap:
+      // a fresh phase has villas no engineer owns yet, and a manager who leads a
+      // team on the project documents those too. Without it their site page was
+      // empty until an admin did the assignment, which is the reverse of the
+      // order the work happens in.
       return {
-        assignedEngineer: {
-          teamMemberships: { some: { team: { managerId: actorId, deletedAt: null } } },
-        },
+        OR: [
+          {
+            assignedEngineer: {
+              teamMemberships: { some: { team: { managerId: actorId, deletedAt: null } } },
+            },
+          },
+          {
+            assignedEngineerId: null,
+            phase: {
+              project: {
+                projectTeams: { some: { team: { managerId: actorId, deletedAt: null } } },
+              },
+            },
+          },
+        ],
       };
     case 'ALL':
       return {};

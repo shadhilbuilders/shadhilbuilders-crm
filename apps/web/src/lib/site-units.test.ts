@@ -214,10 +214,20 @@ describe('siteEmptyCopyFor / SITE_SCOPE_COPY (2026-11-10)', () => {
     // 2026-11-29: a MANAGER captures and corrects on the villas of engineers on a
     // team they lead, so calling that view read-only was false. ADMIN/OWNER keep
     // the read-only label because their page offers no capture control.
+    // 2026-11-30: the managed list also carries unassigned villas.
     expect(SITE_SCOPE_COPY.MANAGED).not.toContain('read-only');
+    expect(SITE_SCOPE_COPY.MANAGED).toContain('Unassigned');
     expect(SITE_SCOPE_COPY.MANAGED).toContain('your teams');
     expect(SITE_SCOPE_COPY.ALL).toContain('read-only');
     expect(SITE_SCOPE_COPY.ASSIGNED).not.toContain('read-only');
+  });
+
+  it('the managed empty state no longer promises work an admin has to do first', () => {
+    // It used to say villas appear "once an admin assigns them to engineers on
+    // your teams", which stopped being true when unassigned villas joined the
+    // list: a manager documents those before any assignment exists.
+    expect(SITE_EMPTY_COPY.noManaged.body).not.toContain('admin assigns');
+    expect(SITE_EMPTY_COPY.noManaged.body).toContain('you lead a team');
   });
 });
 

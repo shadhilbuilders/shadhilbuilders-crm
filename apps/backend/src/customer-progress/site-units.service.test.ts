@@ -40,11 +40,24 @@ describe('siteScopeWhere', () => {
     expect(siteScopeWhere('ASSIGNED', 'eng-1')).toEqual({ assignedEngineerId: 'eng-1' });
   });
 
-  it('MANAGED narrows to engineers on teams the actor leads (live teams only)', () => {
+  it('MANAGED narrows to engineers on teams the actor leads, plus unassigned villas of those projects', () => {
+    // Two arms since 2026-11-30. The first is the assigned-villa rule; the second
+    // is the unassigned-villa gap: a phase's villas exist before anyone owns them,
+    // and the manager walking the site documents those first.
     expect(siteScopeWhere('MANAGED', 'mgr-1')).toEqual({
-      assignedEngineer: {
-        teamMemberships: { some: { team: { managerId: 'mgr-1', deletedAt: null } } },
-      },
+      OR: [
+        {
+          assignedEngineer: {
+            teamMemberships: { some: { team: { managerId: 'mgr-1', deletedAt: null } } },
+          },
+        },
+        {
+          assignedEngineerId: null,
+          phase: {
+            project: { projectTeams: { some: { team: { managerId: 'mgr-1', deletedAt: null } } } },
+          },
+        },
+      ],
     });
   });
 
@@ -95,11 +108,16 @@ describe('SiteUnitsService.list', () => {
     expect(call.take).toBe(200);
   });
 
-  it('MANAGER is team-scoped and MAY capture on those villas (2026-11-29)', async () => {
+  it('MANAGER is team-scoped, MAY capture, and sees unassigned villas (2026-11-29/30)', async () => {
     const { service, unit } = makeService();
     const res = await service.list(actorAs('MANAGER', 'mgr-1'), 'proj-1');
     expect(res).toMatchObject({ scope: 'MANAGED', canCapture: true });
-    expect(unit.findMany.mock.calls[0]?.[0]?.where).toHaveProperty('assignedEngineer');
+    const where = unit.findMany.mock.calls[0]?.[0]?.where;
+    // Two arms: villas of engineers on a team they lead, and villas nobody owns
+    // yet in a project where they lead a team.
+    expect(where?.OR).toHaveLength(2);
+    expect(where?.OR?.[0]).toHaveProperty('assignedEngineer');
+    expect(where?.OR?.[1]).toMatchObject({ assignedEngineerId: null });
   });
 
   it('fails_when= a sales role inherits capture from team membership', async () => {

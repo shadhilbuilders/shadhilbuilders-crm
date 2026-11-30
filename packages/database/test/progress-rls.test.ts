@@ -582,6 +582,55 @@ maybe('Customer progress RLS (issue #7 slice 1)', () => {
     expect(asManager.count).toBe(1);
   });
 
+  it('protects= a MANAGER inserts on an UNASSIGNED villa where they lead a team; fails_when= leadership travels to a project they do not lead', async () => {
+    // 2026-11-30, the unassigned-villa gap. A phase starts with villas nobody
+    // owns, and PL-A leads team A on project A, so documenting one before any
+    // assignment exists is theirs. MGR-B leads a team on project B only: the same
+    // villa stays shut, which is what keeps two managers from colliding.
+    const mineId = 'prg_mgr_unassigned_photo_a';
+    const theirsId = 'prg_mgr_unassigned_photo_b';
+    const created = await withRlsContext(prisma, plA, async (tx) =>
+      tx.progressPhoto.create({
+        data: {
+          id: mineId,
+          unitId: UNASSIGNED_UNIT_ID,
+          phaseId: PHASE_A_ID,
+          organizationId: ORG_ID,
+          key: 'progress/mgr-unassigned.jpg',
+          mimeType: 'image/jpeg',
+          filename: 'mgr-unassigned.jpg',
+          caption: 'nobody owns this villa yet',
+          takenAt: new Date('2026-11-30T09:00:00Z'),
+          createdBy: PL_A_ID,
+        },
+      }),
+    );
+    expect(created.unitId).toBe(UNASSIGNED_UNIT_ID);
+
+    try {
+      await expect(
+        withRlsContext(prisma, mgrB, async (tx) =>
+          tx.progressPhoto.create({
+            data: {
+              id: theirsId,
+              unitId: UNASSIGNED_UNIT_ID,
+              phaseId: PHASE_A_ID,
+              organizationId: ORG_ID,
+              key: 'progress/mgr-b-unassigned.jpg',
+              mimeType: 'image/jpeg',
+              filename: 'mgr-b-unassigned.jpg',
+              caption: 'not mine to document',
+              takenAt: new Date('2026-11-30T09:05:00Z'),
+              createdBy: MGR_B_ID,
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await adminPrisma.progressPhoto.deleteMany({ where: { id: { in: [mineId, theirsId] } } });
+    }
+  });
+
   it('protects= TELECALLER and SALES_EXEC cannot INSERT or edit a photo; fails_when= capture rides on team membership', async () => {
     // A telecaller on team A: SELECT passes (ordinary member), capture does not.
     for (const actor of [tcA, seA] as const) {
@@ -671,10 +720,12 @@ maybe('Customer progress RLS (issue #7 slice 1)', () => {
     expect(shipped[0]).toEqual(['ENGINEER', 'MANAGER']);
     expect(shipped[1]).toEqual(['ENGINEER', 'MANAGER']);
 
-    const sql = readFileSync(
-      resolve(__dirname, '../prisma/migrations/20261129120000_site_role_matrix/migration.sql'),
-      'utf8',
-    );
+    const sql = [
+      '../prisma/migrations/20261129120000_site_role_matrix/migration.sql',
+      '../prisma/migrations/20261129230000_site_unassigned_villas/migration.sql',
+    ]
+      .map((p) => readFileSync(resolve(__dirname, p), 'utf8'))
+      .join('\n');
     const listed = [
       ...sql.matchAll(/current_setting\('app\.user_role', true\) IN \(([^)]+)\)/g),
     ].map((m) =>

@@ -249,32 +249,50 @@ export class CustomerProgressService {
           select: { projectId: true },
         });
         if (member !== null) {
-          // MANAGER capture is scoped to the villas on their Site updates page:
-          // assigned to an engineer who sits on a team this manager leads. RLS
-          // enforces the same shape in progress_photo_insert_member; without this
-          // branch the service would allow an upload the page never offers.
+          // MANAGER capture is scoped to the villas on their Site updates page
+          // (2026-11-29, widened 2026-11-30): the villa is assigned to an
+          // engineer who sits on a team this manager leads, OR the villa has no
+          // assigned engineer and this manager leads a team on the project.
+          // RLS enforces the same shape in progress_photo_insert_member; without
+          // this branch the service would allow an upload the page never offers.
           if (intent === 'capture' && actor.role === 'MANAGER') {
             if (unit.assignedEngineerId === null) {
-              throw new ForbiddenException(
-                'This villa has no assigned engineer, so it is not on your site list.',
-              );
-            }
-            const managed = await tx.projectTeam.findFirst({
-              where: {
-                projectId: unit.phase.projectId,
-                organizationId: actor.organizationId,
-                team: {
-                  deletedAt: null,
-                  managerId: actor.sub,
-                  teamMembers: { some: { userId: unit.assignedEngineerId } },
+              // The gap this arm closes: a fresh phase has villas nobody owns
+              // yet, and the manager walking the site could photograph none of
+              // them until an admin assigned engineers. Leading a team on THIS
+              // project is what earns that, not mere membership: `member` above
+              // also matches a manager who only sits on someone else's team.
+              const leadsTeamHere = await tx.projectTeam.findFirst({
+                where: {
+                  projectId: unit.phase.projectId,
+                  organizationId: actor.organizationId,
+                  team: { deletedAt: null, managerId: actor.sub },
                 },
-              },
-              select: { projectId: true },
-            });
-            if (managed === null) {
-              throw new ForbiddenException(
-                'This villa is assigned to an engineer outside the teams you lead.',
-              );
+                select: { projectId: true },
+              });
+              if (leadsTeamHere === null) {
+                throw new ForbiddenException(
+                  'This villa has no assigned engineer yet, and you do not lead a team on this project.',
+                );
+              }
+            } else {
+              const managed = await tx.projectTeam.findFirst({
+                where: {
+                  projectId: unit.phase.projectId,
+                  organizationId: actor.organizationId,
+                  team: {
+                    deletedAt: null,
+                    managerId: actor.sub,
+                    teamMembers: { some: { userId: unit.assignedEngineerId } },
+                  },
+                },
+                select: { projectId: true },
+              });
+              if (managed === null) {
+                throw new ForbiddenException(
+                  'This villa is assigned to an engineer outside the teams you lead.',
+                );
+              }
             }
           }
           return {

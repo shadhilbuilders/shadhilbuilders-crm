@@ -250,9 +250,13 @@ describe('SiteHome scope (2026-11-10)', () => {
   });
 
   it('a manager with no managed villas sees the manager copy', () => {
-    expect(render({ rows: [], scope: 'MANAGED' })).toContain(
-      'No villas assigned to your engineers yet',
-    );
+    // 2026-11-30: the manager's list also carries unassigned villas, so the old
+    // "No villas assigned to your engineers yet" promised work an admin no longer
+    // has to do first. The empty state now names the two real reasons.
+    const html = render({ rows: [], scope: 'MANAGED' });
+    expect(html).toContain('No villas here yet');
+    expect(html).toContain('you lead a team on it');
+    expect(html).not.toContain('No villas assigned to your engineers yet');
   });
 
   it('says whose villas these are, and names the engineer on review rows', () => {

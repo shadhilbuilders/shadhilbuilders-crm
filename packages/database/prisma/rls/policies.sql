@@ -1788,7 +1788,8 @@ CREATE POLICY progress_photo_select_member ON "ProgressPhoto"
     )
   );
 
--- 2. INSERT: capture roles only; a MANAGER only on a villa their team owns.
+-- 2. INSERT: capture roles only; a MANAGER on an assigned villa their team owns,
+--    or on an unassigned villa of a project where they lead a team (2026-11-30).
 DROP POLICY IF EXISTS progress_photo_insert_member ON "ProgressPhoto";
 CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
   FOR INSERT
@@ -1816,7 +1817,8 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
                     AND tm."userId" = current_setting('app.user_id', true)
                 )
               )
-              -- MANAGER: the villa belongs to an engineer on a team they lead.
+              -- MANAGER on an assigned villa: it belongs to an engineer on a
+              -- team they lead.
               OR (
                 current_setting('app.user_role', true) = 'MANAGER'
                 AND EXISTS (
@@ -1826,6 +1828,18 @@ CREATE POLICY progress_photo_insert_member ON "ProgressPhoto"
                     AND t."managerId" = current_setting('app.user_id', true)
                     AND t."deletedAt" IS NULL
                     AND tm."userId" = u."assignedEngineerId"
+                )
+              )
+              -- MANAGER on an unassigned villa: nobody owns it yet, and they lead
+              -- a team on this project (2026-11-30).
+              OR (
+                current_setting('app.user_role', true) = 'MANAGER'
+                AND u."assignedEngineerId" IS NULL
+                AND EXISTS (
+                  SELECT 1 FROM "Team" t
+                  WHERE t."id" = pt."teamId"
+                    AND t."managerId" = current_setting('app.user_id', true)
+                    AND t."deletedAt" IS NULL
                 )
               )
             )

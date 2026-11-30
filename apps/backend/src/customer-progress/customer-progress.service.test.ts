@@ -572,18 +572,27 @@ describe('UpdatePhotoSchema - partial writes (stage and caption are independent)
 // caller. These pin the four branches directly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function makeAccessService(over: { unit?: unknown; member?: unknown; managed?: unknown }) {
+function makeAccessService(over: {
+  unit?: unknown;
+  member?: unknown;
+  managed?: unknown;
+  leadsTeam?: unknown;
+}) {
   const built = makeUploadService();
   if ('unit' in over) built.client.unit.findFirst.mockResolvedValue(over.unit);
-  // Two different questions reach the same table since 2026-11-29:
-  //   * "is the actor on / manager of a linked team?"  -> the membership arm
-  //   * "is this villa assigned to an engineer on a team they LEAD?" -> capture arm
-  // Answering both with one canned value would make the manager capture gate
+  // Three different questions reach the same table since 2026-11-29/30:
+  //   * "is the actor on / manager of a linked team?"           -> membership arm
+  //   * "is this villa assigned to an engineer on a team I lead?" -> capture arm
+  //   * "do I lead a team on this project?" (unassigned villa)  -> leads-team arm
+  // Answering all three with one canned value would make the manager capture gate
   // untestable, so the mock routes on the query shape.
-  const projectTeamFindFirst = vi.fn(async (args: { where?: { team?: object } }) => {
-    const wantsManagedVilla =
-      args?.where?.team !== undefined && 'teamMembers' in (args.where.team as object);
-    return wantsManagedVilla ? (over.managed ?? null) : (over.member ?? null);
+  const projectTeamFindFirst = vi.fn(async (args: { where?: { team?: unknown } }) => {
+    const team = args?.where?.team as Record<string, unknown> | undefined;
+    if (team === undefined || team === null) return null;
+    if (Array.isArray(team.OR)) return over.member ?? null;
+    if ('teamMembers' in team) return over.managed ?? null;
+    if ('managerId' in team) return over.leadsTeam ?? null;
+    return over.member ?? null;
   });
   Object.assign(built.client, { projectTeam: { findFirst: projectTeamFindFirst } });
   return { ...built, projectTeamFindFirst };
@@ -628,7 +637,7 @@ describe('assertUnitAccess - the service returns a typed status, not a silent em
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('protects= a MANAGER captures on a villa owned by an engineer on their team; fails_when= capture reaches an unowned or foreign villa', async () => {
+  it('protects= a MANAGER captures on a villa owned by an engineer on their team, and on an unassigned villa where they lead a team; fails_when= capture reaches a foreign villa or a project they do not lead', async () => {
     const png = PNG_BYTES.toString('base64');
     const managed = makeAccessService({
       unit: { ...UNIT, assignedEngineerId: 'eng-on-my-team' },
@@ -639,16 +648,28 @@ describe('assertUnitAccess - the service returns a typed status, not a silent em
       managed.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
     ).resolves.toBeDefined();
 
-    // HC3 of the 2026-11-29 role matrix: no engineer, no manager capture. The
-    // villa is not on the manager's Site updates page either, so a success here
-    // would be an upload nobody asked for.
+    // 2026-11-30: the unassigned-villa gap. A phase starts with villas nobody
+    // owns; a manager who leads a team on THAT project documents them, because
+    // otherwise the site walk waits on an admin's assignment.
     const unassigned = makeAccessService({
       unit: { ...UNIT, assignedEngineerId: null },
       member: { projectId: 'proj-1' },
-      managed: { projectId: 'proj-1' },
+      leadsTeam: { projectId: 'proj-1' },
     });
     await expect(
       unassigned.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
+    ).resolves.toBeDefined();
+
+    // ...but leading a team is the price. A manager who only SITS on a team of
+    // this project (membership arm passes) still cannot capture an unassigned
+    // villa.
+    const memberOnly = makeAccessService({
+      unit: { ...UNIT, assignedEngineerId: null },
+      member: { projectId: 'proj-1' },
+      leadsTeam: null,
+    });
+    await expect(
+      memberOnly.service.upload(actorAs('MANAGER'), 'unit-1', { ...UPLOAD_DTO, base64: png }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
     // ...and a villa assigned to an engineer outside the teams they lead.

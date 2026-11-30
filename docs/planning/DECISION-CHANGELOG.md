@@ -2203,3 +2203,28 @@ the toast promised. Under the new matrix that is coherent (rank and assignment a
 question for a manager), and the lead is what covers the sibling-team case assignment cannot
 express. `references/progress-photo-authority.md` in the shadhil-crm-dev skill records the
 probe recipe.
+
+## Round 74 - 2026-11-30 - A manager documents villas nobody owns yet
+
+Round 73 decision 4 left unassigned villas invisible to managers, and called it additive later.
+The production smoke test after the deploy made "later" concrete: Test Villas stood at 66 villas
+with 0 assigned, Test Greens at 61 with 4, so the normal shape of a loaded phase is mostly
+unassigned. On the manager's page that is four villas out of sixty, in the order that matters
+least: the site walk happens before an admin does the assignment.
+
+Decision (owner, 2026-11-30, "narrow"): a MANAGER may capture on a villa with no assigned
+engineer, provided the villa's project has a team they lead. Villas that do have an engineer keep
+Round 73's rule, which is what preserves separation when two managers share a project. Edit and
+delete do not widen: a photo the manager inserts is theirs by the creator arm, and the manager
+arm over other people's photos stays as scoped in Round 73.
+
+Rejected: project-wide manager capture (dissolves the team boundary exactly where two managers
+share a site) and manager self-assignment as engineer (fakes a field that carries evidence
+weight, and reassignment already strips the uploader's own edit rights).
+
+The change is one arm in `progress_photo_insert_member` (migration
+`20261129230000_site_unassigned_villas`), the matching branch in `assertUnitAccess`, the second
+`OR` arm of the MANAGED scope in `site-units.service.ts`, and the page copy that promised villas
+appear "once an admin assigns them". The RLS matrix gained the positive case (PL-A on an
+unassigned villa of project A) and the negative one (MGR-B, who leads a team on project B only),
+and the drift test now parses both site-matrix migrations rather than the first.

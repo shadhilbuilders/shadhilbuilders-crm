@@ -234,8 +234,12 @@ export const SITE_EMPTY_COPY = {
   },
   /** Manager whose engineers hold no villas. */
   noManaged: {
-    title: 'No villas assigned to your engineers yet',
-    body: 'Villas appear here once an admin assigns them to engineers on your teams.',
+    title: 'No villas here yet',
+    // A manager's list is unassigned villas plus those of the engineers on their
+    // teams, so the only two ways it is empty are "the project has no villas" and
+    // "you lead no team here". The old body promised villas once an admin
+    // assigned engineers, which stopped being true on 2026-11-30.
+    body: 'Villas appear once they exist in this project and you lead a team on it. Ask an admin if you expect to see some.',
   },
   filtered: {
     title: 'Nothing in this filter.',
@@ -250,7 +254,9 @@ export const SITE_SCOPE_COPY = {
   // exactly these villas. The page shipped the capture controls while the
   // subtitle called the same view read-only, which is the sort of contradiction
   // a manager reads before deciding the feature is broken.
-  MANAGED: 'Villas assigned to engineers on your teams',
+  // 2026-11-30: unassigned villas of a project where they lead a team are on the
+  // list too, so the subtitle names both kinds.
+  MANAGED: 'Unassigned villas and villas of engineers on your teams',
   ALL: 'Every villa in this project (read-only)',
 } as const;
 
