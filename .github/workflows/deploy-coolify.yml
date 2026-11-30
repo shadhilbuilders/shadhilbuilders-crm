@@ -33,8 +33,29 @@ name: deploy-coolify
 # Repo secrets (set once):
 #   COOLIFY_TOKEN - API token scoped write+deploy
 #   VPS_SSH_KEY   - private key of the non-root `deploy` VPS user
+#
+# CI GATE (2026-11-30). This workflow used to trigger on `push` to main, which
+# meant the images shipped before CI had judged the commit: d777cf2 went to prod
+# at 00:35 and its CI only went red afterwards. A green deploy of an unverified
+# tree is the exact failure a client notices, so the trigger is now
+# `workflow_run` on CI completing, and the jobs run only when that run
+# concluded successfully. Cost: a deploy starts about ten minutes later than it
+# used to. `workflow_dispatch` still ships the current ref immediately, for the
+# times when CI itself is what is broken.
+#
+# Two consequences worth knowing:
+#   - In a workflow_run run GITHUB_SHA is the DEFAULT BRANCH tip, not the commit
+#     CI tested. Every tag and checkout here therefore uses
+#     `github.event.workflow_run.head_sha`, never GITHUB_SHA.
+#   - workflow_run has no `paths` filter, so the `changed-paths` job asks the API
+#     which files that commit touched and reproduces the old paths list. A
+#     docs-only push still runs CI and stops there.
 
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       disable_cache:
@@ -45,28 +66,73 @@ on:
         description: 'Also re-apply the test-tenant seed (scripts/seed-test-user.ts) after the deploy'
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - 'apps/**'
-      - 'packages/**'
-      - 'docker/**'
-      - '.github/workflows/deploy-coolify.yml'
 
 concurrency:
   group: deploy-coolify
   cancel-in-progress: false
 
+# The commit CI judged. On a manual dispatch there is no workflow_run payload, so
+# the checked-out ref is the subject, same as before the gate.
+env:
+  TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
 jobs:
+  # 0. Gate: was this CI run green, and did the commit touch anything that ships?
+  #    workflow_run has no paths filter, so the old list is reproduced here by
+  #    asking the API for the commit's files. Unknown answer means deploy: a
+  #    skipped ship nobody asked for is worse than a redundant build.
+  changed-paths:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      relevant: ${{ steps.files.outputs.relevant }}
+    steps:
+      - name: Decide whether this commit ships
+        id: files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ env.TARGET_SHA }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "manual dispatch: shipping $SHA without a path filter"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/$REPO/commits/$SHA" --jq '.files[].filename' 2>/dev/null || true)
+          if [ -z "$files" ]; then
+            echo "could not read the commit's files - deploying rather than skipping"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "files in $SHA:"; echo "$files" | sed 's/^/  /'
+          if echo "$files" | grep -qE '^(apps/|packages/|docker/|\.github/workflows/deploy-coolify\.yml)'; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "nothing that ships in this commit - stopping after CI"
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # 1. Cheap gate: fail fast on a malformed compose before spending 20+ min
   #    building images. (The sync step re-checks right before uploading.)
   validate-compose:
+    needs: [changed-paths]
+    if: needs.changed-paths.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
       - name: Parse docker/coolify-compose.yml
         run: docker compose -f docker/coolify-compose.yml config -q
 
@@ -75,6 +141,8 @@ jobs:
   #    that happens in the deploy job only after ALL three builds succeeded,
   #    so a partial failure never moves 'prod'.
   build-images:
+    needs: [changed-paths]
+    if: needs.changed-paths.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -97,9 +165,11 @@ jobs:
               NEXT_PUBLIC_API_BASE_URL=https://api.crm.shadhilbuilders.in
               NEXT_PUBLIC_BETTER_AUTH_URL=https://crm.shadhilbuilders.in
               BACKEND_API_URL=http://shadhil-api:8080
-              BUILD_ID=${{ github.sha }}
+              BUILD_ID=${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
@@ -113,7 +183,7 @@ jobs:
 
       - name: Compute image tag
         id: tag
-        run: echo "tag=prod-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: echo "tag=prod-${TARGET_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # Build cache (GitHub Actions cache, one scope per service). Disable by
       # EITHER: repo variable DISABLE_BUILD_CACHE=true (permanent), or the
@@ -157,6 +227,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -167,7 +239,7 @@ jobs:
 
       - name: Compute image tag
         id: tag
-        run: echo "tag=prod-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: echo "tag=prod-${TARGET_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Pull built images and refresh the moving 'prod' tag
         run: |
@@ -368,13 +440,15 @@ jobs:
   # 4. Runs LAST, even if deploy failed, and only warns.
   verify-compose:
     needs: [deploy]
-    if: always()
+    if: always() && needs.deploy.result != 'skipped' && needs.deploy.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
 
       # Runs LAST and asks the VPS what is actually running.
       #
@@ -405,7 +479,7 @@ jobs:
           echo "running containers:"
           sed 's/^/  /' /tmp/running.txt
 
-          expected="prod-${GITHUB_SHA::7}"
+          expected="prod-${TARGET_SHA::7}"
           missing=0
           for repo in api web sse; do
             image="ghcr.io/shadhilbuilders/shadhil-crm-${repo}:${expected}"

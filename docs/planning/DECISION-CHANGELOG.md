@@ -2228,3 +2228,24 @@ The change is one arm in `progress_photo_insert_member` (migration
 appear "once an admin assigns them". The RLS matrix gained the positive case (PL-A on an
 unassigned villa of project A) and the negative one (MGR-B, who leads a team on project B only),
 and the drift test now parses both site-matrix migrations rather than the first.
+
+## Round 75 - 2026-11-30 - A deploy waits for CI
+
+Round 74's deploy reached production before CI had judged the commit: d777cf2 went live at 00:35
+and its CI run went red afterwards. Nothing harmful shipped that time, which is exactly why it
+had to be fixed while it was cheap.
+
+Decision: `deploy-coolify` triggers on `workflow_run` of CI completing for main, and its jobs run
+only when that run concluded successfully. A push no longer ships anything on its own. Cost,
+accepted: deploys start about ten minutes later.
+
+Three consequences that shaped the implementation. In a `workflow_run` run `GITHUB_SHA` is the
+default branch tip rather than the commit CI tested, so every checkout, tag and comparison uses
+`github.event.workflow_run.head_sha`. `workflow_run` carries no `paths` filter, so a new
+`changed-paths` job asks the API which files the commit touched and reproduces the old list,
+deploying when it cannot read the answer. `env` is unavailable inside `strategy.matrix`, so the
+BUILD_ID build-arg takes the expression directly; actionlint found that one, and the workflows
+are clean under it.
+
+`workflow_dispatch` keeps its old meaning: ship the current ref now, for when CI itself is what
+is broken.
