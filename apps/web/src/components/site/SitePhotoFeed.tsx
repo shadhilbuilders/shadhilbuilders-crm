@@ -213,7 +213,11 @@ const DELIVERY_WORDS = {
   READ: 'Read by buyer',
   SKIPPED_WINDOW: 'Not sent: buyer window closed',
   SKIPPED_NO_TEMPLATE: 'Not sent: no approved template',
-  SKIPPED_NO_BUYER: 'Not sent: no buyer on this unit',
+  // "No buyer" was a lie half the time (2026-11-30). A booking whose lead sits
+  // on a team the actor does not lead is invisible through booking_select_team,
+  // so buyerFor() sees nothing and the row said there was no buyer when there
+  // was one. These words cover both cases without claiming the data is missing.
+  SKIPPED_NO_BUYER: 'Not sent: no buyer visible to you',
   // They asked us to stop. The only consent answer that blocks a send now that
   // the templates are UTILITY (2026-11-27).
   SKIPPED_OPTED_OUT: 'Not sent: buyer asked us to stop',

@@ -110,7 +110,7 @@ describe('staff delivery status', () => {
   });
 
   it('says a unit with no buyer was skipped, not that delivery failed', () => {
-    expect(card({ whatsappStatus: 'SKIPPED_NO_BUYER' })).toContain('no buyer on this unit');
+    expect(card({ whatsappStatus: 'SKIPPED_NO_BUYER' })).toContain('no buyer visible to you');
   });
 
   it('names each failure outcome in words, never the enum', () => {
