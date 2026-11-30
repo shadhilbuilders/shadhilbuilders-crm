@@ -46,6 +46,22 @@ docker exec "$CTR" psql -U shadhil -d shadhil_crm -q -c "
     end if;
   end \$\$;"
 docker cp "$DUMP" "$CTR:/tmp/p.dump" >/dev/null
+# Ask the DUMP, not the restored database, whether it is pre-cutover. A dump taken
+# after the cutover names `shadhil_owner` in its ACLs, and the fresh container has no
+# such role, so pg_restore drops those grants and the first smoke check fails with
+# "permission denied for table Lead" - which reads like a bug in the cutover when the
+# fixture is what is wrong. (Measured 2026-11-30, the first run after production was
+# cut over: the old check asked pg_class AFTER a --no-owner restore, where everything
+# is owned by shadhil whatever the dump said.)
+# The post-data section is where ACLs and ALTER ... OWNER live. Capture it first:
+# `pg_restore | grep -q` looks tidier and is wrong under `set -o pipefail` - grep
+# leaves as soon as it matches, pg_restore dies of SIGPIPE (141), and the pipeline's
+# status makes the guard take the "pre-cutover" branch on a post-cutover dump.
+docker exec "$CTR" pg_restore --section=post-data -f - /tmp/p.dump \
+  > "$SCRATCH/dump-post-data.sql" 2>/dev/null || true
+if grep -q 'shadhil_owner' "$SCRATCH/dump-post-data.sql"; then
+  fail "this dump is already cut over (its ACLs name shadhil_owner); rehearse against a dump taken BEFORE the cutover"
+fi
 docker exec "$CTR" pg_restore -U shadhil -d shadhil_crm --no-owner --role=shadhil /tmp/p.dump >/dev/null 2>&1 || true
 for f in owner-state.sql owner-cutover.sql owner-rollback.sql acl-sweep.sql; do
   docker cp "$HERE/$f" "$CTR:/tmp/$f" >/dev/null

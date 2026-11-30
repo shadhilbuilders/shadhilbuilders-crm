@@ -5,12 +5,64 @@ the Shadhil Builders CRM production database. Companion to
 `docs/planning/OWNER-ROLE-MIGRATION.md`, which records why the split exists and why the
 first version of the plan was wrong.
 
-Status: **rehearsed against a restore of the production dump on 2026-11-28, not run on
-production.** The scripts are `scripts/prod/owner-cutover.sql`,
-`scripts/prod/owner-rollback.sql`, `scripts/prod/owner-state.sql`, and the rehearsal driver
+Status: **run in production.** This line used to read "rehearsed against a restore of the
+production dump on 2026-11-28, not run on production", and that was true when it was written.
+The cutover has since been applied to the live database and the note was never updated; it is
+corrected here on 2026-11-30, together with what the database measured afterwards. The date of
+the run is not recorded in the repo, which is a gap worth fixing next time: a cutover whose
+date nobody wrote down cannot be correlated with a deploy log or an incident.
+
+The scripts are `scripts/prod/owner-cutover.sql`, `scripts/prod/owner-rollback.sql`,
+`scripts/prod/owner-state.sql`, and the rehearsal driver
 `scripts/prod/rehearse-owner-cutover.sh`.
 
-## What production looks like today, measured
+## State after the cutover, measured on production 2026-11-30
+
+    rel shadhil_owner 42        (no relation is left on shadhil)
+    fn  shadhil 36   fn shadhil_rls 22 (all SECURITY DEFINER helpers)
+    type shadhil_owner 28
+    schema public  owner shadhil_owner
+    database       owner shadhil_owner
+    policies 158     migrations 131     secdef 22
+    roles: shadhil (super, bypass, login), shadhil_app (no super, no bypass, login),
+           shadhil_owner (no super, no bypass, login),
+           shadhil_rls (no super, bypass, no login),
+           shadhil_seed (no super, bypass, login)
+
+The runtime proof, not just the catalogue: the api container's `DIRECT_DATABASE_URL` names
+`shadhil_owner`, `DATABASE_URL` names `shadhil_app` through PgBouncer, `GET /api/health`
+answers 200, the web `/login` answers 200, and `docker logs --since 24h` on the api container
+has zero lines matching `permission denied`, `42501` or `P1000`.
+
+`shadhil_ops._owner_split_acl` holds 245 recorded ACL entries, so the rollback still has the
+record it refuses to run without. A `pg_dump -Fc` taken on 2026-11-30 is 3,849,907 bytes
+(sha256 `1329a6081a20e6cb156fda19d0b4b44e66e362172f5cc93fa688429eb6e0d31e`) and carries both
+that record and the post-cutover ACLs.
+
+### The rehearsal can no longer be run against a fresh production dump
+
+That dump is POST-cutover, and a post-cutover dump cannot rehearse a cutover: its ACLs name
+`shadhil_owner`, a role the throwaway container does not have, so `pg_restore` drops those
+grants and the first smoke check fails with `permission denied for table Lead`. Measured on
+2026-11-30, and the script now says so instead of letting that error read like a bug in the
+cutover: it reads the dump's own post-data section and refuses a dump that already names the
+owner role. To rehearse again, take the fixture from a database that has not been cut over
+(a restore of a pre-cutover dump, or a fresh install migrated as the bootstrap superuser
+before the handover).
+
+### `SEED_DATABASE_URL` is deliberately absent in production
+
+The "after" table above lists a seed URL. Production does not carry one: the seed script falls
+back to `DIRECT_DATABASE_URL`, which is now the non-bypass owner, so a seed run there would
+fail rather than quietly write demo rows into a client database. That is the intended
+behaviour. A credential that bypasses RLS should exist on the box and be reachable
+deliberately (`/root/.shadhil-seed-pw` does), not be wired into the api container's
+environment where any future code path could pick it up.
+
+## What production looked like before the cutover, measured 2026-11-28
+
+Kept because the rollback restores it and because the deltas are the record. The database has
+moved on since: 131 migrations now, and `studio_ro` was dropped the same day (below).
 
     41 relations, 55 functions (19 SECURITY DEFINER), 28 enum types, 158 policies
     124 migrations applied, 81 MB database, 74 GB free on the VPS

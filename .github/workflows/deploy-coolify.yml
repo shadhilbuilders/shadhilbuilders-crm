@@ -424,6 +424,11 @@ jobs:
               # immediately after the migration. It fails the deploy on an empty TENANT_TOKENS
               # or on a token that disagrees with the table, because both cases mean a tenant
               # goes dark rather than an error being raised.
+              # The alias to DIRECT_DATABASE_URL is load-bearing and narrow: TenantKey is the
+              # one table exempted from FORCE RLS (packages/database/test/rls-force.test.ts
+              # names the argument), so the non-bypass owner can still read and write the
+              # token mirror. Add a policy or force that table and this step needs the real
+              # seed credential instead.
               vps_ssh 'docker exec shadhil-api-0bjahklz8gtdtr4do4r7ae6m sh -lc "cd /app/packages/database && SEED_DATABASE_URL=\$DIRECT_DATABASE_URL npx tsx scripts/provision-tenant-tokens.ts"'
               if [ "${SEED_TEST_TENANT}" = "true" ]; then
                 echo "seed_test_tenant=true - re-applying the test-tenant seed"

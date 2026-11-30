@@ -10,9 +10,12 @@
 // table with ENABLE and no FORCE fails here without anyone remembering to add it.
 //
 // What this does NOT prove: the FORCEd state constrains the table owner only when
-// that role is not a superuser. `shadhil` is SUPERUSER with BYPASSRLS today, so
-// this guard protects the invariant, not the data, until that role changes. See
-// TODOS.md.
+// that role is not a superuser. Production has been cut over since this was written
+// (2026-11-30), so the owner there is `shadhil_owner`, which is neither superuser nor
+// BYPASSRLS: FORCE now genuinely constrains the migration credential. `shadhil` is still
+// the cluster's bootstrap superuser, and initdb will not let anyone demote it, but nothing
+// in the request path connects as it. On a local database that has not been cut over the
+// old caveat still applies in full.
 import { describe, expect, it } from 'vitest';
 
 import { prisma } from '../src/index';
