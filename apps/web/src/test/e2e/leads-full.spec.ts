@@ -100,7 +100,16 @@ test('leads inbox: search filters by name (server-side)', async ({ page }) => {
   // NOT the metro-heights 'Priya Sharma'. Only one demo lead matches 'Priya'.
   await search.fill('Priya');
   // Server-side search fires after ≥2 chars; wait for the filtered result.
-  await expect(page.getByText('Demo Priya')).toBeVisible({ timeout: 10_000 });
+  //
+  // Role-scoped and exact on purpose. The row's action menu now carries
+  // `ariaLabel="Actions for <row>"`, so a bare getByText('Demo Priya') matches
+  // two elements - the name link and the action button's sr-only text - and
+  // Playwright's strict mode fails the test on the ambiguity rather than
+  // choosing. Matching the link role and requiring the exact name keeps this
+  // assertion about the lead, not about the control beside it.
+  await expect(page.getByRole('link', { name: 'Demo Priya', exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
   // Only one row should remain.
   await expect(page.locator('[data-qa=data-table-row]')).toHaveCount(1);
 });
@@ -114,7 +123,10 @@ test('leads inbox: search filters by phone (server-side)', async ({ page }) => {
   // (packages/database/scripts/setup-demo-user.ts) and Demo Priya owns
   // 9876510001.
   await search.fill('9876510001');
-  await expect(page.getByText('Demo Priya')).toBeVisible({ timeout: 10_000 });
+  // Same role-scoped locator as the name search above, for the same reason.
+  await expect(page.getByRole('link', { name: 'Demo Priya', exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
   await expect(page.locator('[data-qa=data-table-row]')).toHaveCount(1);
 });
 
