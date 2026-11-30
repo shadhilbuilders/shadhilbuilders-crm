@@ -127,9 +127,18 @@ export function noteDialogHeading(
 export const NOTE_DIALOG_CONTENT_CLASS =
   'top-auto right-0 bottom-0 left-0 max-h-[92dvh] max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-b-none p-0 pb-[env(safe-area-inset-bottom)] sm:top-1/2 sm:right-auto sm:bottom-auto sm:left-1/2 sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:pb-0';
 
-/** The library's close button is 28px; a 44px target is the floor on a phone. */
+/**
+ * The library's close button is 28px; a 44px target is the floor on a phone.
+ *
+ * The gate used to stop here: a phone in a hand is the surface for this dialog,
+ * and stacking `pointer-fine:` onto an arbitrary descendant selector was never
+ * proven to compile, so the desktop case kept the coarse size. It is proven now
+ * - `apps/web` emits one `@media (pointer:fine)` rule per property, scoped to
+ * `[data-slot=dialog-close]` - so a mouse gets the 36px control the rest of the
+ * admin surfaces use and a thumb still gets 44px.
+ */
 const DIALOG_CLOSE_CLASS =
-  '[&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:top-1 [&>[data-slot=dialog-close]]:right-1';
+  '[&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:top-1 [&>[data-slot=dialog-close]]:right-1 pointer-fine:[&>[data-slot=dialog-close]]:size-9';
 
 /** What the save button says for a given number of unsent photos. */
 export function noteSaveLabel(pendingCount: number): string {

@@ -41,8 +41,11 @@ export function PageError({
   return (
     // The library's controls are h-8 (32px), under the 44px minimum this app
     // holds on touch. The selector below raises them without forking the
-    // component or fighting its own class list.
-    <div className="flex min-h-[calc(100dvh-64px)] w-full items-center justify-center [&_button]:min-h-11">
+    // component or fighting its own class list, and the `pointer-fine:` layer
+    // gives a mouse the dense 36px control instead - both halves are in the
+    // built CSS (proved by grep, not by hope; see NoteDialog's close button for
+    // the same stack).
+    <div className="flex min-h-[calc(100dvh-64px)] w-full items-center justify-center [&_button]:min-h-11 pointer-fine:[&_button]:min-h-9">
       <ErrorInternalServer
         error={error}
         showErrorMessage={showErrorMessage}

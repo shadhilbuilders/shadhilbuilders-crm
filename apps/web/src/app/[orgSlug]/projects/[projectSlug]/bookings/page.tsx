@@ -396,6 +396,11 @@ export default function BookingsPage() {
             <div className="text-right">
               <DataTableRowActions
                 row={row}
+                ariaLabel={`Actions for ${
+                  row.original.unitNumber
+                    ? `villa ${row.original.unitNumber}`
+                    : (row.original.leadName ?? 'this booking')
+                }`}
                 rowSchema={bookingRowSchema}
                 actionItems={actionItems}
               />

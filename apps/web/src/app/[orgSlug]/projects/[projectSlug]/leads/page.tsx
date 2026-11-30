@@ -806,13 +806,15 @@ function LeadTable({
       {
         id: 'actions',
         header: () => <span className="sr-only">Actions</span>,
-        // TODO(a11y): pass `ariaLabel={`Actions for ${row.original.name}`}`
-        // to DataTableRowActions once @paalstack/react-ui ships the new
-        // ariaLabel prop (added to source 2026-09-07, awaiting publish).
+        // Every row's menu trigger reads the same "Row actions" name otherwise,
+        // which is the worst possible screen-reader experience in a table: the
+        // caller hears the same four words N times and cannot tell the rows
+        // apart. @paalstack/react-ui 1.7 ships `ariaLabel` for exactly this.
         cell: ({ row }) => (
           <div className="text-right">
             <DataTableRowActions
               row={row}
+              ariaLabel={`Actions for ${row.original.name}`}
               rowSchema={leadRowSchema}
               actionItems={[
                 { label: 'View', value: 'view', onClick: () => onView(row.original) },

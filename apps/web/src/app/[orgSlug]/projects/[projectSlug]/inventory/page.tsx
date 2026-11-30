@@ -413,7 +413,12 @@ function InventoryGrid() {
           if (actionItems.length === 0) return null;
           return (
             <div className="text-right">
-              <DataTableRowActions row={row} rowSchema={unitRowSchema} actionItems={actionItems} />
+              <DataTableRowActions
+                row={row}
+                ariaLabel={`Actions for villa ${row.original.unitNumber}`}
+                rowSchema={unitRowSchema}
+                actionItems={actionItems}
+              />
             </div>
           );
         },
