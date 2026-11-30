@@ -206,7 +206,7 @@ export class OutboundService {
     // caller's tx client keeps the insert on the same RLS-scoped
     // connection as the Message row it belongs to (atomic, policy-clean).
     clientOverride?: PrismaClient,
-  ): Promise<OutboundMessage> {
+  ): Promise<void> {
     const client = clientOverride ?? this.client;
     // Enforce the single-thread rule in code as well as in the DB CHECK, so a
     // caller that forgets one gets a clear error instead of a constraint
@@ -218,26 +218,45 @@ export class OutboundService {
         `OutboundService.enqueue requires exactly one of leadId/contactId (got leadId=${hasLead}, contactId=${hasContact})`,
       );
     }
-    return client.outboundMessage.create({
-      data: {
-        messageId: opts.messageId,
-        ...(opts.leadId !== undefined ? { leadId: opts.leadId } : {}),
-        ...(opts.contactId !== undefined ? { contactId: opts.contactId } : {}),
-        sendType: opts.sendType,
-        organizationId: opts.organizationId,
-        ...(opts.freeformBody !== undefined ? { freeformBody: opts.freeformBody } : {}),
-        ...(opts.templateName !== undefined ? { templateName: opts.templateName } : {}),
-        ...(opts.templateVars !== undefined ? { templateVars: opts.templateVars } : {}),
-        // MEDIA: persist the attachment metadata on the outbox row.
-        ...(opts.mediaKey !== undefined ? { mediaKey: opts.mediaKey } : {}),
-        ...(opts.mediaType !== undefined ? { mediaType: opts.mediaType } : {}),
-        ...(opts.mediaFilename !== undefined ? { mediaFilename: opts.mediaFilename } : {}),
-        ...(opts.siteUpdateDeliveryId !== undefined
-          ? { siteUpdateDeliveryId: opts.siteUpdateDeliveryId }
-          : {}),
-        status: 'PENDING',
-      },
+    // NO RETURNING (2026-11-30). `create()` compiles to INSERT ... RETURNING, and
+    // Postgres checks the row a RETURNING clause hands back against the table's
+    // SELECT policies as well as the INSERT WITH CHECK. Measured on production:
+    // a MANAGER capture inserted into a transaction whose app.user_id was set
+    // (ProgressPhoto and SiteUpdateDelivery both wrote through the same one) and
+    // the outbox insert was still denied 42501, while the identical INSERT
+    // without RETURNING succeeded in that exact context. Only ADMIN passes
+    // outbound_select_admin, which is why every delivered site update so far has
+    // an admin behind it: an engineer's or a manager's capture could never
+    // queue. createMany() is a plain INSERT, and no caller reads the row back -
+    // the cron owns it from here.
+    const created = await client.outboundMessage.createMany({
+      data: [
+        {
+          messageId: opts.messageId,
+          ...(opts.leadId !== undefined ? { leadId: opts.leadId } : {}),
+          ...(opts.contactId !== undefined ? { contactId: opts.contactId } : {}),
+          sendType: opts.sendType,
+          organizationId: opts.organizationId,
+          ...(opts.freeformBody !== undefined ? { freeformBody: opts.freeformBody } : {}),
+          ...(opts.templateName !== undefined ? { templateName: opts.templateName } : {}),
+          ...(opts.templateVars !== undefined ? { templateVars: opts.templateVars } : {}),
+          // MEDIA: persist the attachment metadata on the outbox row.
+          ...(opts.mediaKey !== undefined ? { mediaKey: opts.mediaKey } : {}),
+          ...(opts.mediaType !== undefined ? { mediaType: opts.mediaType } : {}),
+          ...(opts.mediaFilename !== undefined ? { mediaFilename: opts.mediaFilename } : {}),
+          ...(opts.siteUpdateDeliveryId !== undefined
+            ? { siteUpdateDeliveryId: opts.siteUpdateDeliveryId }
+            : {}),
+          status: 'PENDING',
+        },
+      ],
     });
+    // One row in, one row out. A count of zero would mean the policy silently
+    // swallowed the insert, which is the failure this whole path exists to avoid
+    // reporting as success.
+    if (created.count !== 1) {
+      throw new Error(`OutboundService.enqueue wrote ${created.count} rows, expected 1`);
+    }
   }
 
   /**
