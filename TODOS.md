@@ -458,30 +458,38 @@ left alone.
 
 ## Production data
 
-### The "Test" projects are in use, so they are not cleanup candidates (audited 2026-11-30)
+### The client org holds one project, and the two "Test" projects are the sandbox (2026-11-30)
 
-Read from the production database in a read-only pass. The full numbers are in
-`docs/plans/2026-11-30-production-data-dry-run.md`; the short version is that the names lie.
+Read from the production database, then one guarded delete (the full before and after is in
+`docs/plans/2026-11-30-production-data-dry-run.md`). The short version is that the project names
+did not match the organisation boundary, and the organisation boundary is the thing that matters.
 
-    slug          leads  units  bookings  messages  visits  verdict
-    test-greens      79     61        61       237      84  in use, keep
-    test-villas      81     66        63       224      76  in use, keep
-    sadsad            0      0         0         0       0  empty, safe to drop
-    villas            0      0         0         0       0  empty duplicate, safe to drop
-    shadhil-metro-heights (live) 12 leads, 1 unit, 1 booking
+    slug                  org              leads  units  bookings  messages  visits  verdict
+    test-greens           test                79     61        61       237      84  sandbox, in use
+    test-villas           test                81     66        63       224      76  sandbox, in use
+    sadsad                shadhil-builders     0      0         0         0       0  deleted 2026-11-30
+    villas                shadhil-builders     0      0         0         0       0  deleted 2026-11-30
+    shadhil-metro-heights shadhil-builders    12      1         1         1       1  the client project
 
-The lead history inside both test projects is synthetic (sequential phones, exactly 1 or 2 new
-leads every day since 2026-08-29, owned across 105 staff accounts that read as generated). On top
-of it, staff entered walk-ins and sent WhatsApp messages in both projects within the last 72
-hours, so a delete would remove live work. `Lead.projectId` is the one RESTRICT key into
-`Project`, which is the schema's way of saying the same thing.
+The two projects called Test are not in the client's organisation at all. They belong to
+`Shadhil Test` (`k7mjd78nxvpq9vs8fqkzmfyb`), which is this repo's sandbox, and that is why they
+carry 160 leads that nobody at the client entered. Their history is synthetic (sequential phones,
+exactly 1 or 2 new leads every day since 2026-08-29, owned across 105 accounts that read as
+generated), and the sandbox is still being written to, which is a fact about the sandbox and not
+about the client.
 
-Two things make it worse than a tidy-up: 60 bookings already point across projects (lead in one,
-unit in another), and `919445450410` exists as a lead in both `test-greens` and the live project.
+The client organisation `shadhil-builders` (`ceid01lpfe1esm8jwsxid41k28`) now holds exactly one
+project, `shadhil-metro-heights`. `sadsad` and the duplicate `Shadhil Metro Heights` on slug
+`villas` were deleted on 2026-11-30 after the owner ruling, in one transaction, behind a `WHERE`
+guard that refuses any project holding a lead or a unit, with
+`/root/prod-dumps/pre-project-cleanup-20261130T154022Z.dump` (3.7 MB, sha256 `c893770c…`) on the
+VPS as the way back. The live project's 12 leads, 1 unit and 1 booking are identical either side
+of it.
 
-The real question is for the client: their pipeline is split across three projects, 12 leads on
-the live one and 160 on two called Test. Rename, archive or merge is their call, and nobody should
-run a delete before they answer it.
+Two things from the same pass worth keeping: 60 bookings already point across projects (lead in
+one, unit in another), and `919445450410` exists as a lead in both `test-greens` and the client
+project. The first is a data inconsistency that no cleanup caused. The second is a sandbox record
+that happens to share a phone with a real one.
 
 Also measured: `reraNumber` and `cmdaNumber` are null on every project including the live one.
 Those are the client inputs outstanding since `docs/planning/6-INPUTS-REQUEST-TO-CLIENT.md`, and a

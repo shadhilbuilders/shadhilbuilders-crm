@@ -7,15 +7,32 @@ superuser, which is the only role that can see across tenants.
 The question was whether the projects named "Test Greens" and "Test Villas" can go. The answer
 is no, and the reason matters more than the count.
 
+## Correction, added the same day, and it changes the answer
+
+The first version of this report implied all five projects sat in the client's organisation. That
+was wrong, and the error is the answer. There are two organisations:
+
+    id                          name             slug
+    ceid01lpfe1esm8jwsxid41k28  Shadhil Builders shadhil-builders   <- the client
+    k7mjd78nxvpq9vs8fqkzmfyb    Shadhil Test     test               <- PaalStack's sandbox
+
+`test-greens` and `test-villas` belong to `Shadhil Test`. The client's organisation holds exactly
+three projects, and only one of them carries data. So the client's pipeline was never split three
+ways, and the 160 leads are not the client's customers: they are this repo's demo fixtures, still
+being written to because the test org is still in use as a sandbox.
+
+Everything below about those two projects stays true, and none of it is a client decision any
+more. What mattered for the client was the two empty shells in their own org, and those are gone.
+
 ## The five projects in production
 
-| id                        | name                  | slug                  | created    | verdict                           |
-| ------------------------- | --------------------- | --------------------- | ---------- | --------------------------------- |
-| szv8hj1cgl743gb8sr8pbtuj  | Test Greens           | test-greens           | 2026-09-05 | **keep**, staff wrote to it today |
-| cmuq1oip0000a01li24k18svy | sadsad                | sadsad                | 2026-10-01 | safe to drop                      |
-| uo4inf3gya03lyssknswpljq  | Test Villas           | test-villas           | 2026-10-03 | **keep**, staff wrote to it today |
-| cmusda8v3000101mnzdsrn0oe | Shadhil Metro Heights | villas                | 2026-10-03 | safe to drop, empty duplicate     |
-| cmwnv0lar003s01rurz0x9oko | Shadhil Metro Heights | shadhil-metro-heights | 2026-11-19 | the live project                  |
+| name                  | slug                  | org              | created    | verdict                           |
+| --------------------- | --------------------- | ---------------- | ---------- | --------------------------------- |
+| Test Greens           | test-greens           | test             | 2026-09-05 | sandbox, in use, keep             |
+| sadsad                | sadsad                | shadhil-builders | 2026-10-01 | **deleted 2026-11-30**, empty     |
+| Test Villas           | test-villas           | test             | 2026-10-03 | sandbox, in use, keep             |
+| Shadhil Metro Heights | villas                | shadhil-builders | 2026-10-03 | **deleted 2026-11-30**, duplicate |
+| Shadhil Metro Heights | shadhil-metro-heights | shadhil-builders | 2026-11-19 | the client project                |
 
 ## What hangs off each one
 
@@ -69,29 +86,48 @@ Two things would make that harder than it looks:
   `test-greens` and again in the live project. Any merge or delete has to decide which record is
   the real one.
 
-## What is safe today
+## What was safe, and what was done
 
-`sadsad` and the duplicate `Shadhil Metro Heights` on slug `villas` hold no leads, no units, no
-messages and no notifications. Their only children are 9 `ProjectOption` rows each, 2
-`ProjectTeam` rows and 1 phase on `villas`, all of which cascade. `sadsad` also has 2 audit rows
-and `villas` has 5; `AuditLog.entityId` is a plain column, not a foreign key, so those rows
-survive the delete as text rather than blocking it.
+`sadsad` and the duplicate `Shadhil Metro Heights` on slug `villas` held no leads, no units, no
+messages and no notifications. Their only children were 9 `ProjectOption` rows each, 2
+`ProjectTeam` rows and 1 phase on `villas`, all of which cascade. `sadsad` had 2 audit rows and
+`villas` had 5; `AuditLog.entityId` is a plain column, not a foreign key, so those rows survive
+the delete as text rather than blocking it.
 
-They are still not deleted here. A production delete is not a thing to run because it looks
-empty, and the client may have a reason for either name.
+Both were deleted on 2026-11-30, after the client ruling that `shadhil-builders` carries one
+client project, `shadhil-metro-heights`. The delete ran inside one transaction and carried the
+guard in its own `WHERE` clause rather than in a comment, so a project holding a lead or a unit
+could not be removed even with the slug list edited:
 
-## The question that actually needs an answer
+    delete from "Project" p
+    where p."organizationId" = 'ceid01lpfe1esm8jwsxid41k28'
+      and p.slug in ('sadsad','villas')
+      and not exists (select 1 from "Lead"  l where l."projectId" = p.id)
+      and not exists (select 1 from "Unit"  u join "Phase" ph on ph.id = u."phaseId"
+                       where ph."projectId" = p.id)
+    returning p.slug;
 
-The two projects are being used as working projects with test names. That means the client's
-real pipeline is split three ways: 12 leads on `shadhil-metro-heights` (source "IPS 2026 Dubai",
-UAE numbers), 79 on `Test Greens`, 81 on `Test Villas`. Which one is the business, and are the
-other two meant to be renamed, archived or merged? That is a question for the client, and it
-should be asked before anyone runs a delete.
+Before and after, in the same session: the client organisation held
+`{sadsad, shadhil-metro-heights, villas}` and now holds `{shadhil-metro-heights}`. The live
+project's 12 leads, 1 unit and 1 booking are identical across the transaction, the test org's
+79 and 81 leads are untouched, the api answers 200 and its log carries no errors.
+
+Reversal: `/root/prod-dumps/pre-project-cleanup-20261130T154022Z.dump` on the VPS, 3.7 MB custom
+format, 43 `TABLE DATA` entries including `Project` and `Lead`, sha256
+`c893770c20e46817313f6b5526fd5f652cb7dfa0aa794fcede22a33a39f5a982`.
+
+## The question that actually needed an answer
+
+It was answered the same day: the org is `shadhil-builders` and its project is
+`shadhil-metro-heights`. The two projects called Test live in `Shadhil Test` and are this
+repo's sandbox, so nothing about them is a client decision. Whether the sandbox keeps its demo
+data is PaalStack's own call, and the 160 leads there are still being written to, so it is a
+question about the sandbox rather than about the client.
 
 ## Also found, not acted on
 
-The organisation holds 136 user accounts. 105 of them own at least one lead in the two test
-projects, and the name pattern (`Nithya Kumar (Telecaller)`, `Telecaller 8187`) reads as
+The client organisation holds 136 user accounts. 105 of them own at least one lead in the two
+test projects, and the name pattern (`Nithya Kumar (Telecaller)`, `Telecaller 8187`) reads as
 generated staff. Three accounts are `gmail.com`, two are `users.invalid`, and there is one each
 at `gmacias.cin`, `fgh.com` and `sjjasl.com`. Cleaning up accounts is a bigger blast radius than
 cleaning up projects, because audit rows, sessions and assignments all point at users. It needs
