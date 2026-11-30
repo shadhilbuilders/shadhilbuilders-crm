@@ -25,6 +25,13 @@ const ORG_VICTIM = `${TAG}victim`.padEnd(24, '0');
 const ORG_CALLER = `${TAG}caller`.padEnd(24, '0');
 const CALLER_TOKEN = `${TAG}-caller-token`;
 
+// 2026-11-30: the outbox insert needed real parents, because Message and
+// OutboundMessage carry foreign keys and the exactly-one-of lead/contact CHECK.
+// A contact is the cheapest valid thread: no project, no team, no owner.
+const CONTACT_ID = `${TAG}-contact`.padEnd(24, '0');
+const MSG_ALLOWED = `${TAG}-msg-allowed`.padEnd(24, '0');
+const MSG_REFUSED = `${TAG}-msg-refused`.padEnd(24, '0');
+
 const direct = createDirectPrismaClient();
 
 beforeAll(async () => {
@@ -40,10 +47,34 @@ beforeAll(async () => {
   await direct.tenantKey.create({
     data: { organizationId: ORG_CALLER, token: CALLER_TOKEN },
   });
+  await direct.whatsappUnknownContact.create({
+    data: {
+      id: CONTACT_ID,
+      organizationId: ORG_CALLER,
+      phoneE164: `91${TAG}`.slice(0, 15).padEnd(12, '7'),
+      firstMessageAt: new Date(),
+      lastMessageAt: new Date(),
+    },
+  });
+  await direct.message.createMany({
+    data: [MSG_ALLOWED, MSG_REFUSED].map((id) => ({
+      id,
+      organizationId: ORG_CALLER,
+      direction: 'OUT' as const,
+      channel: 'WHATSAPP' as const,
+      body: `${TAG} fixture`,
+      contactId: CONTACT_ID,
+    })),
+  });
 });
 
 afterAll(async () => {
   if (HAS_DB) {
+    await direct.outboundMessage.deleteMany({
+      where: { messageId: { in: [MSG_ALLOWED, MSG_REFUSED] } },
+    });
+    await direct.message.deleteMany({ where: { id: { in: [MSG_ALLOWED, MSG_REFUSED] } } });
+    await direct.whatsappUnknownContact.deleteMany({ where: { id: CONTACT_ID } });
     await direct.tenantKey.deleteMany({
       where: { organizationId: { in: [ORG_CALLER, ORG_VICTIM] } },
     });
@@ -113,5 +144,65 @@ describe.skipIf(!HAS_DB)('tenant identity', () => {
     });
 
     expect(seen).toBe(1);
+  });
+
+  // ── The outbox insert: the straggler policy (2026-11-30) ──────────────────
+  // outbound_insert_authenticated was created on 2026-09-04 and checked only that
+  // app.user_id was set, so it was the one org comparison the T-ORG and
+  // T-TENANT-TOKEN sweeps never reached. Measured on production: a session holding the
+  // TEST org's token and org inserted an OutboundMessage carrying the PRODUCTION org
+  // id, with a production Message and Lead attached. The caller could not read the row
+  // back, but the cron claims PENDING rows as CRON_SERVICE and sends them, so that was
+  // a way to queue a WhatsApp message inside another tenant.
+  const insertFor = (
+    tx: { $executeRawUnsafe: (q: string, ...v: unknown[]) => Promise<number> },
+    id: string,
+    messageId: string,
+    organizationId: string,
+  ) =>
+    tx.$executeRawUnsafe(
+      `INSERT INTO "OutboundMessage" (id, "messageId", "contactId", "sendType", status, attempts, "createdAt", "updatedAt", "organizationId")
+       VALUES ($1, $2, $3, 'FREEFORM', 'PENDING', 0, now(), now(), $4)`,
+      id,
+      messageId,
+      CONTACT_ID,
+      organizationId,
+    );
+
+  it('refuses an outbox row stamped for another tenant, even with a real token for its own', async () => {
+    const id = `${TAG}-forged-outbox`.padEnd(24, '0');
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`select set_config('app.user_id', $1, true)`, `${TAG}-user`);
+        await tx.$executeRawUnsafe(`select set_config('app.user_role', 'ADMIN', true)`);
+        await tx.$executeRawUnsafe(`select set_config('app.user_org_id', $1, true)`, ORG_CALLER);
+        await tx.$executeRawUnsafe(`select set_config('app.tenant_token', $1, true)`, CALLER_TOKEN);
+
+        return insertFor(tx, id, MSG_REFUSED, ORG_VICTIM);
+      }),
+    ).rejects.toThrow(/row-level security|permission denied/i);
+
+    const landed = await direct.outboundMessage.count({ where: { id } });
+    expect(landed).toBe(0);
+  });
+
+  it('still lets the caller enqueue for its own tenant', async () => {
+    const id = `${TAG}-own-outbox`.padEnd(24, '0');
+
+    const written = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`select set_config('app.user_id', $1, true)`, `${TAG}-user`);
+      await tx.$executeRawUnsafe(`select set_config('app.user_role', 'ADMIN', true)`);
+      await tx.$executeRawUnsafe(`select set_config('app.user_org_id', $1, true)`, ORG_CALLER);
+      await tx.$executeRawUnsafe(`select set_config('app.tenant_token', $1, true)`, CALLER_TOKEN);
+
+      return insertFor(tx, id, MSG_ALLOWED, ORG_CALLER);
+    });
+
+    expect(written).toBe(1);
+    const landed = await direct.outboundMessage.count({
+      where: { id, organizationId: ORG_CALLER },
+    });
+    expect(landed).toBe(1);
   });
 });

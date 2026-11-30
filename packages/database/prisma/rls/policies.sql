@@ -1336,6 +1336,20 @@ CREATE POLICY wa_unknown_insert_admin_class ON "WhatsappUnknownContact"
 -- The INSERT policy (outbound_insert_authenticated) already covers
 -- the chat-service enqueue path; we don't change that. The DELETE
 -- policy (outbound_delete_admin) is for operator cleanup.
+--
+-- CURRENT DEFINITION (2026-11-30, supersedes 20260904233000 and
+-- 20261130120000_outbound_insert_org_scope). The original arm read only
+-- `app.user_id IS NOT NULL`, so an authenticated actor from one tenant could
+-- stamp a row for another; measured on production, a test-org token inserted a
+-- row carrying the production org id and the cron would have sent it. Every
+-- org comparison carries the tenant token, and this one now does too:
+--
+--   CREATE POLICY outbound_insert_authenticated ON "OutboundMessage"
+--     FOR INSERT
+--     WITH CHECK (
+--       current_setting('app.user_id', true) IS NOT NULL
+--       AND "organizationId" = (SELECT app_org_id())
+--     );
 CREATE POLICY outbound_cron_service_select ON "OutboundMessage"
   FOR SELECT
   USING (
