@@ -39,6 +39,18 @@ if (existsSync(rootEnv)) {
   }
 }
 
+// T-TEST-ENV (2026-11-30): the root `.env` says NODE_ENV=development, and a
+// local run was inheriting it while CI sets NODE_ENV=test at the workflow
+// level. Since T-TENANT-TOKEN that difference changes WHICH token a fixture
+// gets: `resolveTenantToken` reads the harness (the test database) only under
+// NODE_ENV=test, and otherwise trusts the environment's TENANT_TOKENS - which
+// on a dev box carries the DEVELOPMENT database's tokens. The result was a
+// token that does not match the row in `shadhil_crm_test`, app_org_id()
+// returning NULL, and every seeded insert failing with
+// "42501 new row violates row-level security policy" in suites that are green
+// in CI. Pin it here so the local run and the CI run are the same run.
+process.env['NODE_ENV'] = 'test';
+
 // T-TEST-DB-ISOLATION (2026-09-16): the `.env` above points at the DEVELOPMENT
 // database. Redirect the test process at `shadhil_crm_test` and verify the result
 // before any suite connects. DB-backed fixtures create and delete real rows, so

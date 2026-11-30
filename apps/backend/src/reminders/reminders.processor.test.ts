@@ -27,12 +27,19 @@
 // is exercised indirectly via the duplicate-fire scenario, which
 // covers the same code path. A live integration test (not in this
 // file) would mock the timer.
+import { createId } from '@paralleldrive/cuid2';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma as runtimePrisma, type PrismaClient } from '@shadhil/database';
 import { withRlsContext } from '@shadhil/database';
 
 import { PrismaService } from '../prisma/prisma.module';
 import { RedisService } from '../redis/redis.module';
+import {
+  createTestTenant,
+  holdCronLockForFile,
+  type CronFileLock,
+  type TestTenant,
+} from '../test-utils/test-tenant';
 import { RemindersService, REMINDER_LOCK_KEY } from './reminders.service';
 
 // Lead.phone and Lead.phoneE164 hold the same canonical digits (DB CHECK
@@ -40,12 +47,33 @@ import { RemindersService, REMINDER_LOCK_KEY } from './reminders.service';
 const leadPhoneFields = (phone: string) => ({ phone, phoneE164: phone });
 
 const HAS_DB = Boolean(process.env.DATABASE_URL);
-// T-LEAD-PROJECT-REQUIRED (2026-09-16): Lead.projectId is NOT NULL, so the
-// fixture leads below need a project.
-// T-LEAD-PROJECT-REQUIRED (2026-09-16): the id of the project this suite already
-// creates in its fixture - NOT a fresh id, or the lead's FK fails.
-const TEST_PROJECT_ID = 'wqvswgk5n0ucvq8l1ydva3d7';
 const HAS_REDIS = Boolean(process.env.REDIS_URL);
+
+// T-TEST-TENANT (2026-11-30): this file drives a GLOBAL cron. `tick()` scans
+// and claims every organisation, so a suite seeding into the shared demo org
+// had its rows claimed, stamped and sent by any other file ticking at the same
+// time - and it in turn ate theirs. Private org for the rows (RLS makes them
+// invisible to everyone else), file-scoped advisory lock for the WORK (the
+// property the production Redis lease gives). See test-utils/test-tenant.ts.
+let tenant!: TestTenant;
+let fileLock!: CronFileLock;
+
+/** Fixture ids, minted per run so two runs cannot collide on a global id. */
+let ADMIN_ID!: string;
+let MANAGER_ID!: string;
+let TEAM_ID!: string;
+/** T-LEAD-PROJECT-REQUIRED (2026-09-16): Lead.projectId is NOT NULL, so the
+ * fixture lead needs a project this suite created. */
+let TEST_PROJECT_ID!: string;
+let PHASE_ID!: string;
+let UNIT_ID!: string;
+let LEAD_ID!: string;
+
+/** The org the fixtures live in. Empty until beforeAll runs. */
+function org(): string {
+  if (!tenant) throw new Error('test tenant not created yet');
+  return tenant.organizationId;
+}
 
 // Runtime client (RLS-enforced, shadhil_app role). The cron's
 // updateMany / findMany go through withRlsContext as role=CRON_SERVICE
@@ -70,9 +98,9 @@ async function adminSeed<T>(fn: (db: PrismaClient) => Promise<T>): Promise<T> {
   return withRlsContext(
     prisma,
     {
-      userId: 'zhp69koimlj4hqorl1skmpsq',
+      userId: ADMIN_ID,
       role: 'ADMIN',
-      organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+      organizationId: org(),
     },
     async (tx) => fn(tx as unknown as PrismaClient),
   );
@@ -92,91 +120,92 @@ async function seedDueReminder(label: string): Promise<string> {
     // Ensure the admin actor's user row exists (FK target for the
     // reminder's userId below).
     await db.user.upsert({
-      where: { id: 'zhp69koimlj4hqorl1skmpsq' },
+      where: { id: ADMIN_ID },
       update: {},
       create: {
-        id: 'zhp69koimlj4hqorl1skmpsq',
-        email: 'test-reminder-admin@x',
+        id: ADMIN_ID,
+        email: `test-reminder-admin-${ADMIN_ID}@x`,
         name: 'test-reminder-admin',
         role: 'ADMIN',
         emailVerified: true,
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
     await db.user.upsert({
-      where: { id: 'dyamh3gezek1ag5wh8xn9ib5' },
+      where: { id: MANAGER_ID },
       update: {},
       create: {
-        id: 'dyamh3gezek1ag5wh8xn9ib5',
-        email: 'test-reminder-manager@x',
+        id: MANAGER_ID,
+        email: `test-reminder-manager-${MANAGER_ID}@x`,
         name: 'test-reminder-manager',
         role: 'MANAGER',
         emailVerified: true,
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
     await db.team.upsert({
-      where: { id: 'yxt9evh7y5x9pkpxl61ywbyl' },
+      where: { id: TEAM_ID },
       update: {},
       create: {
-        id: 'yxt9evh7y5x9pkpxl61ywbyl',
+        id: TEAM_ID,
         name: 'Test Team',
-        managerId: 'dyamh3gezek1ag5wh8xn9ib5',
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        managerId: MANAGER_ID,
+        organizationId: org(),
       },
     });
     const project = await db.project.upsert({
-      where: { id: 'wqvswgk5n0ucvq8l1ydva3d7' },
+      where: { id: TEST_PROJECT_ID },
       update: {},
       create: {
-        id: 'wqvswgk5n0ucvq8l1ydva3d7',
+        id: TEST_PROJECT_ID,
         name: 'Test Project',
-        slug: 'wqvswgk5n0ucvq8l1ydva3d7',
+        slug: TEST_PROJECT_ID,
         address: '123 Test',
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
     const phase = await db.phase.upsert({
-      where: { id: 'otvkiihv4ai322i63rhfek4z' },
+      where: { id: PHASE_ID },
       update: {},
       create: {
-        id: 'otvkiihv4ai322i63rhfek4z',
+        id: PHASE_ID,
         projectId: project.id,
         name: 'Test Phase',
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
     await db.unit.upsert({
       where: { phaseId_unitNumber: { phaseId: phase.id, unitNumber: 'T-001' } },
       update: {},
       create: {
-        id: 'fm4z7bxv5z678ye32ek0zrns',
+        id: UNIT_ID,
         phaseId: phase.id,
         unitNumber: 'T-001',
         bhk: 3,
         buildupSqft: '1000.00',
         pricePerSqft: '10000.00',
         price: '10000000.00',
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
     await db.lead.upsert({
-      where: { id: 'qiurlpko8u0914y4k1eb8y3h' },
+      where: { id: LEAD_ID },
       update: {
         state: 'NEW',
-        teamId: 'yxt9evh7y5x9pkpxl61ywbyl',
-        ownerId: 'dyamh3gezek1ag5wh8xn9ib5',
+        teamId: TEAM_ID,
+        ownerId: MANAGER_ID,
         ownerType: 'MANAGER',
       },
       create: {
-        id: 'qiurlpko8u0914y4k1eb8y3h',
+        id: LEAD_ID,
         name: 'Test Reminder Lead',
-        ...leadPhoneFields('9900000099'),
+        // Digits, because this column is a phone: cuid2's alphabet includes letters.
+        ...leadPhoneFields(`9900${String(Date.now()).slice(-8)}`),
         state: 'NEW',
-        teamId: 'yxt9evh7y5x9pkpxl61ywbyl',
-        ownerId: 'dyamh3gezek1ag5wh8xn9ib5',
+        teamId: TEAM_ID,
+        ownerId: MANAGER_ID,
         ownerType: 'MANAGER',
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
 
         projectId: TEST_PROJECT_ID,
       },
@@ -184,18 +213,18 @@ async function seedDueReminder(label: string): Promise<string> {
     await db.reminder.create({
       data: {
         id,
-        leadId: 'qiurlpko8u0914y4k1eb8y3h',
+        leadId: LEAD_ID,
         // Owner = the admin actor. The reminder_write_owner policy
         // is FOR ALL WITH CHECK userId = app.user_id; matching the
         // userId to the admin actor's id satisfies the WITH CHECK.
         // The cron's own claim will use claimedBy = replicaId, not
         // this userId, so this doesn't conflict with the production
         // ownership model.
-        userId: 'zhp69koimlj4hqorl1skmpsq',
+        userId: ADMIN_ID,
         type: 'PRE_VISIT_STAFF',
         status: 'SCHEDULED',
         scheduledFor: new Date(Date.now() - 60_000), // 1 minute ago - due
-        organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        organizationId: org(),
       },
     });
   });
@@ -282,13 +311,29 @@ describe.skipIf(!HAS_DB || !HAS_REDIS)('T-G4 reminder cron - lease + status-clai
   let reminders: RemindersService;
 
   beforeAll(async () => {
+    if (prisma === null) return;
+    // Tenancy first: the org the fixtures live in, then the lock that keeps
+    // another file's tick off this file's rows for the whole run.
+    tenant = await createTestTenant('reminders-processor');
+    fileLock = await holdCronLockForFile(tenant);
+
+    ADMIN_ID = createId();
+    MANAGER_ID = createId();
+    TEAM_ID = createId();
+    TEST_PROJECT_ID = createId();
+    PHASE_ID = createId();
+    UNIT_ID = createId();
+    LEAD_ID = createId();
+
     // Seed one due reminder that the happy-path tick can claim.
     await seedDueReminder('happy');
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await cleanupTestReminders();
-  }, 30_000);
+    await fileLock?.release();
+    await tenant?.dispose();
+  }, 60_000);
 
   beforeEach(() => {
     stubRedis = new StubRedis();
