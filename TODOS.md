@@ -384,9 +384,14 @@ unit to hang a delivery on.
 **Remaining:** the other DB-backed specs still share the demo org. They pass because they only
 touch their own project-scoped rows. Convert any that start counting org-wide rows, or that
 drive a cron, with `createTestTenant` + `holdCronLockForFile`. `reminders.processor.test.ts`
-was the last file that did either (it drives a global `tick()`), converted 2026-11-30. The
-check to run before calling the rest safe is a grep for a `count()` or `findMany()` with no
-org or id filter in a `*.test.ts` that seeds through `withRlsContext`.
+was the last file that did either (it drives a global `tick()`), converted 2026-11-30.
+
+**Audited 2026-11-30, and the list is empty.** Across 63 DB-backed specs under
+`apps/backend/src` there is no `.count(`, `.findMany(`, `.aggregate(` or `.groupBy(` without a
+filter, outside the files that already carry a tenant. Four specs drive a cron (`overdue-alerts`,
+`reminders`, `visit-reminders`, `outbound.cron`) and all four take a private tenant plus the
+file-scoped lock. Re-run that audit the day a spec starts touching org-wide state; the rule from
+here on is that a new spec which counts rows across an organisation gets its own tenant first.
 
 **A fourth constraint, found 2026-11-30: the harness and CI were not running the same
 `NODE_ENV`.** A local run inherited `NODE_ENV=development` from the root `.env` while CI sets
