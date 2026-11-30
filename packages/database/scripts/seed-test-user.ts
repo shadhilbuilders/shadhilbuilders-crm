@@ -87,7 +87,8 @@ async function main() {
       `every seeded staff account shares that password, so any role can be exercised`,
   );
   console.log(
-    `[seed:test] entry: /${TEST_DATA_SUMMARY.orgSlug}/projects/test-villas and /${TEST_DATA_SUMMARY.orgSlug}/projects/test-greens`,
+    `[seed:test] entry: /${TEST_DATA_SUMMARY.orgSlug}/projects/test-greens (the sandbox's only project)` +
+      ` - its four phases are Phase A to Phase D`,
   );
   /* eslint-enable no-console */
 

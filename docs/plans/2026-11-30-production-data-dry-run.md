@@ -116,6 +116,42 @@ Reversal: `/root/prod-dumps/pre-project-cleanup-20261130T154022Z.dump` on the VP
 format, 43 `TABLE DATA` entries including `Project` and `Lead`, sha256
 `c893770c20e46817313f6b5526fd5f652cb7dfa0aa794fcede22a33a39f5a982`.
 
+## The sandbox was merged into one project, the same day
+
+Once the organisation boundary was clear, the two sandbox projects had no reason to exist
+separately: the only thing the second one bought was a project switcher with two entries, and it
+cost a permanent inconsistency (60 bookings with the lead in one project and the unit in the other).
+
+Instead of deleting one and losing half the fixture, the smaller one was folded into the larger:
+
+    update "Phase" set "projectId" = greens, name = 'Phase C' where villas and name = 'Phase A'
+    update "Phase" set "projectId" = greens, name = 'Phase D' where villas and name = 'Phase B'
+    update "Lead"  set "projectId" = greens where "projectId" = villas
+    delete from "Project" where id = villas
+
+The project-scoped config was deleted rather than moved, because `ProjectOption` ids are derived
+from the option value and not the project, so moving them would have collided on the primary key.
+That was 40,543 notifications, 7 options, 9 team links, 1 storage-ledger row and 1 phase-scoped
+set of manager rules; the rules followed their phase.
+
+Before and after, in one transaction:
+
+                        phases  units  leads  bookings  messages  visits  cross-project bookings
+    Test Greens before       2     61     79        61       237      84  (60 across the sandbox)
+    Test Villas before       2     66     81        63       224      76
+    merged after             4    127    160       124       461     160                            0
+
+Nothing was lost in the move: 79 + 81 leads and 61 + 63 bookings are the same 160 and 124 before
+and after, because the rows changed project rather than being deleted.
+
+The device-gate fixture survived: unit `A-665` is still in Phase B with its one booking. The
+client's project was not touched at any point.
+
+`packages/database/scripts/generate-test-data-sql.ts` now emits that same shape, one project with
+four phases and the phase ids of the merged database, so a fresh sandbox and the running one agree.
+Reversal: `/root/prod-dumps/pre-sandbox-merge-20261130T154559Z.dump`, 3.7 MB, sha256
+`55a273eccb7f8b4e035d0242a83695c0149f2ed599f2e7c81d34d49e359d0a67`.
+
 ## The question that actually needed an answer
 
 It was answered the same day: the org is `shadhil-builders` and its project is

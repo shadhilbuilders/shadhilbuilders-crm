@@ -458,38 +458,42 @@ left alone.
 
 ## Production data
 
-### The client org holds one project, and the two "Test" projects are the sandbox (2026-11-30)
+### One project per organisation, and the sandbox has one too (2026-11-30)
 
 Read from the production database, then one guarded delete (the full before and after is in
 `docs/plans/2026-11-30-production-data-dry-run.md`). The short version is that the project names
 did not match the organisation boundary, and the organisation boundary is the thing that matters.
 
-    slug                  org              leads  units  bookings  messages  visits  verdict
-    test-greens           test                79     61        61       237      84  sandbox, in use
-    test-villas           test                81     66        63       224      76  sandbox, in use
-    sadsad                shadhil-builders     0      0         0         0       0  deleted 2026-11-30
-    villas                shadhil-builders     0      0         0         0       0  deleted 2026-11-30
-    shadhil-metro-heights shadhil-builders    12      1         1         1       1  the client project
+    slug                  org              leads  units  bookings  messages  visits  phases
+    shadhil-metro-heights shadhil-builders    12      1         1         1       1       1
+    test-greens           test               160    127       124       461     160       4
 
-The two projects called Test are not in the client's organisation at all. They belong to
-`Shadhil Test` (`k7mjd78nxvpq9vs8fqkzmfyb`), which is this repo's sandbox, and that is why they
-carry 160 leads that nobody at the client entered. Their history is synthetic (sequential phones,
-exactly 1 or 2 new leads every day since 2026-08-29, owned across 105 accounts that read as
-generated), and the sandbox is still being written to, which is a fact about the sandbox and not
-about the client.
+Production has two projects, one per organisation. The sandbox used to have two ("Test Villas"
+and "Test Greens", in `Shadhil Test`, `k7mjd78nxvpq9vs8fqkzmfyb`), and the cost showed up as 60
+bookings whose lead sat in one project and whose unit sat in the other, a shape production can
+never produce. They were merged on 2026-11-30: both phases of Test Villas moved under Test Greens
+as Phase C and Phase D, all 81 of its leads moved with them, its project-scoped options and team
+links were deleted (their ids are project-independent and would have collided), and the empty
+project was removed. The result is four phases, 127 units, 160 leads and 124 bookings inside one
+project, and the cross-project booking count is now zero.
 
-The client organisation `shadhil-builders` (`ceid01lpfe1esm8jwsxid41k28`) now holds exactly one
+`packages/database/scripts/generate-test-data-sql.ts` was the source of the split and now emits
+one project with four phases, keeping the phase ids of the merged database so the generated file
+is still an upsert against it rather than a parallel set. `seed-test-user.ts` no longer prints two
+entry paths.
+
+The client organisation `shadhil-builders` (`ceid01lpfe1esm8jwsxid41k28`) holds exactly one
 project, `shadhil-metro-heights`. `sadsad` and the duplicate `Shadhil Metro Heights` on slug
-`villas` were deleted on 2026-11-30 after the owner ruling, in one transaction, behind a `WHERE`
-guard that refuses any project holding a lead or a unit, with
-`/root/prod-dumps/pre-project-cleanup-20261130T154022Z.dump` (3.7 MB, sha256 `c893770c…`) on the
-VPS as the way back. The live project's 12 leads, 1 unit and 1 booking are identical either side
-of it.
+`villas` were deleted on 2026-11-30 in one transaction behind a `WHERE` guard that refuses any
+project holding a lead or a unit.
 
-Two things from the same pass worth keeping: 60 bookings already point across projects (lead in
-one, unit in another), and `919445450410` exists as a lead in both `test-greens` and the client
-project. The first is a data inconsistency that no cleanup caused. The second is a sandbox record
-that happens to share a phone with a real one.
+Dumps for both operations are on the VPS: `pre-project-cleanup-20261130T154022Z.dump` (3.7 MB,
+sha256 `c893770c…`) and `pre-sandbox-merge-20261130T154559Z.dump` (3.7 MB, sha256 `55a273ec…`).
+The client project's 12 leads, 1 unit and 1 booking are identical either side of both.
+
+One leftover from the two-project era worth knowing: `919445450410` exists as a lead in the
+sandbox and again in the client project. It is a sandbox record that happens to share a phone
+with a real one, not a duplicate customer.
 
 Also measured: `reraNumber` and `cmdaNumber` are null on every project including the live one.
 Those are the client inputs outstanding since `docs/planning/6-INPUTS-REQUEST-TO-CLIENT.md`, and a

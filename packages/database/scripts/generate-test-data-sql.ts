@@ -76,16 +76,24 @@ const TEST_USER_REF = `(SELECT "id" FROM "User" WHERE "email" = ${q(TEST_USER_EM
 // owner) so the operator can sign in as any role and exercise RLS.
 const TEST_PASSWORD = 'Test@123456';
 
-const PROJECT1_ID = 'uo4inf3gya03lyssknswpljq'; // Test Villas (exists)
-const PROJECT1_SLUG = 'test-villas';
-const PHASE_A = 'zfoou6t9bvsi5wux4amhr3lc'; // exists
-const PHASE_B = 'a6bbl6uncqxwvzye5chn0dme'; // exists
-const TEST_TEAM_ID = 'ne5v26zdocwey0594idqakuz'; // "Test Team" (exists)
+// One project, four phases. The sandbox used to carry two projects ("Test Villas" and
+// "Test Greens") so the project switcher had something to switch between, and the cost
+// was every fixture that spanned them: 60 bookings ended up with the lead in one project
+// and the unit in the other, which production can never produce. One project with four
+// phases keeps the variety inside the thing that is supposed to have it.
+const PROJECT_ID = detId('project:test-greens');
+const PROJECT_SLUG = 'test-greens';
+const PROJECT_NAME = 'Test Greens';
 
-const PROJECT2_ID = detId('project:test-greens');
-const PROJECT2_SLUG = 'test-greens';
-const PROJECT2_PHASE_A = detId('phase:test-greens:A');
-const PROJECT2_PHASE_B = detId('phase:test-greens:B');
+// Phase ids are pinned, not derived: the first two already exist on the running sandbox,
+// and the last two were the phases of the project that was folded in. Keeping the ids
+// means the generated file stays an upsert against the merged database rather than
+// creating a parallel set of phases beside the real ones.
+const PHASE_A = detId('phase:test-greens:A');
+const PHASE_B = detId('phase:test-greens:B');
+const PHASE_C = 'zfoou6t9bvsi5wux4amhr3lc'; // was Test Villas Phase A
+const PHASE_D = 'a6bbl6uncqxwvzye5chn0dme'; // was Test Villas Phase B
+const TEST_TEAM_ID = 'ne5v26zdocwey0594idqakuz'; // "Test Team" (exists)
 
 // ── Volumes (>100 per scenario, per the request) ─────────────────────────────
 const N_TELE = 100; // TELECALLER
@@ -315,10 +323,10 @@ interface UnitDef {
 const FACINGS = ['North', 'South', 'East', 'West'];
 const units: UnitDef[] = [];
 const unitSpec = [
-  { phaseId: PHASE_A, prefix: 'A-3', offset: 100, count: 30 },
-  { phaseId: PHASE_B, prefix: 'B-3', offset: 100, count: 30 },
-  { phaseId: PROJECT2_PHASE_A, prefix: 'GA-1', offset: 100, count: 30 },
-  { phaseId: PROJECT2_PHASE_B, prefix: 'GB-1', offset: 100, count: 30 },
+  { phaseId: PHASE_A, prefix: 'GA-1', offset: 100, count: 30 },
+  { phaseId: PHASE_B, prefix: 'GB-1', offset: 100, count: 30 },
+  { phaseId: PHASE_C, prefix: 'A-3', offset: 100, count: 30 },
+  { phaseId: PHASE_D, prefix: 'B-3', offset: 100, count: 30 },
 ];
 for (const spec of unitSpec) {
   for (let i = 0; i < spec.count; i++) {
@@ -390,7 +398,7 @@ for (let i = 0; i < N_LEADS; i++) {
     ownerId: owner.id,
     ownerType,
     teamId: owner.teamId!,
-    projectId: i % 2 === 0 ? PROJECT1_ID : PROJECT2_ID,
+    projectId: PROJECT_ID,
     state: LEAD_STATES[i % LEAD_STATES.length]!,
     source: SOURCES[i % SOURCES.length]!,
     ageHours: 3 + i * 7,
@@ -573,13 +581,12 @@ ${insert(
   { cols: ['userId', 'teamId'], update: ['organizationId', 'weight'] },
 )}
 
--- ── Projects: keep Test Villas, add Test Greens (project switcher variety) ──
+-- ── Projects: one project, four phases (variety lives in the phases) ────────
 ${insert(
   'Project',
   ['id', 'name', 'slug', 'organizationId', 'address', 'createdAt'],
   [
-    `(${q(PROJECT1_ID)}, 'Test Villas', ${q(PROJECT1_SLUG)}, ${q(ORG_ID)}, 'Test Villas, Chennai, Tamil Nadu (test data)', ${ago(24 * 40)})`,
-    `(${q(PROJECT2_ID)}, 'Test Greens', ${q(PROJECT2_SLUG)}, ${q(ORG_ID)}, 'Test Greens, Chennai, Tamil Nadu (test data)', ${ago(24 * 35)})`,
+    `(${q(PROJECT_ID)}, ${q(PROJECT_NAME)}, ${q(PROJECT_SLUG)}, ${q(ORG_ID)}, 'Test Greens, Chennai, Tamil Nadu (test data)', ${ago(24 * 35)})`,
   ],
   { cols: ['organizationId', 'slug'], update: ['name', 'slug', 'organizationId', 'address'] },
 )}
@@ -588,39 +595,37 @@ ${insert(
 ${insert(
   'ProjectTeam',
   ['projectId', 'teamId', 'organizationId', 'assignedAt'],
-  [PROJECT1_ID, PROJECT2_ID].flatMap((p) =>
-    [...teams.map((t) => t.id), TEST_TEAM_ID].map(
-      (tid, i) => `(${q(p)}, ${q(tid)}, ${q(ORG_ID)}, ${ago(24 * 27 - i)})`,
-    ),
+  [...teams.map((t) => t.id), TEST_TEAM_ID].map(
+    (tid, i) => `(${q(PROJECT_ID)}, ${q(tid)}, ${q(ORG_ID)}, ${ago(24 * 27 - i)})`,
   ),
   { cols: ['projectId', 'teamId'], update: ['organizationId'] },
 )}
 
--- ── Phases ──────────────────────────────────────────────────────────────────
+-- ── Phases: four, all inside the one project ────────────────────────────────
 ${insert(
   'Phase',
   ['id', 'projectId', 'organizationId', 'name', 'createdAt'],
   [
-    `(${q(PHASE_A)}, ${q(PROJECT1_ID)}, ${q(ORG_ID)}, 'Phase A', ${ago(24 * 40)})`,
-    `(${q(PHASE_B)}, ${q(PROJECT1_ID)}, ${q(ORG_ID)}, 'Phase B', ${ago(24 * 40)})`,
-    `(${q(PROJECT2_PHASE_A)}, ${q(PROJECT2_ID)}, ${q(ORG_ID)}, 'Phase A', ${ago(24 * 35)})`,
-    `(${q(PROJECT2_PHASE_B)}, ${q(PROJECT2_ID)}, ${q(ORG_ID)}, 'Phase B', ${ago(24 * 35)})`,
+    `(${q(PHASE_A)}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'Phase A', ${ago(24 * 35)})`,
+    `(${q(PHASE_B)}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'Phase B', ${ago(24 * 35)})`,
+    `(${q(PHASE_C)}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'Phase C', ${ago(24 * 34)})`,
+    `(${q(PHASE_D)}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'Phase D', ${ago(24 * 34)})`,
   ],
   { cols: ['id'], update: ['projectId', 'organizationId', 'name'] },
 )}
 
--- ── ProjectOptions for Test Greens (pickers) ────────────────────────────────
+-- ── ProjectOptions for the test project (pickers) ────────────────────────────
 ${insert(
   'ProjectOption',
   ['id', 'projectId', 'organizationId', 'type', 'value', 'createdAt'],
   [
     ...FACINGS.map(
       (f, i) =>
-        `(${q(detId(`option:facing:${f}`))}, ${q(PROJECT2_ID)}, ${q(ORG_ID)}, 'FACING'::"ProjectOptionType", ${q(f)}, ${ago(24 * 34 - i)})`,
+        `(${q(detId(`option:facing:${f}`))}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'FACING'::"ProjectOptionType", ${q(f)}, ${ago(24 * 34 - i)})`,
     ),
     ...['2', '3', '4'].map(
       (b, i) =>
-        `(${q(detId(`option:bhk:${b}`))}, ${q(PROJECT2_ID)}, ${q(ORG_ID)}, 'BHK'::"ProjectOptionType", ${q(b)}, ${ago(24 * 34 - i)})`,
+        `(${q(detId(`option:bhk:${b}`))}, ${q(PROJECT_ID)}, ${q(ORG_ID)}, 'BHK'::"ProjectOptionType", ${q(b)}, ${ago(24 * 34 - i)})`,
     ),
   ],
   { cols: ['projectId', 'type', 'value'], update: ['organizationId', 'value'] },
@@ -735,11 +740,12 @@ ${insert(
   },
 )}
 
--- ── Site visits: one per lead (${N_LEADS}), all 5 VisitStatus, both projects ─
+-- ── Site visits: one per lead (${N_LEADS}), all 5 VisitStatus ───────────────
 -- Visits are PROJECT-scoped through lead.projectId (SiteVisit has no projectId
--- column), so the mapping must reach leads in BOTH projects - an earlier
--- revision indexed leads with i*2, which is always even and put every visit
--- on Test Villas, leaving Test Greens' visits page empty.
+-- column), so with one project every visit lands on it. An earlier revision
+-- indexed leads with i*2, which is always even: when the sandbox still had two
+-- projects that put every visit on the first one and left the second one's visits
+-- page empty.
 -- The visit's status is chosen from its lead's state so the fixture is a shape
 -- production could actually produce: open visits (SCHEDULED/RESCHEDULED) only
 -- on leads in a schedulable state, COMPLETED on post-visit leads, and the
