@@ -458,25 +458,34 @@ left alone.
 
 ## Production data
 
-### Two "Test" projects hold 160 leads, and one project is a duplicate, measured 2026-11-30
+### The "Test" projects are in use, so they are not cleanup candidates (audited 2026-11-30)
 
-Read from the production database, not inferred:
+Read from the production database in a read-only pass. The full numbers are in
+`docs/plans/2026-11-30-production-data-dry-run.md`; the short version is that the names lie.
 
-    sadsad                    slug sadsad                  0 leads   created 2026-10-01
-    Shadhil Metro Heights     slug villas                  0 leads   created 2026-10-03
-    Test Villas               slug test-villas            81 leads   created 2026-10-03
-    Test Greens               slug test-greens            79 leads   created 2026-09-05
-    Shadhil Metro Heights     slug shadhil-metro-heights  12 leads   created 2026-11-19
+    slug          leads  units  bookings  messages  visits  verdict
+    test-greens      79     61        61       237      84  in use, keep
+    test-villas      81     66        63       224      76  in use, keep
+    sadsad            0      0         0         0       0  empty, safe to drop
+    villas            0      0         0         0       0  empty duplicate, safe to drop
+    shadhil-metro-heights (live) 12 leads, 1 unit, 1 booking
 
-The live project is the last one. The two `Test *` projects are the client's own earlier work
-against a dev-shaped seed, and 160 leads live under them, so deleting them is a client decision
-about their own data, not a cleanup anyone should run unattended. `sadsad` looks like a mistyped
-create and has no rows under it. The `villas` duplicate is an empty shell of the real project.
+The lead history inside both test projects is synthetic (sequential phones, exactly 1 or 2 new
+leads every day since 2026-08-29, owned across 105 staff accounts that read as generated). On top
+of it, staff entered walk-ins and sent WhatsApp messages in both projects within the last 72
+hours, so a delete would remove live work. `Lead.projectId` is the one RESTRICT key into
+`Project`, which is the schema's way of saying the same thing.
 
-Also measured: `reraNumber` and `cmdaNumber` are null on every project, including the live one.
-The RERA and CMDA numbers are client inputs that have been outstanding since
-`docs/planning/6-INPUTS-REQUEST-TO-CLIENT.md` was written, and a WhatsApp template whose header
-wants either of them will render empty until they land.
+Two things make it worse than a tidy-up: 60 bookings already point across projects (lead in one,
+unit in another), and `919445450410` exists as a lead in both `test-greens` and the live project.
+
+The real question is for the client: their pipeline is split across three projects, 12 leads on
+the live one and 160 on two called Test. Rename, archive or merge is their call, and nobody should
+run a delete before they answer it.
+
+Also measured: `reraNumber` and `cmdaNumber` are null on every project including the live one.
+Those are the client inputs outstanding since `docs/planning/6-INPUTS-REQUEST-TO-CLIENT.md`, and a
+WhatsApp template whose header wants either of them renders empty until they land.
 
 ## Completed
 
