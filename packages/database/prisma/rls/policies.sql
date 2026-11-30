@@ -2299,6 +2299,93 @@ CREATE OR REPLACE FUNCTION unit_customer_user_ids(p_unit_id TEXT) RETURNS SETOF 
 REVOKE ALL ON FUNCTION unit_customer_user_ids(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION unit_customer_user_ids(TEXT) TO shadhil_app;
 
+-- T-SITE-BUYER (2026-11-30): the buyer of a villa, for the site-update send.
+-- A manager may now capture on an UNASSIGNED villa of a project they lead a team
+-- on (20261129230000), but `booking_select_team` keys the manager arm on the
+-- LEAD's team, so the buyer of such a villa was unreadable and every such update
+-- was recorded SKIPPED_NO_BUYER - saved, never sent. This function answers one
+-- question for one unit and returns at most one row. It widens nothing: the
+-- Booking and Lead policies are unchanged, and site-update-buyer-rls.test.ts
+-- asserts both directions (the buyer is readable, the booking is not).
+-- Authority mirrors the capture arms of progress_photo_insert_member, because a
+-- buyer read must never be wider than the capture that triggers it.
+CREATE OR REPLACE FUNCTION site_update_buyer(p_unit_id TEXT)
+RETURNS TABLE (lead_id TEXT, full_name TEXT, phone_e164 TEXT, phone TEXT)
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    WITH me AS (
+      SELECT NULLIF(current_setting('app.user_id', true), '')   AS user_id,
+             NULLIF(current_setting('app.user_role', true), '') AS user_role
+    ),
+    latest AS (
+      SELECT b."leadId" AS lead_id, b."unitId" AS unit_id
+      FROM "Booking" b
+      WHERE b."unitId" = p_unit_id
+        AND b."organizationId" = (SELECT app_org_id())
+        AND b."status" IN ('HOLD', 'TOKEN', 'APPROVED')
+      ORDER BY b."createdAt" DESC
+      LIMIT 1
+    )
+    SELECT l."id", l."name", l."phoneE164", l."phone"
+    FROM latest
+    JOIN "Lead" l   ON l."id" = latest.lead_id
+    JOIN "Unit" u   ON u."id" = latest.unit_id
+    JOIN "Phase" ph ON ph."id" = u."phaseId"
+    CROSS JOIN me
+    WHERE me.user_id IS NOT NULL
+      AND l."organizationId" = (SELECT app_org_id())
+      AND u."organizationId" = (SELECT app_org_id())
+      AND (
+        me.user_role = 'ADMIN'
+        OR (
+          me.user_role = 'ENGINEER'
+          AND u."assignedEngineerId" = me.user_id
+          AND EXISTS (
+            SELECT 1 FROM "ProjectTeam" pt
+            JOIN "TeamMember" tm ON tm."teamId" = pt."teamId"
+            WHERE pt."projectId" = ph."projectId"
+              AND pt."organizationId" = (SELECT app_org_id())
+              AND tm."userId" = me.user_id
+          )
+        )
+        OR (
+          me.user_role = 'MANAGER'
+          AND (
+            -- (a) assigned villa: the assignee sits on a team they lead.
+            (
+              u."assignedEngineerId" IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM "ProjectTeam" pt
+                JOIN "Team" t ON t."id" = pt."teamId"
+                JOIN "TeamMember" tm ON tm."teamId" = t."id"
+                WHERE pt."projectId" = ph."projectId"
+                  AND pt."organizationId" = (SELECT app_org_id())
+                  AND t."managerId" = me.user_id
+                  AND t."deletedAt" IS NULL
+                  AND tm."userId" = u."assignedEngineerId"
+              )
+            )
+            -- (b) unassigned villa on a project they lead a team on.
+            OR (
+              u."assignedEngineerId" IS NULL
+              AND EXISTS (
+                SELECT 1 FROM "ProjectTeam" pt
+                JOIN "Team" t ON t."id" = pt."teamId"
+                WHERE pt."projectId" = ph."projectId"
+                  AND pt."organizationId" = (SELECT app_org_id())
+                  AND t."managerId" = me.user_id
+                  AND t."deletedAt" IS NULL
+              )
+            )
+            -- (c) they own or co-own the lead.
+            OR l."ownerId" = me.user_id
+            OR l."coOwnerId" = me.user_id
+          )
+        )
+      )
+  $$;
+REVOKE ALL ON FUNCTION site_update_buyer(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION site_update_buyer(TEXT) TO shadhil_app;
+
 -- True when the caller can read some unit in this phase / project (APPROVED
 -- booking on their lead). Needed as helpers, not inline subqueries: Unit's
 -- engineer policy already subqueries Phase, so a Phase policy that subqueried

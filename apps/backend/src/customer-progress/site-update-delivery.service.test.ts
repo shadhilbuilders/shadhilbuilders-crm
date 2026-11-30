@@ -136,6 +136,12 @@ function harness(
     deliveryStatus?: string;
     /** The delivery row's org, for the foreign-tenant case. */
     deliveryOrg?: string;
+    /**
+     * What `site_update_buyer()` answers. `undefined` means the helper is not
+     * deployed / has no authority, which must fall back to the policy read;
+     * `'throw'` makes the call fail the way a missing function does (42883).
+     */
+    buyerRows?: Array<Record<string, unknown>> | 'throw';
   } = {},
 ) {
   const created: unknown[] = [];
@@ -210,6 +216,17 @@ function harness(
             : { createdAt: over.lastInbound },
       ),
     },
+    // The `site_update_buyer()` call. Default: no row, so every pre-existing
+    // case keeps going through the policy read exactly as before.
+    $queryRawUnsafe: vi.fn(async () => {
+      if (over.buyerRows === 'throw') {
+        throw Object.assign(new Error('function site_update_buyer(text) does not exist'), {
+          code: 'P2010',
+          meta: { code: '42883' },
+        });
+      }
+      return over.buyerRows ?? [];
+    }),
   };
   const enqueue = vi.fn(async () => ({}));
   const stat = vi.fn(async () => ({ size: 1000 }));
@@ -439,6 +456,84 @@ describe('SiteUpdateDeliveryService', () => {
   it('records SKIPPED_NO_BUYER with a reason when the unit has no buyer', async () => {
     const h = harness({ booking: null });
     await h.service.recordAndSend({ ...input, tx: h.tx });
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(h.client.siteUpdateDelivery.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'SKIPPED_NO_BUYER' }),
+      }),
+    );
+  });
+
+  // ── the unit-scoped buyer read (2026-11-30) ────────────────────────────────
+  // MEASURED on production: a MANAGER captured on an unassigned villa of a
+  // project they lead a team on, the photo saved, and the delivery recorded
+  // SKIPPED_NO_BUYER - because `booking_select_team` keys a manager's visibility
+  // on the LEAD's team, not the villa's project. The buyer never heard about
+  // their own villa. `site_update_buyer()` answers from the villa's side instead,
+  // and these three cases are the whole contract around it.
+
+  it('reaches a buyer the booking policy hides, through the unit-scoped helper', async () => {
+    const h = harness({
+      // The policy read finds nothing: this is the RLS-hidden case exactly.
+      booking: null,
+      buyerRows: [
+        { lead_id: 'lead-9', full_name: 'Sunil Rao', phone_e164: '919363924033', phone: null },
+      ],
+    });
+    await h.service.recordAndSend({ ...input, tx: h.tx });
+
+    expect(h.client.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leadId: 'lead-9' }) }),
+    );
+    expect(h.enqueue).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'lead-9' }), h.tx);
+    const statuses = h.client.siteUpdateDelivery.update.mock.calls.map(
+      (call) => (call[0] as { data?: { status?: string } }).data?.status,
+    );
+    expect(statuses).not.toContain('SKIPPED_NO_BUYER');
+    expect(statuses.at(-1)).toBe('PENDING');
+  });
+
+  it("takes the helper's buyer over the policy read's, so the newest booking wins", async () => {
+    // The villa can carry several bookings. The policy read may show the manager
+    // an OLDER one (their own team's); the helper returns the newest, which is
+    // the buyer the message is about. Two answers, one send: the helper decides.
+    const h = harness({
+      buyerRows: [
+        { lead_id: 'lead-9', full_name: 'Sunil Rao', phone_e164: '919363924033', phone: null },
+      ],
+    });
+    await h.service.recordAndSend({ ...input, tx: h.tx });
+
+    expect(h.client.message.create).toHaveBeenCalledTimes(1);
+    expect(h.client.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leadId: 'lead-9' }) }),
+    );
+    // The greeting slot still comes from the lead's name, not from the id.
+    const calls = h.enqueue.mock.calls as unknown as Array<
+      [{ templateVars?: Record<string, string>; freeformBody?: string }]
+    >;
+    expect(calls[0]![0].freeformBody).toContain('Hello Sunil,');
+  });
+
+  it('falls back to the policy read when the helper is not deployed', async () => {
+    // Deploy order must not matter: a service shipped before the migration gets
+    // 42883, and the leg must behave exactly as it did yesterday.
+    const h = harness({ buyerRows: 'throw' });
+    await h.service.recordAndSend({ ...input, tx: h.tx });
+
+    expect(h.client.booking.findFirst).toHaveBeenCalled();
+    expect(h.client.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leadId: 'lead-1' }) }),
+    );
+    expect(h.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips, rather than fails, when the helper knows the buyer but has no number', async () => {
+    const h = harness({
+      buyerRows: [{ lead_id: 'lead-9', full_name: 'Sunil Rao', phone_e164: null, phone: '' }],
+    });
+    await h.service.recordAndSend({ ...input, tx: h.tx });
+
     expect(h.enqueue).not.toHaveBeenCalled();
     expect(h.client.siteUpdateDelivery.update).toHaveBeenCalledWith(
       expect.objectContaining({

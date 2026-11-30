@@ -51,6 +51,15 @@ function IMAGE_TEMPLATE(): string {
   return process.env['WA_TEMPLATE_SITE_UPDATE_IMAGE'] ?? '';
 }
 
+/**
+ * The one raw query in this service, and the only reason `$queryRawUnsafe` is on
+ * the RlsClient type. `site_update_buyer()` is a FUNCTION (2026-11-30), so it has
+ * no Prisma delegate; the parameter is bound positionally, never interpolated.
+ * It answers for ONE unit and returns at most one row.
+ */
+const SITE_UPDATE_BUYER_SQL =
+  'SELECT lead_id, full_name, phone_e164, phone FROM site_update_buyer($1)';
+
 /** Why a delivery was not attempted, or how it ended. Mirrors the DB enum. */
 export type DeliveryOutcome =
   | 'PENDING'
@@ -204,6 +213,13 @@ export type RlsClient = {
     create(a: unknown): Promise<{ id: string }>;
     findFirst(a: unknown): Promise<unknown>;
   };
+  /**
+   * Raw SQL, for exactly one call: the `site_update_buyer()` helper, which is a
+   * FUNCTION rather than a table and so has no Prisma delegate (2026-11-30).
+   * Optional, because a transaction without it must still be able to send: the
+   * buyer read falls back to the ordinary policy-scoped query.
+   */
+  $queryRawUnsafe?<T = unknown>(sql: string, ...params: unknown[]): Promise<T>;
 };
 
 /** Who the message goes to, as far as this service can tell. */
@@ -595,8 +611,24 @@ export class SiteUpdateDeliveryService {
     await this.settle(input, 'PENDING', {});
   }
 
-  /** The buyer of a unit: the lead on its most recent booking, if any. */
+  /**
+   * The buyer of a unit. TWO READS, in this order (2026-11-30).
+   *
+   * 1. `site_update_buyer()`, a SECURITY DEFINER helper that answers "who is the
+   *    buyer of this villa, given who is asking" and returns one row. It exists
+   *    because `booking_select_team` keys a MANAGER's visibility on the LEAD's
+   *    team, while a manager now captures on any unassigned villa of a project
+   *    they lead a team on: the capture landed, the buyer was unreadable, and
+   *    the update was recorded SKIPPED_NO_BUYER. Saved, never sent.
+   * 2. The ordinary policy-scoped Booking read, unchanged. It covers every case
+   *    the policies already allow, and it keeps the leg working when the helper
+   *    is not deployed yet (the call fails with 42883, which is a fallback here,
+   *    not an error).
+   */
   private async buyerFor(input: DeliveryInput): Promise<BuyerTarget> {
+    const scoped = await this.buyerFromUnitScope(input);
+    if (scoped !== null) return scoped;
+
     const booking = (await input.tx.booking.findFirst({
       where: { unitId: input.unitId, organizationId: input.organizationId },
       orderBy: { createdAt: 'desc' },
@@ -618,6 +650,50 @@ export class SiteUpdateDeliveryService {
       return { kind: 'none', reason: `buyer lead ${lead.id} has no WhatsApp number` };
     }
     return { kind: 'lead', leadId: lead.id, phone, greeting: greetingName(lead.name) };
+  }
+
+  /**
+   * The buyer read that is not limited by `booking_select_team`.
+   *
+   * The authority test lives IN THE FUNCTION, not here: it re-checks the same
+   * arms the capture path used, so a caller who somehow reached this without
+   * capture rights gets no row rather than a wider read. `null` means "the
+   * helper could not answer" - not deployed, or no authority - and the caller
+   * falls back to the policy read instead of skipping the send.
+   */
+  private async buyerFromUnitScope(input: DeliveryInput): Promise<BuyerTarget | null> {
+    const client = input.tx as Pick<RlsClient, '$queryRawUnsafe'>;
+    if (typeof client.$queryRawUnsafe !== 'function') return null;
+    let rows: Array<{
+      lead_id: string;
+      full_name: string | null;
+      phone_e164: string | null;
+      phone: string | null;
+    }>;
+    try {
+      rows = await client.$queryRawUnsafe(SITE_UPDATE_BUYER_SQL, input.unitId);
+    } catch (err) {
+      this.deps.logger.warn(
+        `[site-update-delivery] buyer helper unavailable for unit=${input.unitId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (row === undefined || typeof row.lead_id !== 'string') return null;
+    const phone = row.phone_e164 ?? row.phone;
+    if (phone === null || phone.length === 0) {
+      // The villa's buyer is known and has no number: authoritative, and waiting
+      // on the policy read would only find the same lead.
+      return { kind: 'none', reason: `buyer lead ${row.lead_id} has no WhatsApp number` };
+    }
+    return {
+      kind: 'lead',
+      leadId: row.lead_id,
+      phone,
+      greeting: greetingName(row.full_name ?? ''),
+    };
   }
 
   /** The web origin for the message link, or null when it is not configured. */

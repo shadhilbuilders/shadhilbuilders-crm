@@ -38,6 +38,16 @@ DEV_DB="${DEV_URL##*/}"
 TEST_DB="${DEV_DB}_test"
 ADMIN_URL="${DEV_URL%/*}/postgres"
 TEST_URL="${DEV_URL%/*}/${TEST_DB}"
+# The SEED role (BYPASSRLS) on the test database. Two things need it: the bootstrap
+# Organisation row and the seed itself. `shadhil_owner` is NOBYPASSRLS since the
+# owner split, and `Organization` is FORCEd, so an insert through TEST_URL above is
+# refused with 42501 ("new row violates row-level security policy").
+if [[ -n "${SEED_DATABASE_URL:-}" ]]; then
+  SEED_DEV_URL="$(strip_query "$SEED_DATABASE_URL")"
+  SEED_TEST_URL="${SEED_DEV_URL%/*}/${TEST_DB}"
+else
+  SEED_TEST_URL="$TEST_URL"
+fi
 
 # Refuse to operate on anything that already looks like a test database: this
 # script DROPS the target. Cheap safety, and it keeps the guard honest.
@@ -70,10 +80,62 @@ cd "$REPO_ROOT/packages/database"
 DIRECT_DATABASE_URL="$TEST_URL" DATABASE_URL="$TEST_URL" \
   pnpm exec prisma migrate deploy
 
+# --- 2a2. Hand every SECURITY DEFINER helper to `shadhil_rls` (BYPASSRLS). This is the
+#         step production runs immediately after `migrate deploy`
+#         (deploy-coolify.yml -> scripts/rls-post-migrate.sql) and CI runs as
+#         owner-role-bootstrap.sql. Without it a helper created by a migration stays
+#         owned by `shadhil_owner` and, instead of failing, silently answers with the
+#         caller's own visibility - measured 2026-11-30 on site_update_buyer().
+#         Needs the bootstrap superuser, so it goes through the postgres container.
+echo "-- definer helper ownership"
+PG_CONTAINER="${SHADHIL_PG_CONTAINER:-shadhil-postgres}"
+if docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  docker exec -i "$PG_CONTAINER" psql -U shadhil -d "$TEST_DB" -v ON_ERROR_STOP=1 -q \
+    < "$REPO_ROOT/scripts/rls-post-migrate.sql" >/dev/null
+else
+  echo "warn: no '$PG_CONTAINER' container - SECURITY DEFINER helpers stay owned by the" >&2
+  echo "warn: migration role and will answer with the caller's visibility. Run" >&2
+  echo "warn: scripts/rls-post-migrate.sql against ${TEST_DB} as a superuser." >&2
+fi
+
+# --- 2b. Grants. A freshly created database carries no privileges for the non-owner
+#        roles: the seed then dies with "permission denied for table Organization",
+#        because BYPASSRLS skips policies, not GRANTs. CI covers this by running
+#        scripts/owner-role-bootstrap.sql; that script also ALTERs every role's
+#        PASSWORD from psql variables, which this script must not do (the roles are
+#        cluster-wide and already carry the secrets `.env` connects with). So the
+#        grant half is applied directly, and only the grant half.
+echo "-- grants"
+psql_test -c "GRANT USAGE, CREATE ON SCHEMA public TO shadhil_seed, shadhil_test;
+              GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shadhil_seed, shadhil_test;
+              GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO shadhil_seed, shadhil_test;"
+
+# --- 2c. Bootstrap org. MEASURED 2026-11-30: on a freshly created database the only
+#        Organization row is `org_bootstrap` with the canonical slug. Migration
+#        20260911220000_t_org_bootstrap_cuid2 is supposed to repoint it to the cuid2
+#        id every API DTO and suite uses, and it does not land here: it runs as
+#        `shadhil_owner`, which is NOBYPASSRLS, and `Organization` is FORCEd, so its
+#        INSERT ... SELECT copies nothing and its DELETE of the old row is filtered
+#        out (the row survives). CI never sees this because CI migrates as the
+#        `shadhil` superuser. Nothing has children yet at this point, so re-keying the
+#        row is a single UPDATE; if something did have children the FK would refuse
+#        loudly instead of silently orphaning them.
+echo "-- bootstrap org"
+psql "$SEED_TEST_URL" -v ON_ERROR_STOP=1 -q -c "
+  UPDATE \"Organization\" SET id = 'ceid01lpfe1esm8jwsxid41k28' WHERE id = 'org_bootstrap';
+  INSERT INTO \"Organization\" (id, name, slug, \"createdAt\", \"updatedAt\")
+    VALUES ('ceid01lpfe1esm8jwsxid41k28', 'Shadhil Builders', 'shadhil-builders', now(), now())
+    ON CONFLICT DO NOTHING;"
+
 # --- 3. Seed. Idempotent upserts; needed because a couple of suites resolve the
 #        single seeded OWNER row rather than creating their own.
+#
+# THE SEED RUNS AS THE SEED ROLE ON THE TEST DATABASE. src/seed.ts prefers
+# SEED_DATABASE_URL, and this script exports the whole `.env` with `set -a` above, so
+# leaving it alone pointed the seed at the DEVELOPMENT database: the reset printed
+# "seeded OWNER rows: 0" while `${TEST_DB}` stayed empty (measured 2026-11-30).
 echo "-- seeding"
-DIRECT_DATABASE_URL="$TEST_URL" DATABASE_URL="$TEST_URL" \
+DIRECT_DATABASE_URL="$TEST_URL" DATABASE_URL="$TEST_URL" SEED_DATABASE_URL="$SEED_TEST_URL" \
   pnpm exec tsx src/seed.ts >/dev/null
 
 # --- 4. Verify: the guard in src/test-db-isolation.ts refuses to run without a
