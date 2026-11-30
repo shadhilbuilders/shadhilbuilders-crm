@@ -1498,15 +1498,15 @@ export class LeadsService {
       }
 
       // 6. Update the lead + the audit row, in one transaction.
-      //    coOwnerId is omitted (not set to null) - the Prisma
-      //    client treats undefined as "skip this field". We don't
-      //    want to write to the column at all in the same-owner
-      //    no-op branch above; here, where we ARE writing, we
-      //    intentionally preserve the previous coOwnerId value
-      //    for now (the plan's "coOwnerId cleanup" is a follow-up
-      //    once we have a dedicated coOwner endpoint). (See the
-      //    "reassign" TODO below for the cleanup pass.)
-      //
+      //    coOwnerId is carried over untouched, because co-ownership is about
+      //    the SEAT, not about who the owner is, and a reassign does not
+      //    invalidate a second person's read access. The one case it cannot
+      //    carry is a co-owner who is being made the owner: that would put the
+      //    same human in both seats, and two things read the column as "another
+      //    person" - the visit conductor (a co-owner is who gets asked about
+      //    the visit) and the three co-owner RLS arms. So that one clears.
+      //    The same-owner branch above returns before reaching this, so a
+      //    no-op reassign never writes the column at all.
       //    teamId: Lead.teamId is NOT NULL. If the target user has
       //    a team, the lead follows them (for a MANAGER this is
       //    specifically the OVERLAPPING team resolved above; for
@@ -1516,12 +1516,15 @@ export class LeadsService {
       //    can assign to a team-less user (MANAGER is gated by
       //    the team-mismatch check above).
       const newTeamId = targetTeamId ?? existing.teamId;
+      // The only co-owner a reassign clears: the one who just became the owner.
+      const clearsCoOwner = existing.coOwnerId === target.id;
       const updated = await tx.lead.update({
         where: { id: existing.id },
         data: {
           ownerId: target.id,
           ownerType: newOwnerType,
           teamId: newTeamId,
+          ...(clearsCoOwner ? { coOwnerId: null } : {}),
         },
         select: {
           id: true,
@@ -1555,7 +1558,7 @@ export class LeadsService {
             ownerId: updated.ownerId,
             ownerType: newOwnerType,
             teamId: newTeamId,
-            coOwnerId: existing.coOwnerId,
+            coOwnerId: clearsCoOwner ? null : existing.coOwnerId,
           },
           reason: dto.reason,
         },

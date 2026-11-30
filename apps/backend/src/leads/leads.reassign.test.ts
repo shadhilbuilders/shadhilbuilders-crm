@@ -313,6 +313,9 @@ beforeEach(async () => {
         teamId: TEAM_A_ID,
         ownerType: 'TELECALLER',
         state: 'NEW',
+        // A co-owner left over from a previous case would make the
+        // co-owner assertion below pass or fail for the wrong reason.
+        coOwnerId: null,
       },
     });
   });
@@ -500,6 +503,71 @@ describe.skipIf(!HAS_DB)('T-G1 LeadsService.reassign', () => {
     expect(afterJson.ownerId).toBe(TC_A2_ID);
     expect(afterJson.teamId).toBe(TEAM_A_ID); // TC_A2 is in team A
     expect(afterJson.ownerType).toBe('TELECALLER');
+    TEST_AUDIT_KEYS.push(LEAD_ID);
+  });
+
+  it('Reassigning to the co-owner clears the co-owner seat', async () => {
+    // The lead starts owned by TC_A with no co-owner (beforeEach). Make
+    // TC_A2 the co-owner, then hand TC_A2 the lead: the same person would
+    // otherwise sit in both seats, and the visit conductor plus the three
+    // co-owner RLS arms all read coOwnerId as "somebody else".
+    await adminSeed(async (db) => {
+      await db.lead.update({ where: { id: LEAD_ID }, data: { coOwnerId: TC_A2_ID } });
+    });
+
+    const leads = makeLeadsService();
+    const reason = `Test: co-owner becomes owner ${LEAD_ID.slice(0, 8)}`;
+    const result = await leads.reassign(actorFor({ sub: ADMIN_ID, role: 'ADMIN' }), {
+      leadId: LEAD_ID,
+      targetUserId: TC_A2_ID,
+      reason,
+    });
+
+    expect(result.ownerId).toBe(TC_A2_ID);
+    const row = await adminSeed(async (db) =>
+      db.lead.findUnique({ where: { id: LEAD_ID }, select: { ownerId: true, coOwnerId: true } }),
+    );
+    expect(row?.ownerId).toBe(TC_A2_ID);
+    expect(row?.coOwnerId).toBeNull();
+
+    // The audit row has to record the clearing, or a reader comparing
+    // before/after sees a change the log never mentions.
+    const audit = await adminSeed(async (db) =>
+      db.auditLog.findFirst({
+        where: {
+          entityType: 'Lead',
+          entityId: LEAD_ID,
+          action: 'lead.reassign',
+          reason,
+        },
+      }),
+    );
+    expect((audit?.before as Record<string, unknown>).coOwnerId).toBe(TC_A2_ID);
+    expect((audit?.after as Record<string, unknown>).coOwnerId).toBeNull();
+    TEST_AUDIT_KEYS.push(LEAD_ID);
+  });
+
+  it('Reassigning to somebody else keeps the co-owner seat', async () => {
+    // The guard on the case above. A reassign to a third person must not
+    // quietly drop a co-owner, because the co-owner keeps their read access
+    // to the lead through the co-owner RLS arm.
+    await adminSeed(async (db) => {
+      await db.lead.update({ where: { id: LEAD_ID }, data: { coOwnerId: TC_A2_ID } });
+    });
+
+    const leads = makeLeadsService();
+    const reason = `Test: co-owner survives a reassign ${LEAD_ID.slice(0, 8)}`;
+    await leads.reassign(actorFor({ sub: ADMIN_ID, role: 'ADMIN' }), {
+      leadId: LEAD_ID,
+      targetUserId: TC_B_ID,
+      reason,
+    });
+
+    const row = await adminSeed(async (db) =>
+      db.lead.findUnique({ where: { id: LEAD_ID }, select: { ownerId: true, coOwnerId: true } }),
+    );
+    expect(row?.ownerId).toBe(TC_B_ID);
+    expect(row?.coOwnerId).toBe(TC_A2_ID);
     TEST_AUDIT_KEYS.push(LEAD_ID);
   });
 
