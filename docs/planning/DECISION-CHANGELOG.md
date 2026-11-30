@@ -2249,3 +2249,38 @@ are clean under it.
 
 `workflow_dispatch` keeps its old meaning: ship the current ref now, for when CI itself is what
 is broken.
+
+## Round 76 - 2026-11-30 - The local suite runs as CI runs it
+
+Found while adding two tests to `leads.reassign.test.ts`: the file failed in `beforeAll` with
+`42501 new row violates row-level security policy for table "Project"`, on a machine where CI
+is green. The cause was not the query. A local run had `NODE_ENV=development` (inherited from
+the root `.env`) while CI sets `NODE_ENV=test` at the workflow level, and since T-TENANT-TOKEN
+that single variable decides where a fixture's tenant token comes from: under `test` it is read
+from the test database, under anything else it is read from the environment's `TENANT_TOKENS`,
+which on a developer's machine describes the DEVELOPMENT database. The token did not match the
+row in `shadhil_crm_test`, `app_org_id()` returned NULL, and every seeded insert was refused.
+
+`apps/backend/src/test-setup-env.ts` now pins `NODE_ENV=test` after loading `.env`. Local and CI
+are the same run again: the full backend suite is 129 files and 2,324 tests green in 72 seconds.
+
+The same round converted `reminders.processor.test.ts` to `createTestTenant` +
+`holdCronLockForFile`. It drives a global `tick()`, which is the third constraint in TODOS.md
+in its purest form: a private org hides this file's rows from other suites, but only the file
+scope lock stops another file's tick claiming them. Two tests were added to `reassign` for the
+co-owner seat, and the seat now clears when the co-owner becomes the owner, because the visit
+conductor and the three co-owner RLS arms all read that column as "a different person".
+
+Three small UI corrections. Table row-action menus in leads, bookings and inventory carry an
+`ariaLabel` naming the row, now that `@paalstack/react-ui` 1.7 ships the prop the TODO was
+waiting on. `PageError` and the site note dialog's close button take the `pointer-fine:` layer
+the last sweep left undone, proved by grepping the built stylesheet rather than by trusting the
+stack to compile.
+
+The owner split turned out to be live in production, which the runbook did not say. Verified
+2026-11-30: 42 relations, the schema and the database on `shadhil_owner`, all 22 SECURITY
+DEFINER helpers on `shadhil_rls`, `DIRECT_DATABASE_URL` naming the owner in the running api
+container, health 200, zero `42501` lines in 24 h. Two things changed because of it: the
+rehearsal script now refuses a dump that is already cut over instead of failing later with a
+misleading `permission denied for table Lead`, and production keeps no `SEED_DATABASE_URL` on
+purpose so the seed cannot be pointed at a client database.

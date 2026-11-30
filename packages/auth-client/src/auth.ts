@@ -104,8 +104,9 @@ export const auth: any = betterAuth({
       // better-auth-created user lands in the bootstrap org. The jwt()
       // plugin embeds additionalFields into the token's `user` claim, which
       // is what `verifyJwt` (packages/auth-client/src/jwt.ts) reads and now
-      // REQUIRES fail-closed. Real multi-org signup-to-org routing is the
-      // deferred org-bootstrap TODO.
+      // REQUIRES fail-closed. Signup-to-org routing is no longer deferred: the
+      // organizationName field below creates a new org in user.create.after.
+      // This default only covers a signup that names no organisation.
       organizationId: {
         type: 'string',
         required: false,

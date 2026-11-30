@@ -135,8 +135,15 @@ checks still owed. Written down plainly because the sequence is the record: the 
 is live in production, and the four handset-only checks are a debt against it, not a
 blocker in front of it.
 
-The known failure those checks cover: a low-end Android misses the 3 second playback bar,
-measured at 9.50 s in the emulator.
+The known failure those checks cover: a low-end Android misses the 3 second playback bar.
+That number is stale and is corrected here rather than left to scare the next reader. The
+9.50 s came from the 2026-11-26 run; the 2026-11-28 re-run against a production build measured
+1,616 ms on the Pixel-class row and 2,173 ms on the 4x-CPU-throttled row, both inside the bar
+(`docs/plans/artefacts/device-gate-results.json`). What is still owed is hardware, not a known
+bug: the two Android rows are emulated Chromium with a fake camera, one iPhone row has been run
+twice on a real handset, and the WhatsApp in-app row is a desktop Chromium wearing the UA.
+Rows, steps and the artefact each one has to produce:
+`docs/plans/2026-11-30-device-gate-remaining.md`.
 
 The per-project cap is gone. `SITE_VIDEO_PROJECT_CAP_BYTES` is unset in production and
 `projectCapBytes` is `null` in `readSiteVideoConfig`, which `chargeLedgers` reads as "no
@@ -153,6 +160,21 @@ in `/data/coolify/services/0bjahklz8gtdtr4do4r7ae6m` once the generated `.env` c
 the value). Boot refuses to start with the flag on and no org cap, by design.
 
 ## Access control
+
+### The owner split is live in production, measured 2026-11-30
+
+This entry used to say the cutover was planned and not yet run. It has been run:
+`docs/planning/OWNER-ROLE-CUTOVER.md` now opens with the measured post-cutover state, and the
+short version is that 42 relations, the schema and the database belong to `shadhil_owner`,
+all 22 SECURITY DEFINER helpers belong to `shadhil_rls`, the api container's
+`DIRECT_DATABASE_URL` names `shadhil_owner`, and the app is healthy (health 200, zero
+`42501`/`permission denied` lines in 24 h of api logs). `shadhil_ops._owner_split_acl` holds
+245 entries, so the rollback still has the record it refuses to run without.
+
+Two consequences worth carrying forward. A fresh production dump can no longer rehearse the
+cutover, because its ACLs already name the owner role; the rehearsal script now says that
+instead of failing later with a confusing `permission denied`. And production deliberately has
+no `SEED_DATABASE_URL`, so the seed cannot be pointed at a client database by accident.
 
 ### RLS is FORCEd on every table now, and the owner still bypasses it
 
@@ -205,7 +227,10 @@ The owner-role work is planned in `docs/planning/OWNER-ROLE-MIGRATION.md`: four
 roles, the order to move them in, and the measured trap that decides the design
 (a SECURITY DEFINER helper owned by a non-bypass role silently starts answering with
 the caller's own visibility, which is exactly what `project_unit_ids` exists to
-avoid).
+avoid). **That work is now done on production**: see the cutover entry above. `shadhil`
+remains the bootstrap superuser, which initdb will not let anyone demote, but nothing in the
+request path connects as it any more, so the exposure is `DIRECT_DATABASE_URL` and nothing
+else.
 
 ### Database credentials: rotated in production, and one earlier claim corrected (2026-11-28)
 
@@ -356,9 +381,21 @@ Side benefit: `outbound.cron.test.ts` now seeds a phase + unit in its own org, s
 site-update delivery cases actually RUN instead of quietly returning early when the database had no
 unit to hang a delivery on.
 
-**Remaining:** the other ~56 DB-backed specs still share the demo org. They pass because they only
-touch their own project-scoped rows. Convert any that start counting org-wide rows, or that drive a
-cron, with `createTestTenant` + `holdCronLockForFile`.
+**Remaining:** the other DB-backed specs still share the demo org. They pass because they only
+touch their own project-scoped rows. Convert any that start counting org-wide rows, or that
+drive a cron, with `createTestTenant` + `holdCronLockForFile`. `reminders.processor.test.ts`
+was the last file that did either (it drives a global `tick()`), converted 2026-11-30. The
+check to run before calling the rest safe is a grep for a `count()` or `findMany()` with no
+org or id filter in a `*.test.ts` that seeds through `withRlsContext`.
+
+**A fourth constraint, found 2026-11-30: the harness and CI were not running the same
+`NODE_ENV`.** A local run inherited `NODE_ENV=development` from the root `.env` while CI sets
+`test` at the workflow level, and since T-TENANT-TOKEN that decides where a fixture's tenant
+token comes from. Locally the token came from the environment (the DEVELOPMENT database's) and
+did not match `shadhil_crm_test`, so `app_org_id()` returned NULL and seeded inserts failed
+with `42501` in files that are green in CI. `test-setup-env.ts` now pins `NODE_ENV=test`. Any
+future harness variable with a different value in CI and `.env` will fail the same way, so add
+it to that file and not to `.env`.
 
 ## UI / control sizing
 
@@ -403,15 +440,63 @@ aria-hidden>`). Not controls.
   the target and the grid's geometry depends on its size.
 - **`PageError` and dialog close buttons.** Both are descendant selectors
   (`[&_button]:min-h-11`, `[&>[data-slot=dialog-close]]:size-11`). Stacking an arbitrary
-  variant onto `pointer-fine:` was not proven to compile, and a wrong guess compiles to
-  nothing rather than failing, so they were left alone rather than half-done. If someone
-  wants them changed, prove the stack in the built CSS first.
+  variant onto `pointer-fine:` was not proven to compile, so they were left at 44px on every
+  pointer type. **Done 2026-11-30, and this is what the proof looked like:** the stack
+  `pointer-fine:[&_button]:min-h-9` and `pointer-fine:[&>[data-slot=dialog-close]]:size-9`
+  compile, and the built stylesheet carries the `@media (pointer:fine)` rules for both
+  selectors (checked in `apps/web`'s production CSS, not in a scratch build). A mouse now gets
+  36px and a thumb still gets 44px.
 
 The next file that matches the grep gets the same three-way question: real touch target
 and gets gated, dense pointer-only surface and goes to 36px, or not a control and gets
 left alone.
 
+## Production data
+
+### Two "Test" projects hold 160 leads, and one project is a duplicate, measured 2026-11-30
+
+Read from the production database, not inferred:
+
+    sadsad                    slug sadsad                  0 leads   created 2026-10-01
+    Shadhil Metro Heights     slug villas                  0 leads   created 2026-10-03
+    Test Villas               slug test-villas            81 leads   created 2026-10-03
+    Test Greens               slug test-greens            79 leads   created 2026-09-05
+    Shadhil Metro Heights     slug shadhil-metro-heights  12 leads   created 2026-11-19
+
+The live project is the last one. The two `Test *` projects are the client's own earlier work
+against a dev-shaped seed, and 160 leads live under them, so deleting them is a client decision
+about their own data, not a cleanup anyone should run unattended. `sadsad` looks like a mistyped
+create and has no rows under it. The `villas` duplicate is an empty shell of the real project.
+
+Also measured: `reraNumber` and `cmdaNumber` are null on every project, including the live one.
+The RERA and CMDA numbers are client inputs that have been outstanding since
+`docs/planning/6-INPUTS-REQUEST-TO-CLIENT.md` was written, and a WhatsApp template whose header
+wants either of them will render empty until they land.
+
 ## Completed
+
+### The reassign clears a co-owner who becomes the owner - DONE 2026-11-30
+
+A co-owner handed the lead stayed in both seats, and `coOwnerId` is read as "a different
+person" by the visit conductor and by three RLS arms. `leads.reassign` now nulls the column
+only in that case, records the change in the audit row's `after`, and leaves the seat alone
+when the lead moves to a third person. Two tests in `leads.reassign.test.ts` pin both halves.
+
+### Row action menus name their row - DONE 2026-11-30
+
+`@paalstack/react-ui` 1.7 ships `ariaLabel` on `DataTableRowActions`, which is what the TODO in
+`leads/page.tsx` was waiting for. Applied in leads, bookings (unit number first, falling back to
+the lead name) and inventory. A screen reader now hears "Actions for villa A-101" once per row
+instead of "Row actions" for every row in the table.
+
+### `PageError` and the note dialog's close button drop to 36px on a fine pointer - DONE 2026-11-30
+
+See the entry in "UI / control sizing": the stack compiles, and that was checked in the built
+stylesheet instead of assumed.
+
+### The local backend suite runs under the same `NODE_ENV` as CI - DONE 2026-11-30
+
+See "A fourth constraint" in Test health. 129 files, 2,324 tests, green in 72 s locally.
 
 ### A system action now leaves a row on the lead timeline - DONE 2026-11-28
 

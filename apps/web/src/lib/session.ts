@@ -125,7 +125,12 @@ export function canViewAudit(role: Role | undefined): boolean {
  * `lead_delete_admin` RLS policy (policies.sql:82-84) EXACTLY - the RLS
  * layer has no MANAGER (or OWNER) DELETE policy, so any wider gate here
  * would turn a manager's delete into a silent 0-row write (P2025 → 500).
- * Widening RLS is a security-policy change: see TODOS.md T-RLSMGR.
+ *
+ * This is a deliberate product gate, not an oversight waiting on a TODO
+ * (the old comment pointed at a "T-RLSMGR" entry that does not exist; checked
+ * 2026-11-30). A manager who cannot delete can still reassign, which is the
+ * recovery path that was agreed. Widening it means a new DELETE policy on
+ * Lead plus a review, and nobody has asked for that.
  */
 export function canDeleteLeads(role: Role | undefined): boolean {
   return isAdminLike(role);
