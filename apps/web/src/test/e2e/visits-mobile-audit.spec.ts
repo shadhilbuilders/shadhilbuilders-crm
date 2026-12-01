@@ -55,6 +55,7 @@ async function audit(page: Page) {
       const r = el.getBoundingClientRect();
       return {
         left: Math.round(r.left),
+        top: Math.round(r.top),
         right: Math.round(r.right),
         width: Math.round(r.width),
         height: Math.round(r.height),
@@ -73,9 +74,15 @@ async function audit(page: Page) {
     }
 
     const h1 = document.querySelector('main h1');
+    // The page-header controls: Prev / Next week and the schedule action. These
+    // are NOT the calendar's own month arrows (`calendar-prev` / `calendar-next`
+    // belong to the toolbar further down) - mixing them up compared a header
+    // button against a toolbar arrow 192px lower and reported "fell off the row".
     const schedule = document.querySelector('[data-qa="schedule-visit-button"]');
-    const prev = document.querySelector('[data-qa="calendar-prev"]');
-    const next = document.querySelector('[data-qa="calendar-next"]');
+    const prev = document.querySelector('[data-qa="visits-prev-week"]');
+    const next = document.querySelector('[data-qa="visits-next-week"]');
+    const calPrev = document.querySelector('[data-qa="calendar-prev"]');
+    const calNext = document.querySelector('[data-qa="calendar-next"]');
 
     // The calendar toolbar: the view switcher and the exec filter must occupy
     // SEPARATE lines on a phone. Measured rather than inferred from classes -
@@ -112,6 +119,8 @@ async function audit(page: Page) {
       schedule: box(schedule),
       prev: box(prev),
       next: box(next),
+      calPrev: box(calPrev),
+      calNext: box(calNext),
       countBadge: countBadge ?? null,
       toolbar: {
         viewIconBottom: viewIcon ? Math.round(viewIcon.getBoundingClientRect().bottom) : null,
@@ -154,13 +163,39 @@ for (const phone of PHONES) {
       expect(m.title?.clipped, 'the title is being truncated').toBe(false);
     });
 
-    test('keeps the schedule action reachable and full width', async ({ page }) => {
+    test('puts Prev, Next and Schedule on one row, in equal thirds', async ({ page }) => {
       const m = await audit(page);
-      expect(m.schedule, 'Schedule visit must be present').not.toBeNull();
+      expect(m.prev, 'previous-week arrow must be present').not.toBeNull();
+      expect(m.next, 'next-week arrow must be present').not.toBeNull();
+      expect(m.schedule, 'the schedule action must be present').not.toBeNull();
+
+      // ONE ROW. They used to stack with the schedule action on a line of its
+      // own; same `top` within rounding is the assertion that they do not.
+      const top = m.prev!.top;
+      expect(Math.abs(m.next!.top - top), 'Next fell off the row').toBeLessThanOrEqual(1);
+      expect(Math.abs(m.schedule!.top - top), 'Schedule fell off the row').toBeLessThanOrEqual(1);
+
+      // EQUAL THIRDS. `flex-1` is `flex: 1 1 0%`; if a control keeps its
+      // intrinsic width the widths diverge and this catches it. 2px covers
+      // sub-pixel rounding on the last item.
+      const widths = [m.prev!.width, m.next!.width, m.schedule!.width];
+      expect(
+        Math.max(...widths) - Math.min(...widths),
+        `widths are ${widths.join('/')}, not equal`,
+      ).toBeLessThanOrEqual(2);
+
+      // The schedule label must still fit on one line inside its third. A
+      // wrapped label would make that button taller than its neighbours, so
+      // height parity is the measurement (the width floor used to be a guess
+      // at `vw / 3 - 8`, which is wrong: gaps and padding come out of the row
+      // first, so 320 gives 91px per button, not 106).
+      expect(
+        Math.abs(m.schedule!.height - m.prev!.height),
+        'the schedule label wrapped to a second line',
+      ).toBeLessThanOrEqual(1);
+      expect(m.schedule!.width).toBeGreaterThan(80);
       expect(m.schedule!.right).toBeLessThanOrEqual(m.vw + 1);
       expect(m.schedule!.left).toBeGreaterThanOrEqual(-1);
-      // It is the primary action and sits on its own row, so it gets the width.
-      expect(m.schedule!.width).toBeGreaterThan(phone.w * 0.6);
       // A 44px tap target (WCAG 2.5.8 / iOS HIG) - measured, not assumed.
       expect(m.schedule!.height).toBeGreaterThanOrEqual(32);
     });
@@ -185,12 +220,12 @@ for (const phone of PHONES) {
 
     test('keeps the calendar week arrows on screen and apart', async ({ page }) => {
       const m = await audit(page);
-      expect(m.prev, 'previous-week arrow').not.toBeNull();
-      expect(m.next, 'next-week arrow').not.toBeNull();
-      expect(m.prev!.left).toBeGreaterThanOrEqual(-1);
-      expect(m.next!.right).toBeLessThanOrEqual(m.vw + 1);
+      expect(m.calPrev, 'previous-month arrow').not.toBeNull();
+      expect(m.calNext, 'next-month arrow').not.toBeNull();
+      expect(m.calPrev!.left).toBeGreaterThanOrEqual(-1);
+      expect(m.calNext!.right).toBeLessThanOrEqual(m.vw + 1);
       // Arrows must not collide with each other or with the month heading.
-      expect(m.next!.left).toBeGreaterThan(m.prev!.right);
+      expect(m.calNext!.left).toBeGreaterThan(m.calPrev!.right);
     });
   });
 }

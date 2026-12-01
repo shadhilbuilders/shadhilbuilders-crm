@@ -87,12 +87,17 @@ export default function VisitsPage() {
         breadcrumb={[{ label: 'Work' }, { label: 'Visits' }]}
         subtitle={<>Week of {dateIntl.format(startOfWeek(anchorDate), 'd MMM yyyy')}</>}
         action={
-          // Phones: the three controls wrap and "Schedule visit" takes the full
-          // width, so the primary action is not a sliver beside two arrows.
-          // From `sm` up this is the original single row.
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+          // Phones: one row, three equal thirds. `flex-1` is `flex: 1 1 0%`, so
+          // the two arrows and the primary action each take exactly a third of
+          // the width instead of the action hogging the row. The plus icon and
+          // the word "visit" only appear from `sm` up, where all three sit in
+          // their natural widths again, because "Schedule visit" plus a 16px
+          // icon needs ~132px and a third of a 320px screen is 90px.
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <Button
               variant="outline"
+              className="flex-1 sm:flex-none"
+              data-qa="visits-prev-week"
               onClick={() => shiftWeek(-1)}
               leftIcon={<LuChevronLeft className="size-4" />}
             >
@@ -100,6 +105,8 @@ export default function VisitsPage() {
             </Button>
             <Button
               variant="outline"
+              className="flex-1 sm:flex-none"
+              data-qa="visits-next-week"
               onClick={() => shiftWeek(1)}
               rightIcon={<LuChevronRight className="size-4" />}
             >
@@ -110,10 +117,11 @@ export default function VisitsPage() {
                 <Button
                   onClick={() => openSchedule(new Date())}
                   data-qa="schedule-visit-button"
-                  leftIcon={<LuPlus className="size-4" />}
-                  className="w-full sm:w-auto"
+                  leftIcon={<LuPlus className="size-4 max-sm:hidden" />}
+                  className="flex-1 sm:flex-none"
                 >
-                  Schedule visit
+                  <span className="sm:hidden">Schedule</span>
+                  <span className="hidden sm:inline">Schedule visit</span>
                 </Button>
                 <ScheduleVisitDialog
                   open={scheduleOpen}
