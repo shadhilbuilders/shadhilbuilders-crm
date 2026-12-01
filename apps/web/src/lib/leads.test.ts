@@ -176,14 +176,22 @@ describe('bulkDeleteSummary', () => {
     const out = bulkDeleteSummary({
       deleted: ['a', 'b'],
       refused: [
-        { id: 'c', reason: 'This lead has bookings. Deleting it would erase booking history.' },
-        { id: 'd', reason: 'This lead has bookings. Deleting it would erase booking history.' },
+        {
+          id: 'c',
+          reason:
+            'This lead has an active booking (token paid). Cancel or reject the booking first, then delete the lead - cancelled and rejected bookings never block deletion.',
+        },
+        {
+          id: 'd',
+          reason:
+            'This lead has an active booking (on hold). Cancel or reject the booking first, then delete the lead - cancelled and rejected bookings never block deletion.',
+        },
         { id: 'e', reason: 'This lead is WON - it cannot be deleted.' },
       ],
     });
     expect(out).toContain('2 leads deleted');
     expect(out).toContain('3 kept');
-    expect(out).toContain('2 with booking history');
+    expect(out).toContain('2 with an active booking');
     expect(out).toContain('1 already WON');
   });
 

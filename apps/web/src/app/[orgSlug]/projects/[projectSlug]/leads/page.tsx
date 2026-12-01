@@ -347,7 +347,7 @@ function LeadInboxPageInner() {
             {selectedCount === 1 ? '1 lead selected' : `${selectedCount} leads selected`}
           </span>
           <span className="text-muted-foreground text-xs">
-            Only this page. WON leads cannot be deleted.
+            Only this page. WON leads, and leads with an active booking, cannot be deleted.
           </span>
           <div className="ml-auto flex items-center gap-2">
             <Button
@@ -584,7 +584,7 @@ function AuditBulkDeleteDialog({
       header={{
         title: `Delete ${count === 1 ? 'this lead' : `these ${count} leads`}?`,
         description:
-          'This permanently removes the leads, their chat history, activities, and visits. Leads that are WON or have booking history stay behind, and the result will tell you which. This action cannot be undone.',
+          'This permanently removes the leads, their chat history, activities, and visits. Leads that are WON or hold an active booking stay behind, and the result will tell you which. This action cannot be undone.',
       }}
       cancelButtonText="Cancel"
       confirmButtonText={

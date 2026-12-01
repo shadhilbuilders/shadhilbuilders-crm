@@ -275,7 +275,7 @@ export class LeadsController {
   @Delete(':id')
   @ApiOperation({
     summary:
-      'Hard delete (autoplan 2026-09-07 D13/D14). OWNER/ADMIN only - mirrors the lead_delete_admin RLS policy. 409 when the lead is WON or has any booking (revenue/audit trail must not cascade away). Guard + delete run as ONE statement inside the RLS transaction (no check-then-act race).',
+      'Hard delete (autoplan 2026-09-07 D13/D14). OWNER/ADMIN only - mirrors the lead_delete_admin RLS policy. 409 when the lead is WON or holds a LIVE booking (HOLD/TOKEN/APPROVED): revenue must not cascade away, while CANCELLED/REJECTED bookings do not block (their rows ride along into the audit snapshot). Guard + delete run as ONE statement inside the RLS transaction (no check-then-act race).',
   })
   async delete(@Req() req: AuthedRequest, @Param('id') id: string): Promise<{ id: string }> {
     // URL-authoritative param check (eng review: unvalidated param was a

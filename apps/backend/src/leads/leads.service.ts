@@ -2210,7 +2210,9 @@ export class LeadsService {
 
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       // Full row first: it becomes the audit before-snapshot AND the
-      // 0-rows classifier (was it ever there? was it blocked?).
+      // 0-rows classifier (was it ever there? was it blocked?). The bookings
+      // come along because they cascade: for a lead whose only bookings are
+      // CANCELLED/REJECTED this snapshot is the last record of them.
       const existing = await tx.lead.findUnique({
         where: { id: leadId },
         select: {
@@ -2229,20 +2231,44 @@ export class LeadsService {
           projectId: true,
           createdAt: true,
           updatedAt: true,
+          bookings: {
+            select: {
+              id: true,
+              unitId: true,
+              userId: true,
+              status: true,
+              amount: true,
+              listAmount: true,
+              negotiatedRate: true,
+              negotiatedAmount: true,
+              tokenAmount: true,
+              approvedById: true,
+              notes: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          },
         },
       });
       if (existing === null) {
         throw new NotFoundException(`Lead ${leadId} not found`);
       }
 
-      // Atomic guarded delete: only removes the row when it is safe
-      // to remove (not WON, no bookings of any status). RLS additionally
-      // scopes this to rows the admin can see.
+      // Atomic guarded delete: only removes the row when it is safe to remove
+      // (not WON, no LIVE booking). RLS additionally scopes this to rows the
+      // admin can see.
+      //
+      // CANCELLED and REJECTED bookings do NOT block. Cancelling a booking
+      // releases the unit but leaves the row behind, so treating every booking
+      // as history made "cancel the booking, then delete" impossible: the
+      // operator cancelled, closed the lead as LOST, and the row still refused
+      // to go (reported from production 2026-12-01). A dead booking is not
+      // revenue; the audit snapshot below keeps it.
       const deleted = await tx.lead.deleteMany({
         where: {
           id: leadId,
           state: { not: 'WON' },
-          bookings: { none: {} },
+          bookings: { none: { status: { in: ['HOLD', 'TOKEN', 'APPROVED'] } } },
         },
       });
 
@@ -2252,7 +2278,7 @@ export class LeadsService {
         // the state we report is the state the delete saw).
         const blocker = await tx.lead.findUnique({
           where: { id: leadId },
-          select: { state: true, bookings: { select: { id: true } } },
+          select: { state: true, bookings: { select: { id: true, status: true } } },
         });
         if (blocker === null) {
           // Vanished between our read and the delete: a concurrent
@@ -2264,8 +2290,13 @@ export class LeadsService {
             'This lead is WON - it cannot be deleted. Close it as LOST instead if the deal fell through.',
           );
         }
+        const live = blocker.bookings.filter(
+          (b) => b.status === 'HOLD' || b.status === 'TOKEN' || b.status === 'APPROVED',
+        );
+        const liveLabels = live.map((b) => liveBookingStatusLabel(b.status)).join(', ');
+        const subject = live.length === 1 ? 'an active booking' : `${live.length} active bookings`;
         throw new ConflictException(
-          'This lead has bookings. Deleting it would erase booking history - cancel the booking or close the lead as LOST instead.',
+          `This lead has ${subject} (${liveLabels}). Cancel or reject the booking first, then delete the lead - cancelled and rejected bookings never block deletion.`,
         );
       }
 
@@ -2285,8 +2316,19 @@ export class LeadsService {
           entityType: 'Lead',
           entityId: leadId,
           // The lead row is GONE after this tx - this JSON snapshot is
-          // the only remaining record of what was deleted.
-          before: { ...existing },
+          // the only remaining record of what was deleted. Decimal columns
+          // are stringified because AuditLog.before is a Json column.
+          before: {
+            ...existing,
+            bookings: existing.bookings.map((b) => ({
+              ...b,
+              amount: b.amount.toString(),
+              listAmount: b.listAmount.toString(),
+              negotiatedRate: b.negotiatedRate?.toString() ?? null,
+              negotiatedAmount: b.negotiatedAmount?.toString() ?? null,
+              tokenAmount: b.tokenAmount?.toString() ?? null,
+            })),
+          },
           reason: `lead.delete by ${actor.email} (${actor.role})`,
         },
       });
@@ -2680,4 +2722,21 @@ export class LeadsService {
  */
 function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * Operator-facing wording for a booking status inside the delete refusal.
+ * "TOKEN" means nothing to a sales manager; "token paid" does.
+ */
+function liveBookingStatusLabel(status: string): string {
+  switch (status) {
+    case 'HOLD':
+      return 'on hold';
+    case 'TOKEN':
+      return 'token paid';
+    case 'APPROVED':
+      return 'approved';
+    default:
+      return status.toLowerCase();
+  }
 }

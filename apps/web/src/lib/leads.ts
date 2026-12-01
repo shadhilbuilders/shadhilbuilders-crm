@@ -115,7 +115,7 @@ export const LEAD_AGE_TIER_CLASS: Record<LeadAgeTier, string> = {
 /**
  * One sentence for a bulk delete, in the operator's words (2026-11-23).
  *
- * The server refuses a WON lead or one with booking history on purpose, so the
+ * The server refuses a WON lead or one with an active booking on purpose, so the
  * toast has to say which rows stayed and why. "Failed" would be a lie: nothing
  * went wrong, those leads are protected.
  */
@@ -143,7 +143,7 @@ export function bulkDeleteSummary(result: {
 /** Short phrase for a refusal reason. Unknown wording is passed through. */
 function classifyRefusal(reason: string): string {
   if (/\bWON\b/.test(reason)) return 'already WON';
-  if (/booking/i.test(reason)) return 'with booking history';
+  if (/booking/i.test(reason)) return 'with an active booking';
   if (/not found/i.test(reason)) return 'no longer exists';
   return reason;
 }

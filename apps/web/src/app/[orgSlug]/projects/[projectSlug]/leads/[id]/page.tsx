@@ -151,7 +151,7 @@ export default function LeadDetailPage() {
         header={{
           title: `Delete ${leadName}?`,
           description:
-            'This permanently removes the lead, its chat history, activities, and visits. A lead that is WON or has booking history cannot be deleted - close it as LOST instead. This action cannot be undone.',
+            'This permanently removes the lead, its chat history, activities, and visits. A lead that is WON or has an active booking (on hold, token paid, or approved) cannot be deleted - cancel or reject the booking first. This action cannot be undone.',
         }}
         cancelButtonText="Cancel"
         confirmButtonText={deleteLead.isPending ? 'Deleting...' : 'Delete lead'}

@@ -405,7 +405,7 @@ export function useDeleteLead(leadId: string | null) {
  * Delete several leads in one action (POST /leads/bulk-delete, 2026-11-23).
  *
  * The server answers per id: `deleted` and `refused` with a reason. A refusal is
- * not an error - a WON lead or one with booking history cannot go - so this
+ * not an error - a WON lead or one with an active booking cannot go - so this
  * resolves normally and the caller reports what happened.
  *
  * Cache: every lead list and envelope is invalidated, and each deleted lead's

@@ -33,11 +33,13 @@ const SE_ID = `test-del-se-${RUN_TAG}`;
 const LEAD_OK = `test-del-lead-ok-${RUN_TAG}`;
 const LEAD_WON = `test-del-lead-won-${RUN_TAG}`;
 const LEAD_BOOKED = `test-del-lead-booked-${RUN_TAG}`;
+const LEAD_DEAD_BOOKINGS = `test-del-lead-dead-${RUN_TAG}`;
 const LEAD_CONVERTED = `test-del-lead-conv-${RUN_TAG}`;
 const WA_CONTACT_ID = `test-del-wac-${RUN_TAG}`;
 const PROJECT_ID = `test-del-project-${RUN_TAG}`;
 const PHASE_ID = `test-del-phase-${RUN_TAG}`;
 const UNIT_ID = `test-del-unit-${RUN_TAG}`;
+const UNIT_ID_2 = `test-del-unit2-${RUN_TAG}`;
 
 // Includes the bulk-delete fixtures: those leads live on the same project, so a
 // teardown that forgets them leaves the FK from Lead.projectId blocking the
@@ -47,7 +49,14 @@ const BULK_LEAD_IDS = [
   `test-del-bulk-b-${RUN_TAG}`,
   `test-del-bulk-won-${RUN_TAG}`,
 ];
-const ALL_LEAD_IDS = [LEAD_OK, LEAD_WON, LEAD_BOOKED, LEAD_CONVERTED, ...BULK_LEAD_IDS];
+const ALL_LEAD_IDS = [
+  LEAD_OK,
+  LEAD_WON,
+  LEAD_BOOKED,
+  LEAD_DEAD_BOOKINGS,
+  LEAD_CONVERTED,
+  ...BULK_LEAD_IDS,
+];
 const ALL_USER_IDS = [ADMIN_ID, TC_ID, MGR_ID, SE_ID];
 // Every business row now carries organizationId (T-ORG multitenancy).
 const ORG = 'ceid01lpfe1esm8jwsxid41k28';
@@ -197,6 +206,21 @@ beforeAll(async () => {
         ...baseLead,
       },
     });
+    // A LOST lead whose only bookings are dead ones (CANCELLED + REJECTED):
+    // the real-world shape the guard used to refuse forever. Cancelling a
+    // booking releases the unit but leaves the row, so "cancel the booking or
+    // close the lead as LOST" changed nothing and the operator was stuck.
+    await db.lead.upsert({
+      where: { id: LEAD_DEAD_BOOKINGS },
+      update: { state: 'LOST', phone: PHONE(6), phoneE164: PHONE(6) },
+      create: {
+        id: LEAD_DEAD_BOOKINGS,
+        phone: PHONE(6),
+        phoneE164: PHONE(6),
+        ...baseLead,
+        state: 'LOST',
+      },
+    });
 
     // TOKEN-status booking on LEAD_BOOKED (the D13 regression: the
     // pre-review guard only named HOLD/CONFIRMED - CONFIRMED doesn't
@@ -257,6 +281,37 @@ beforeAll(async () => {
         convertedToLeadId: LEAD_CONVERTED,
       },
     });
+
+    // The dead bookings themselves. CANCELLED and REJECTED cover both ways a
+    // booking stops being revenue; both must stop blocking the lead delete.
+    await db.unit.upsert({
+      where: { id: UNIT_ID_2 },
+      update: {},
+      create: {
+        id: UNIT_ID_2,
+        phaseId: PHASE_ID,
+        unitNumber: `B-${RUN_TAG.slice(0, 6)}`,
+        bhk: 3,
+        buildupSqft: 1000,
+        pricePerSqft: 12000,
+        price: 12000000,
+        organizationId: ORG,
+      },
+    });
+    const deadExisting = await db.booking.count({ where: { leadId: LEAD_DEAD_BOOKINGS } });
+    if (deadExisting === 0) {
+      await db.booking.createMany({
+        data: (['CANCELLED', 'REJECTED'] as const).map((status, i) => ({
+          leadId: LEAD_DEAD_BOOKINGS,
+          unitId: i === 0 ? UNIT_ID_2 : UNIT_ID,
+          userId: TC_ID,
+          status,
+          amount: 12000000,
+          listAmount: 12000000,
+          organizationId: ORG,
+        })),
+      });
+    }
   });
 }, 30_000);
 
@@ -277,7 +332,7 @@ afterAll(async () => {
     });
     await db.booking.deleteMany({ where: { leadId: { in: ALL_LEAD_IDS } } });
     await db.lead.deleteMany({ where: { id: { in: ALL_LEAD_IDS } } });
-    await db.unit.deleteMany({ where: { id: UNIT_ID } });
+    await db.unit.deleteMany({ where: { id: { in: [UNIT_ID, UNIT_ID_2] } } });
     await db.phase.deleteMany({ where: { id: PHASE_ID } });
     await db.project.deleteMany({ where: { id: PROJECT_ID } });
     await db.user.deleteMany({ where: { id: { in: ALL_USER_IDS } } });
@@ -339,15 +394,46 @@ describe.skipIf(!HAS_DB)('DELETE /leads/:id (leads.service.delete)', () => {
     expect(still).not.toBeNull();
   });
 
-  it('409: lead with a TOKEN booking cannot be deleted (D13: ANY booking blocks; TOKEN pins the CONFIRMED-status regression)', async () => {
+  it('409: lead with a TOKEN booking cannot be deleted (D13: a LIVE booking blocks; TOKEN pins the CONFIRMED-status regression)', async () => {
     const service = makeLeadsService();
-    await expect(service.delete(actorFor('ADMIN'), LEAD_BOOKED)).rejects.toThrow(ConflictException);
+    await expect(service.delete(actorFor('ADMIN'), LEAD_BOOKED)).rejects.toThrow(/active booking/i);
     const still = await adminSeed((db) => db.lead.findUnique({ where: { id: LEAD_BOOKED } }));
     expect(still).not.toBeNull();
     const booking = await adminSeed((db) =>
       db.booking.findFirst({ where: { leadId: LEAD_BOOKED } }),
     );
     expect(booking).not.toBeNull();
+  });
+
+  it('deletes a lead whose bookings are all dead (CANCELLED/REJECTED) and snapshots them into the audit row', async () => {
+    const service = makeLeadsService();
+    const auditRowsBefore = await adminSeed((db) =>
+      db.auditLog.count({ where: { action: 'lead.delete', entityId: LEAD_DEAD_BOOKINGS } }),
+    );
+
+    const result = await service.delete(actorFor('ADMIN'), LEAD_DEAD_BOOKINGS);
+    expect(result.id).toBe(LEAD_DEAD_BOOKINGS);
+
+    const gone = await adminSeed((db) => db.lead.findUnique({ where: { id: LEAD_DEAD_BOOKINGS } }));
+    expect(gone).toBeNull();
+    // The booking rows cascade with the lead - the audit snapshot is the only
+    // surviving record of them.
+    const bookingsLeft = await adminSeed((db) =>
+      db.booking.count({ where: { leadId: LEAD_DEAD_BOOKINGS } }),
+    );
+    expect(bookingsLeft).toBe(0);
+
+    const audit = await adminSeed((db) =>
+      db.auditLog.findFirst({ where: { action: 'lead.delete', entityId: LEAD_DEAD_BOOKINGS } }),
+    );
+    const auditRowsAfter = await adminSeed((db) =>
+      db.auditLog.count({ where: { action: 'lead.delete', entityId: LEAD_DEAD_BOOKINGS } }),
+    );
+    expect(auditRowsAfter).toBe(auditRowsBefore + 1);
+    const before = (audit?.before ?? {}) as Record<string, unknown>;
+    const snapshots = before['bookings'] as Array<Record<string, unknown>> | undefined;
+    expect(Array.isArray(snapshots)).toBe(true);
+    expect((snapshots ?? []).map((b) => b['status']).sort()).toEqual(['CANCELLED', 'REJECTED']);
   });
 
   it('404: unknown id throws typed NotFoundException', async () => {
