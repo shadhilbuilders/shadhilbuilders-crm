@@ -47,6 +47,27 @@ const directPrisma: PrismaClient = createDirectPrismaClient();
 
 // Per-test unique IDs so re-runs don't collide on FK / unique constraints.
 const RUN_TAG = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * A phone that no OTHER RUN can reproduce.
+ *
+ * The specs below used to build one inline, `+9199` + the last eight digits of
+ * `Date.now()`. That value repeats every 100,000,000 ms - about 27.8 hours - so
+ * a run a day later on a test database that still held yesterday's rows offered
+ * a phone number that already existed, and `LeadsService.create` correctly
+ * refused it: "Lead with phone ... already exists in this organization". CI run
+ * 46662370761 failed on exactly that, on a spec that had passed locally minutes
+ * earlier. Random tail plus a per-run sequence, in the same spirit as RUN_TAG,
+ * makes the value unique per run instead of per millisecond.
+ */
+let phoneSeq = 0;
+function uniquePhone(prefix = '+9199'): string {
+  phoneSeq += 1;
+  const tail = Math.floor(Math.random() * 1_000_000)
+    .toString()
+    .padStart(6, '0');
+  return `${prefix}${tail}${phoneSeq.toString().padStart(2, '0')}`;
+}
 const ORG = 'ceid01lpfe1esm8jwsxid41k28';
 const PROJECT_ID = `auto-proj-${RUN_TAG}`;
 const TEAM_A = `auto-team-a-${RUN_TAG}`;
@@ -226,7 +247,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
 
     const lead = await service.create(adminActor(), {
       name: 'Auto routed',
-      phone: `+9199${((Date.now() + 1) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_A,
@@ -290,7 +311,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
 
     const lead = await service.create(adminActor(), {
       name: 'Heavy routes',
-      phone: `+9199${((Date.now() + 200) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_A,
@@ -329,7 +350,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
 
     const lead = await service.create(adminActor(), {
       name: 'Tier regression',
-      phone: `+9199${((Date.now() + 500) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_A,
@@ -412,7 +433,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
 
     const lead = await service.create(adminActor(), {
       name: 'SE only routes to manager',
-      phone: `+9199${((Date.now() + 600) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_SE,
       teamId: TEAM_SE,
@@ -444,7 +465,7 @@ describe('autoAssignLeads = false → manager owns the lead (pending)', () => {
 
     const lead = await service.create(adminActor(), {
       name: 'Manager owned',
-      phone: `+9199${((Date.now() + 300) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_B,
@@ -496,7 +517,7 @@ describe('autoAssignLeads = false → manager owns the lead (pending)', () => {
 
     const lead = await service.create(adminActor(), {
       name: 'No manager lead',
-      phone: `+9199${((Date.now() + 400) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_C,
@@ -609,7 +630,7 @@ describe('T-MAXOPENLEADS: a capped telecaller stops receiving new leads', () => 
 
     const lead = await service.create(adminActor(), {
       name: 'Cap routes past',
-      phone: `+9197${((Date.now() + 950) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9197'),
       source: 'TEST',
       projectId: PROJECT_CAP,
       teamId: TEAM_CAP,
@@ -678,9 +699,7 @@ describe('T-MAXOPENLEADS: a capped telecaller stops receiving new leads', () => 
         data: {
           id: `auto-full-burden-${RUN_TAG}`,
           name: 'Full burden',
-          ...leadPhoneFields(
-            `+9196${((Date.now() + 970) % 100000000).toString().padStart(8, '0')}`,
-          ),
+          ...leadPhoneFields(uniquePhone('+9196')),
           source: 'TEST',
           projectId: PROJECT_FULL,
           teamId: TEAM_FULL,
@@ -693,7 +712,7 @@ describe('T-MAXOPENLEADS: a capped telecaller stops receiving new leads', () => 
 
     const lead = await service.create(adminActor(), {
       name: 'Everyone capped',
-      phone: `+9195${((Date.now() + 980) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9195'),
       source: 'TEST',
       projectId: PROJECT_FULL,
       teamId: TEAM_FULL,
@@ -808,7 +827,7 @@ describe('T-MAXOPENLEADS: a capped telecaller stops receiving new leads', () => 
 
     const lead = await service.create(adminActor(), {
       name: 'Dedupe keeps the cap',
-      phone: `+9191${((Date.now() + 965) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9191'),
       source: 'TEST',
       projectId: PROJECT_DEDUPE,
       teamId: TEAM_DEDUPE,
@@ -895,7 +914,7 @@ describe('T-MAXOPENLEADS: a capped telecaller stops receiving new leads', () => 
 
     const lead = await service.create(adminActor(), {
       name: 'NoCap still routes',
-      phone: `+9193${((Date.now() + 990) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9193'),
       source: 'TEST',
       projectId: PROJECT_NOCAP,
       teamId: TEAM_NOCAP,
@@ -966,7 +985,7 @@ describe('rule chain on create: a NEW lead never auto-routes to a sales exec', (
 
     const lead = await service.create(adminActor(), {
       name: 'Chain skips exec',
-      phone: `+9199${((Date.now() + 700) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_CHAIN,
@@ -1001,7 +1020,7 @@ describe('rule chain on create: a NEW lead never auto-routes to a sales exec', (
 
     const lead = await service.create(adminActor(), {
       name: 'Exec default rejected',
-      phone: `+9199${((Date.now() + 800) % 100000000).toString().padStart(8, '0')}`,
+      phone: uniquePhone('+9199'),
       source: 'TEST',
       projectId: PROJECT_ID,
       teamId: TEAM_DEF,
@@ -1043,10 +1062,8 @@ interface RrFixture {
   teams: Record<string, { id: string; managerId: string | null; telecallerIds: string[] }>;
 }
 
-let rrSeq = 0;
 function nextPhone(): string {
-  rrSeq += 1;
-  return `+9188${(Date.now() % 1000000).toString().padStart(6, '0')}${rrSeq.toString().padStart(2, '0')}`;
+  return uniquePhone('+9188');
 }
 
 async function buildRrFixture(label: string, specs: readonly TeamSpec[]): Promise<RrFixture> {
@@ -1107,7 +1124,7 @@ async function buildRrFixture(label: string, specs: readonly TeamSpec[]): Promis
 
 async function createLeadIn(fx: RrFixture, teamKey: string, extra: Record<string, unknown> = {}) {
   const lead = await service.create(adminActor(), {
-    name: `RR lead ${rrSeq}`,
+    name: `RR lead ${phoneSeq}`,
     phone: nextPhone(),
     source: 'TEST',
     projectId: fx.projectId,
