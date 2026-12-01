@@ -38,7 +38,7 @@ export function DateNavigator({ view, events }: IProps) {
           {month} {year}
         </span>
         <Badge variant="outline" className="px-1.5">
-          {eventCount} events
+          {eventCount} {eventCount === 1 ? 'event' : 'events'}
         </Badge>
       </div>
 
@@ -53,7 +53,16 @@ export function DateNavigator({ view, events }: IProps) {
           <LuChevronLeft />
         </Button>
 
-        <p className="text-muted-foreground text-sm">{rangeText(view, selectedDate)}</p>
+        {/*
+          Phones (T-VISITS-MOBILE, 2026-12-01): the full range ("Nov 1, 2026 -
+          Nov 30, 2026") plus two arrows does not fit in a 390px row - measured
+          at 390 the range text touched both buttons. It also repeats the month
+          heading directly above it, so it is the first thing to drop. `sm:block`
+          keeps every desktop rendering byte-identical.
+        */}
+        <p className="text-muted-foreground hidden text-sm sm:block">
+          {rangeText(view, selectedDate)}
+        </p>
 
         <Button
           variant="outline"

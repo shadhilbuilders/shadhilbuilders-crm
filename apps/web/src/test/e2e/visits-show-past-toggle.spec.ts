@@ -27,7 +27,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { gotoApp, login } from './helpers';
+import { gotoApp, login, monthLabel, pinVisibleMonth } from './helpers';
 
 const VISITS = '/demo/projects/demo-villas/visits';
 
@@ -52,6 +52,16 @@ async function settled(page: Page): Promise<void> {
     state: 'visible',
     timeout: 30_000,
   });
+  // The seeded demo visits sit in the CURRENT month (demoVisitSchedule() in
+  // packages/database). Pin the calendar there before any assertion reads it.
+  //
+  // Without this, every assertion below reads whatever month the page opened
+  // on. On Tue 1 Dec 2026 that was November - the page anchored its calendar on
+  // startOfWeek(today) - so "Demo Meera" was genuinely absent and the toggle
+  // compared 0 events against 0 events. Both failures described the DATE, not
+  // the feature, which is why this spec went red on the first day of a month.
+  // The page now anchors on today; this pin keeps the spec independent of it.
+  await pinVisibleMonth(page, monthLabel(new Date()));
 }
 
 /**

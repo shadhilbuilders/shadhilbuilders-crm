@@ -18,6 +18,14 @@ import { PageHeader } from '@/components/shared/PageHeader';
 import { SiteVisitCalendar } from '@/components/calendar/site-visit-calendar';
 import { VisitColourLegend } from '@/components/calendar/VisitColourLegend';
 
+// The calendar is anchored on a DATE (which decides the month it renders),
+// not on a week-start. It used to be `startOfWeek(today)`, and that is wrong
+// at the turn of a month: on Tue 1 Dec 2026 the Monday-start week begins on
+// 30 Nov, so the page opened on "November 2026" and an operator's December
+// visits were simply not on screen (the calendar reported "0 events" and the
+// upcoming work looked lost). The week view already normalises its own
+// start-of-week internally (calendar-week-view.tsx), so anchoring on today is
+// safe for it and makes the month view correct on every day of the month.
 function startOfWeek(date: Date): Date {
   const copy = new Date(date);
   const day = copy.getDay();
@@ -28,7 +36,7 @@ function startOfWeek(date: Date): Date {
 }
 
 export default function VisitsPage() {
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+  const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [slotDate, setSlotDate] = useState<Date | null>(null);
   /**
@@ -60,7 +68,7 @@ export default function VisitsPage() {
   const projectId = useProjectId() ?? undefined;
 
   function shiftWeek(delta: number) {
-    setWeekStart((current) => {
+    setAnchorDate((current) => {
       const next = new Date(current);
       next.setDate(next.getDate() + delta * 7);
       return next;
@@ -77,9 +85,12 @@ export default function VisitsPage() {
       <PageHeader
         title="Site Visits"
         breadcrumb={[{ label: 'Work' }, { label: 'Visits' }]}
-        subtitle={<>Week of {dateIntl.format(weekStart, 'd MMM yyyy')}</>}
+        subtitle={<>Week of {dateIntl.format(startOfWeek(anchorDate), 'd MMM yyyy')}</>}
         action={
-          <div className="flex items-center gap-2">
+          // Phones: the three controls wrap and "Schedule visit" takes the full
+          // width, so the primary action is not a sliver beside two arrows.
+          // From `sm` up this is the original single row.
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
             <Button
               variant="outline"
               onClick={() => shiftWeek(-1)}
@@ -100,6 +111,7 @@ export default function VisitsPage() {
                   onClick={() => openSchedule(new Date())}
                   data-qa="schedule-visit-button"
                   leftIcon={<LuPlus className="size-4" />}
+                  className="w-full sm:w-auto"
                 >
                   Schedule visit
                 </Button>
@@ -121,7 +133,7 @@ export default function VisitsPage() {
                     // containing the 1st begins in the previous month, so a
                     // week-rounded value shows the wrong month (measured - it
                     // landed on October for a 15 Nov booking).
-                    setWeekStart(scheduledFor);
+                    setAnchorDate(scheduledFor);
                   }}
                 />
               </>
@@ -182,8 +194,8 @@ export default function VisitsPage() {
       </div>
       <SiteVisitCalendar
         projectId={projectId ?? undefined}
-        weekStart={weekStart}
-        onWeekStartChange={setWeekStart}
+        anchorDate={anchorDate}
+        onAnchorDateChange={setAnchorDate}
         onSlotClick={openSchedule}
         showPast={showPast}
       />

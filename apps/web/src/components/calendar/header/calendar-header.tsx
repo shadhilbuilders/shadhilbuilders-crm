@@ -41,8 +41,23 @@ export function CalendarHeader({ view, onViewChange, events }: IProps) {
         <DateNavigator view={view} events={events} />
       </div>
 
+      {/*
+        Phones: the view switcher (5 icon buttons) and the exec filter shared one
+        row, which squeezed the filter to ~134px - "All" already touched the
+        clear button, and any real exec name was cut off. Stacked below `sm`,
+        the filter keeps the full width and the icons keep their size.
+      */}
       <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:justify-between">
-        <div className="flex w-full items-center gap-1.5">
+        {/*
+          The phone stack happens HERE, not on the outer row: the icons and the
+          exec filter are siblings inside this div, so a `flex-col` here puts the
+          filter on its own full-width line while `sm:flex-row` restores the
+          original single row on desktop. Stacking the OUTER div instead left the
+          two of them side by side and only looked right in a DOM experiment that
+          moved nodes by hand (measured: combo still 133px at 390 after the
+          outer-only change).
+        */}
+        <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center">
           <div className="inline-flex first:rounded-r-none last:rounded-l-none [&:not(:first-child):not(:last-child)]:rounded-none">
             {VIEWS.map((v, index) => (
               <Button

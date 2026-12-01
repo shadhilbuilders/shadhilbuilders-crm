@@ -5,7 +5,7 @@
 // rows to the calendar's IEvent shape and wires drag-and-drop reschedule
 // + slot-click to the real API.
 //
-// The page owns `weekStart` (its Prev/Next buttons shift it). That value is
+// The page owns `anchorDate` (its Prev/Next buttons shift it by a week). That value is
 // passed in here as the calendar's controlled `selectedDate`, so the page's
 // Prev/Next drive BOTH the fetch range (from/to) AND the calendar view -
 // otherwise the buttons would refetch data but the view wouldn't move.
@@ -48,15 +48,20 @@ const VISIT_DURATION_MS = 60 * 60 * 1000; // 1 hour default
 
 export function SiteVisitCalendar({
   projectId,
-  weekStart,
-  onWeekStartChange,
+  anchorDate,
+  onAnchorDateChange,
   onSlotClick,
   showPast,
 }: {
   projectId: string | undefined;
-  /** The active week (Monday-start). Drives the fetch range + calendar view. */
-  weekStart: Date;
-  onWeekStartChange: (date: Date) => void;
+  /**
+   * The date the calendar is anchored on. Drives the fetch range and the view.
+   * It decides WHICH MONTH renders, so it must be a real date (today), not a
+   * week-start: on 1 Dec 2026 the Monday-start week begins 30 Nov, and a
+   * week-start anchor opened November.
+   */
+  anchorDate: Date;
+  onAnchorDateChange: (date: Date) => void;
   onSlotClick: (date: Date) => void;
   /** Include closed visits (history). Default false - upcoming work only. */
   showPast?: boolean;
@@ -80,7 +85,9 @@ export function SiteVisitCalendar({
   // a month boundary).
   // Anchor = start of the visible month/year, as a number: stable across days
   // within the period (no refetch per day) and not a fresh Date each render.
-  const anchorTime = (view === 'year' ? startOfYear(weekStart) : startOfMonth(weekStart)).getTime();
+  const anchorTime = (
+    view === 'year' ? startOfYear(anchorDate) : startOfMonth(anchorDate)
+  ).getTime();
   const range = useMemo(() => {
     const anchor = new Date(anchorTime);
     const start = view === 'year' ? anchor : subWeeks(anchor, 1);
@@ -201,8 +208,8 @@ export function SiteVisitCalendar({
       isPastView={showPast === true}
       onUpdateEvent={handleUpdateEvent}
       onSlotClick={onSlotClick}
-      selectedDate={weekStart}
-      onSelectedDateChange={onWeekStartChange}
+      selectedDate={anchorDate}
+      onSelectedDateChange={onAnchorDateChange}
     >
       <ClientContainer view={view} onViewChange={setView} />
     </CalendarProvider>

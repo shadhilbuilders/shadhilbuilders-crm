@@ -49,7 +49,16 @@ export function PageHeader({ title, breadcrumb, action, subtitle }: PageHeaderPr
           ...(crumb.href !== undefined ? { href: crumb.href } : {}),
         }))}
       />
-      <div className="mt-2 flex items-center justify-between gap-3 pb-2">
+      {/*
+        T-VISITS-MOBILE (2026-12-01): the title and the action row were forced
+        into one line at every width. With three buttons in the action (Site
+        Visits: Prev / Next / Schedule visit) that collapsed the title to a few
+        pixels at 390px - measured `h1` width 0-14px, i.e. "Site Visits" and
+        "Week of ..." both rendered as "S..." and "W...". Stacking below `sm`
+        is the standard phone pattern and costs nothing on desktop, where the
+        row stays exactly as it was.
+      */}
+      <div className="mt-2 flex flex-col gap-2 pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div className="min-w-0">
           <Heading as="h1" className="truncate">
             {title}
@@ -68,7 +77,9 @@ export function PageHeader({ title, breadcrumb, action, subtitle }: PageHeaderPr
             <p className="text-muted-foreground mt-0.5 line-clamp-2 text-sm">{subtitle}</p>
           ) : null}
         </div>
-        {action !== undefined && action !== null ? <div className="shrink-0">{action}</div> : null}
+        {action !== undefined && action !== null ? (
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{action}</div>
+        ) : null}
       </div>
     </div>
   );

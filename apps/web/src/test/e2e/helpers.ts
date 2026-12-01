@@ -209,3 +209,69 @@ async function signInOnLoginForm(page: Page, email: string, password: string): P
 export async function gotoApp(page: Page, path: string): Promise<void> {
   await page.goto(path, NAV);
 }
+
+/**
+ * The calendar's month heading, e.g. "December 2026".
+ *
+ * Read from the DateNavigator's own label (the span next to the
+ * `calendar-prev` button) rather than the first `MMMM YYYY` in `main`:
+ * a toast or a section heading can match that shape and quietly answer for
+ * the wrong element.
+ */
+export async function visibleMonthLabel(page: Page): Promise<string> {
+  const label = page
+    .locator('[data-qa="calendar-prev"]')
+    .first()
+    .locator('..')
+    .locator('..')
+    .locator('span')
+    .first();
+  const text = (await label.innerText()).trim();
+  return text || '(unknown)';
+}
+
+/** The month heading a given date should produce, formatted in UTC. */
+export function monthLabel(date: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)));
+}
+
+/**
+ * Navigate the calendar until it shows `label`, so a spec asserts on the month
+ * it means to rather than on whatever month the page happened to open on.
+ *
+ * WHY: the visits page used to anchor the calendar on `startOfWeek(today)`,
+ * which renders the PREVIOUS month whenever the current week began last month
+ * (e.g. Tue 1 Dec 2026 -> week starts Mon 30 Nov -> "November 2026"). Specs
+ * that assumed "the seeded visits are in the visible month" then failed for a
+ * whole day after every month rollover, with messages that pointed at the
+ * feature instead of the date. The page is fixed (it anchors on today); this
+ * helper keeps the specs honest regardless.
+ *
+ * Bounded: 24 steps is two years of months, so a wrong label fails fast
+ * instead of spinning.
+ */
+export async function pinVisibleMonth(page: Page, label: string): Promise<void> {
+  for (let step = 0; step < 24; step += 1) {
+    const current = await visibleMonthLabel(page);
+    if (current === label) return;
+
+    // Compare as dates rather than strings: "January 2027" > "December 2026".
+    const parsedCurrent = new Date(`1 ${current} UTC`);
+    const parsedTarget = new Date(`1 ${label} UTC`);
+    const goNext =
+      Number.isNaN(parsedCurrent.getTime()) || parsedCurrent.getTime() < parsedTarget.getTime();
+    await page
+      .locator(`[data-qa="calendar-${goNext ? 'next' : 'prev'}"]`)
+      .first()
+      .click();
+    await page.waitForTimeout(250);
+  }
+  throw new Error(
+    `calendar never reached "${label}" (last: "${await visibleMonthLabel(page)}") - ` +
+      'the month navigation is not wired to the heading',
+  );
+}

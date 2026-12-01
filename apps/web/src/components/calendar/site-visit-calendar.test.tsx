@@ -41,8 +41,8 @@ function render(): string {
   return renderToStaticMarkup(
     <SiteVisitCalendar
       projectId="proj-1"
-      weekStart={new Date('2026-09-16T00:00:00.000Z')}
-      onWeekStartChange={() => undefined}
+      anchorDate={new Date('2026-09-16T00:00:00.000Z')}
+      onAnchorDateChange={() => undefined}
       onSlotClick={() => undefined}
     />,
   );

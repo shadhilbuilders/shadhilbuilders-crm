@@ -18,7 +18,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { gotoApp, login } from './helpers';
+import { gotoApp, login, monthLabel, pinVisibleMonth, visibleMonthLabel } from './helpers';
 
 const VISITS = '/demo/projects/demo-villas/visits';
 
@@ -85,28 +85,15 @@ function futureVisitDate(): { date: string; time: string } {
 function expectedMonthLabel(isoDate: string): string {
   const [year, month] = isoDate.split('-').map(Number);
   // UTC formatting, so the label cannot drift by a day under a negative offset.
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(year!, month! - 1, 1)));
+  return monthLabel(new Date(Date.UTC(year!, month! - 1, 1)));
 }
 
-/** The month the calendar is currently showing (\"September 2026\"). */
-async function visibleMonth(page: Page): Promise<string> {
-  // Read the month label from the calendar's own DateNavigator (the
-  // "MMMM YYYY" heading inside the calendar subtree), not the first
-  // match in main which can be from an unrelated toast/section.
-  const monthLabel = page
-    .locator('[data-qa="calendar-prev"]')
-    .first()
-    .locator('..')
-    .locator('..')
-    .locator('span')
-    .first();
-  const text = (await monthLabel.innerText()).trim();
-  return text || '(unknown)';
-}
+/**
+ * The month the calendar is currently showing - the shared reader in
+ * helpers.ts (`visibleMonthLabel`). It lives there because
+ * visits-show-past-toggle.spec.ts needs the same reading and the same
+ * pinning, and two copies drifted into two different tolerances.
+ */
 
 /**
  * Close the visits THIS spec booked, so repeated runs do not accumulate OPEN rows
@@ -180,7 +167,12 @@ test.describe('creating a visit reflects in the calendar without a refresh', () 
   });
 
   test('a visit dated in a LATER month moves the calendar to it', async ({ page }) => {
-    const monthBefore = await visibleMonth(page);
+    // Start from the month of TODAY, explicitly. "The calendar moved" only
+    // means something as a jump away from the month the operator starts on;
+    // on a boundary day the page could otherwise open on the previous month
+    // and the assertion would pass without the feature working.
+    await pinVisibleMonth(page, monthLabel(new Date()));
+    const monthBefore = await visibleMonthLabel(page);
     expect(monthBefore, 'fixture: calendar should show a month').not.toBe('(unknown)');
 
     await page.locator('[data-qa="schedule-visit-button"]').click();
@@ -219,7 +211,7 @@ test.describe('creating a visit reflects in the calendar without a refresh', () 
     // itself, one layer down (first seen 2026-11-18: the booking date had been
     // moved to a computed one, but this assertion still demanded November and
     // could never pass again).
-    const monthAfter = await visibleMonth(page);
+    const monthAfter = await visibleMonthLabel(page);
     const expectedMonth = expectedMonthLabel(slot.date);
     expect(
       monthAfter,
@@ -251,8 +243,19 @@ test.describe('creating a visit reflects in the calendar without a refresh', () 
           ? { date: ymd(now), time: '23:30' }
           : null;
     test.skip(slot === null, 'no future slot remains in the current month');
+    // Narrowed for TS after the skip above (test.skip does not narrow).
+    const booked = slot as { date: string; time: string };
 
-    const monthBefore = await visibleMonth(page);
+    // The property under test is "a booking that is already in view does not
+    // move the view". That only holds if the slot's month is the visible one,
+    // which is NOT guaranteed at a month boundary (Tue 1 Dec 2026: the page
+    // used to open on November while `tomorrow` was December, and the spec
+    // failed on a calendar that had correctly followed the booking).
+    // Pinning removes the coincidence without weakening the assertion.
+    await pinVisibleMonth(page, expectedMonthLabel(booked.date));
+
+    const monthBefore = await visibleMonthLabel(page);
+    expect(monthBefore).toBe(expectedMonthLabel(booked.date));
 
     await page.locator('[data-qa="schedule-visit-button"]').click();
     const dialog = page.locator('[role="dialog"]').first();
@@ -278,7 +281,7 @@ test.describe('creating a visit reflects in the calendar without a refresh', () 
     await page.waitForTimeout(3500);
 
     // Same month = the view stays put. No gratuitous jump for the common case.
-    expect(await visibleMonth(page)).toBe(monthBefore);
+    expect(await visibleMonthLabel(page)).toBe(monthBefore);
 
     const body = await page.evaluate(
       () => ((document.querySelector('main') ?? document.body) as HTMLElement).innerText,
