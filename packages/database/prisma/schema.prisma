@@ -512,6 +512,19 @@ model Team {
   //          who then reassigns to a specific telecaller. Manager owns until
   //          handoff (LeadOwnerType.MANAGER).
   autoAssignLeads   Boolean   @default(false)
+  // T-TEAM-LEADS-CLOSED (2026-12-04, owner): is this team a destination for
+  // leads at all?
+  //
+  //   true  = normal. Leads can be created into it, reassigned into it, and
+  //           auto-assign may route to its members (subject to the flags above).
+  //   false = CLOSED. No lead is assigned to this team by any path - not by an
+  //           admin naming it, not by the round-robin, not by auto-assign, and
+  //           not by its own manager. The team keeps existing for visits, staff
+  //           and reporting; it just stops receiving work.
+  //
+  // Existing leads are NOT moved when the flag flips off: closing a team is a
+  // routing decision, not a migration. Whoever already holds a lead keeps it.
+  acceptsLeads      Boolean   @default(true)
   createdAt         DateTime  @default(now())
   // T-TEAM-CRUD (2026-09-13): NULL = active; set = soft-deleted (hidden
   // from the org-Teams pages). Mirrors Project.deletedAt exactly - avoids

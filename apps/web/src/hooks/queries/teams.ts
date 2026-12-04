@@ -17,6 +17,9 @@ export type TeamListItem = {
   managerName: string | null;
   // T-AUTOASSIGN (2026-09-17): admin toggle for the auto-assign lead routing.
   autoAssignLeads?: boolean;
+  // T-TEAM-LEADS-CLOSED (2026-12-04): the team-level off switch. false = no
+  // lead is assigned to this team by any path. Absent means on.
+  acceptsLeads?: boolean;
   // T-REPORTS-TO-OWNER (2026-10-06): the org OWNER's display name - this
   // team's manager reports to the OWNER (fixed, never assignable).
   ownerName?: string | null;
@@ -52,6 +55,8 @@ export type TeamDetail = {
   // T-AUTOASSIGN (2026-09-17): routing flag carried through so the edit-team
   // switch reflects reality.
   autoAssignLeads?: boolean;
+  // T-TEAM-LEADS-CLOSED (2026-12-04): see TeamListItem.
+  acceptsLeads?: boolean;
   // T-REPORTS-TO-OWNER (2026-10-06): the org OWNER identity - this team's
   // manager reports to the OWNER (fixed, never assignable).
   owner: { id: string; name: string; email: string } | null;
@@ -92,6 +97,9 @@ export type CreateTeamInput = {
   // T-AUTOASSIGN (2026-09-17): auto-assign new leads to the least-loaded
   // telecaller across project teams. Optional; server defaults false.
   autoAssignLeads?: boolean;
+  // T-TEAM-LEADS-CLOSED (2026-12-04): false closes the team to lead
+  // assignment. Omitted on a PATCH keeps the current value.
+  acceptsLeads?: boolean;
 };
 
 export type UpdateTeamInput = Partial<CreateTeamInput>;

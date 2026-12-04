@@ -34,6 +34,9 @@ export const TeamListItemSchema = z.object({
   // T-AUTOASSIGN (2026-09-17): how this team routes NEW leads. Surfaced on the
   // list item so the admin roster/edit UI can toggle it.
   autoAssignLeads: z.boolean().optional(),
+  // T-TEAM-LEADS-CLOSED (2026-12-04): the team-level off switch, surfaced so
+  // the Teams page can show and flip it. false = this team receives no leads.
+  acceptsLeads: z.boolean().optional(),
   // T-REPORTS-TO-OWNER (2026-10-06): the org OWNER's display name - a
   // MANAGER always reports to the OWNER (fixed, never assignable), so
   // "who does this team's manager report to" is the same answer for every
@@ -81,6 +84,9 @@ export const TeamDetailSchema = z.object({
   // T-AUTOASSIGN (2026-09-17): carried so the edit-team dialog's auto-assign
   // switch reflects the team's actual setting (was silently false before).
   autoAssignLeads: z.boolean().optional(),
+  // T-TEAM-LEADS-CLOSED (2026-12-04): true unless the team was switched off as
+  // a lead destination.
+  acceptsLeads: z.boolean().optional(),
   // T-REPORTS-TO-OWNER (2026-10-06): the org OWNER identity - this team's
   // manager reports to the OWNER (fixed, never assignable). Null only when
   // the org somehow has no OWNER row.
@@ -126,6 +132,11 @@ export const CreateTeamDtoSchema = z.object({
   // teams (openLeads/weight). When false/omitted, new leads land owned by the
   // team's manager (manager owns until handoff). Default false.
   autoAssignLeads: z.boolean().optional(),
+  // T-TEAM-LEADS-CLOSED (2026-12-04): the team-level off switch. False = this
+  // team receives NO leads from any path (explicit pick, round-robin, auto-
+  // assign, or its own manager). Omitted = keep the current value; new teams
+  // default to true.
+  acceptsLeads: z.boolean().optional(),
 });
 export type CreateTeamDto = z.infer<typeof CreateTeamDtoSchema>;
 

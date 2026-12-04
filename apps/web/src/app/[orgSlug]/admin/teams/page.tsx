@@ -26,7 +26,9 @@ import {
   DropdownMenuTrigger,
   Heading,
   Loading,
+  Switch,
   TypographyP,
+  toast,
 } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import {
@@ -41,7 +43,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { useTeams, type TeamListItem } from '@/hooks/queries/teams';
+import { useTeams, useUpdateTeam, type TeamListItem } from '@/hooks/queries/teams';
 import { isAdminLike, useSessionUser } from '@/lib/session';
 import { orgHref } from '@/lib/nav';
 import { useOrgSlug } from '@/lib/tenant-context';
@@ -62,6 +64,7 @@ export default function TeamsPage() {
   const { user, isPending: sessionPending } = useSessionUser();
   const orgSlug = useOrgSlug();
   const teams = useTeams();
+  const updateTeam = useUpdateTeam();
   const [mounted, setMounted] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -137,6 +140,24 @@ export default function TeamsPage() {
           onReassign={setReassignTarget}
           onWeight={setWeightTarget}
           onAddMembers={setAddMembersTarget}
+          // T-TEAM-LEADS-CLOSED (2026-12-04): the off switch. A team that is
+          // switched off receives no leads from any path - not from the queue,
+          // not from auto-assign, not from its own manager. The switch shows the
+          // SERVER's value, so a failed PATCH leaves it where it was.
+          onToggleLeads={(team, next) => {
+            updateTeam.mutate(
+              { id: team.id, acceptsLeads: next },
+              {
+                onSuccess: () =>
+                  toast.success(
+                    next ? `${team.name} now takes leads` : `${team.name} no longer takes leads`,
+                  ),
+                onError: (error: unknown) =>
+                  toast.error(error instanceof Error ? error.message : 'Could not save the switch'),
+              },
+            );
+          }}
+          leadsSwitchBusyTeamId={updateTeam.isPending ? (updateTeam.variables?.id ?? null) : null}
         />
       )}
 
@@ -247,6 +268,8 @@ function TeamsTable({
   onReassign,
   onWeight,
   onAddMembers,
+  onToggleLeads,
+  leadsSwitchBusyTeamId,
 }: {
   teams: TeamListItem[];
   orgSlug: string | null;
@@ -255,6 +278,8 @@ function TeamsTable({
   onReassign: (team: TeamListItem) => void;
   onWeight: (team: TeamListItem) => void;
   onAddMembers: (team: TeamListItem) => void;
+  onToggleLeads: (team: TeamListItem, next: boolean) => void;
+  leadsSwitchBusyTeamId: string | null;
 }) {
   const router = useRouter();
 
@@ -284,6 +309,35 @@ function TeamsTable({
           </div>
         ),
         enableSorting: true,
+      },
+      {
+        // T-TEAM-LEADS-CLOSED (2026-12-04, owner): the team-level on/off switch
+        // for lead assignment. Off = this team is not a destination: nothing
+        // routes work here, and the server refuses an explicit attempt too, so
+        // the switch is not merely advisory. Existing leads stay where they are -
+        // closing a team is a routing decision, not a migration.
+        id: 'acceptsLeads',
+        header: 'Takes leads',
+        cell: ({ row }) => {
+          const takesLeads = row.original.acceptsLeads !== false;
+          return (
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={takesLeads}
+                disabled={leadsSwitchBusyTeamId === row.original.id}
+                onCheckedChange={(checked) => onToggleLeads(row.original, !!checked)}
+                aria-label={`Assign leads to ${row.original.name}`}
+                data-qa={`team-accepts-leads-${row.original.id}`}
+              />
+              <span
+                className={`text-xs ${takesLeads ? 'text-muted-foreground' : 'text-foreground font-medium'}`}
+              >
+                {takesLeads ? 'On' : 'Off'}
+              </span>
+            </div>
+          );
+        },
+        enableSorting: false,
       },
       {
         accessorKey: 'managerName',

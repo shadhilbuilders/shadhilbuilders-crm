@@ -333,6 +333,8 @@ describe('TeamsService.getTeam', () => {
       id: 'team-construction',
       name: "Manager (placeholder)'s Team",
       autoAssignLeads: false,
+      // T-TEAM-LEADS-CLOSED (2026-12-04): defaults on.
+      acceptsLeads: true,
       manager: { id: 'mgr-1', name: 'Maya Rao', email: 'maya@x' },
       // T-REPORTS-TO-OWNER (2026-10-06): this team's manager reports to
       // the org OWNER - fixed, resolved via findOrgOwner().

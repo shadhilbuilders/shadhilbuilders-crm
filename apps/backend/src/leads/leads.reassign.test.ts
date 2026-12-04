@@ -687,4 +687,35 @@ describe.skipIf(!HAS_DB)('T-G1 LeadsService.reassign', () => {
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('refuses a reassign into a team that is switched off for leads', async () => {
+    // T-TEAM-LEADS-CLOSED (2026-12-04): the switch is a property of the TEAM, so
+    // it holds however the move was asked for - including an admin naming a user
+    // who happens to sit on a closed team. Without this the switch is advisory:
+    // the queue stops offering the team, and reassign walks around it.
+    await adminSeed(async (db) =>
+      db.team.update({ where: { id: TEAM_B_ID }, data: { acceptsLeads: false } }),
+    );
+    try {
+      const leads = makeLeadsService();
+      await expect(
+        leads.reassign(actorFor({ sub: ADMIN_ID, role: 'ADMIN' }), {
+          leadId: LEAD_ID,
+          targetUserId: TC_B_ID,
+          reason: 'Test: closed team',
+        }),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining('switched off for lead assignment'),
+      });
+      // Nothing moved: the lead keeps the owner it had.
+      const row = await adminSeed(async (db) =>
+        db.lead.findUnique({ where: { id: LEAD_ID }, select: { ownerId: true, teamId: true } }),
+      );
+      expect(row?.ownerId).not.toBe(TC_B_ID);
+    } finally {
+      await adminSeed(async (db) =>
+        db.team.update({ where: { id: TEAM_B_ID }, data: { acceptsLeads: true } }),
+      );
+    }
+  });
 });

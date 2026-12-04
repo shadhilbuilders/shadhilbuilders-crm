@@ -98,6 +98,7 @@ export class TeamsService {
           name: true,
           defaultAssigneeId: true,
           autoAssignLeads: true,
+          acceptsLeads: true,
           managerId: true,
           manager: { select: { name: true } },
         },
@@ -126,6 +127,8 @@ export class TeamsService {
         managerId: r.managerId,
         managerName: r.manager?.name ?? null,
         autoAssignLeads: r.autoAssignLeads,
+        // T-TEAM-LEADS-CLOSED (2026-12-04): the Teams page switch reads this.
+        acceptsLeads: r.acceptsLeads,
         ownerName: owner?.name ?? null,
       }));
     });
@@ -221,6 +224,8 @@ export class TeamsService {
         // edit-team dialog can render the correct switch state (it was
         // always defaulting to false before).
         autoAssignLeads: team.autoAssignLeads ?? false,
+        // T-TEAM-LEADS-CLOSED (2026-12-04): the edit dialog shows the switch.
+        acceptsLeads: team.acceptsLeads ?? true,
         manager: team.manager
           ? {
               id: team.manager.id,
@@ -267,6 +272,9 @@ export class TeamsService {
           organizationId: actor.organizationId,
           // T-AUTOASSIGN (2026-09-17): default false when omitted.
           autoAssignLeads: dto.autoAssignLeads ?? false,
+          // T-TEAM-LEADS-CLOSED (2026-12-04): a new team takes leads unless
+          // the caller says otherwise.
+          acceptsLeads: dto.acceptsLeads ?? true,
         },
       });
       await tx.auditLog.create({
@@ -312,6 +320,8 @@ export class TeamsService {
           // boolean means a PATCH that omits it doesn't reset the team to
           // false.)
           ...(dto.autoAssignLeads !== undefined ? { autoAssignLeads: dto.autoAssignLeads } : {}),
+          // T-TEAM-LEADS-CLOSED (2026-12-04): the off switch. Omitted keeps it.
+          ...(dto.acceptsLeads !== undefined ? { acceptsLeads: dto.acceptsLeads } : {}),
         },
       });
       await tx.auditLog.create({
@@ -621,6 +631,7 @@ export class TeamsService {
       name: string;
       defaultAssigneeId: string | null;
       autoAssignLeads: boolean | null;
+      acceptsLeads: boolean | null;
       managerId: string | null;
     },
     managerName: string | null,
@@ -634,6 +645,7 @@ export class TeamsService {
       managerId: team.managerId,
       managerName,
       autoAssignLeads: team.autoAssignLeads ?? false,
+      acceptsLeads: team.acceptsLeads ?? true,
     };
   }
 }

@@ -13,17 +13,21 @@
 // createRoot + act (runs effects) - the same pattern as users/page.test.tsx.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
   useSessionUser: vi.fn(),
   useTeams: vi.fn(),
+  // T-TEAM-LEADS-CLOSED (2026-12-04): the page now also toggles a team's lead
+  // switch, so the hook mock must expose the mutation.
+  useUpdateTeam: vi.fn(),
 }));
 
 vi.mock('@/hooks/queries/teams', () => ({
   useTeams: mocks.useTeams,
+  useUpdateTeam: mocks.useUpdateTeam,
 }));
 
 vi.mock('@/lib/session', () => ({
@@ -71,6 +75,16 @@ afterEach(async () => {
 });
 
 describe('TeamsPage - org teams list', () => {
+  beforeEach(() => {
+    // The lead switch's mutation: idle by default, so `isPending`/`variables`
+    // are undefined and no row is disabled.
+    mocks.useUpdateTeam.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      variables: undefined,
+    });
+  });
+
   it('session pending renders <Skeleton>', async () => {
     mocks.useSessionUser.mockReturnValue({
       user: null,
@@ -110,6 +124,53 @@ describe('TeamsPage - org teams list', () => {
     const html = container?.innerHTML ?? '';
     expect(html).toContain('Deleting a team with members or an active manager is blocked');
     expect(html).toContain('data-slot="skeleton"');
+  });
+
+  it("shows each team's lead switch in the state the server sent", async () => {
+    // T-TEAM-LEADS-CLOSED (2026-12-04): the switch is not decoration - a closed
+    // team must be visibly off, or an admin cannot tell why leads stopped
+    // arriving. It reads the SERVER's value (acceptsLeads), never local state, so
+    // a failed PATCH leaves the row showing the truth.
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', role: 'ADMIN', name: 'Admin', email: 'a@x' },
+      isPending: false,
+      error: null,
+    });
+    mocks.useTeams.mockReturnValue({
+      data: [
+        {
+          id: 't-on',
+          name: 'Takes Work',
+          defaultAssigneeId: null,
+          memberCount: 2,
+          managerId: null,
+          managerName: null,
+          autoAssignLeads: true,
+          acceptsLeads: true,
+          ownerName: 'Deepak Owner',
+        },
+        {
+          id: 't-off',
+          name: 'Closed Desk',
+          defaultAssigneeId: null,
+          memberCount: 0,
+          managerId: null,
+          managerName: null,
+          autoAssignLeads: false,
+          acceptsLeads: false,
+          ownerName: 'Deepak Owner',
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    await mount();
+    const on = container?.querySelector('[data-qa="team-accepts-leads-t-on"]');
+    const off = container?.querySelector('[data-qa="team-accepts-leads-t-off"]');
+    expect(on?.getAttribute('aria-checked')).toBe('true');
+    expect(off?.getAttribute('aria-checked')).toBe('false');
+    expect(on?.getAttribute('aria-label')).toBe('Assign leads to Takes Work');
   });
 
   it('renders team rows (name, manager, member count)', async () => {

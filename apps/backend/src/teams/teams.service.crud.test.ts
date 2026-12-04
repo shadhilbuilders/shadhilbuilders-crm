@@ -205,7 +205,13 @@ describe('TeamsService.create', () => {
     const result = await svc.create(adminActor, { name: 'New Team', managerId: 'mgr-9' });
     expect(result.managerId).toBe('mgr-9');
     expect(tx.team.create).toHaveBeenCalledWith({
-      data: { name: 'New Team', managerId: 'mgr-9', organizationId: ORG, autoAssignLeads: false },
+      data: {
+        name: 'New Team',
+        managerId: 'mgr-9',
+        organizationId: ORG,
+        autoAssignLeads: false,
+        acceptsLeads: true,
+      },
     });
   });
 
@@ -226,7 +232,13 @@ describe('TeamsService.create', () => {
       memberCount: 0,
     });
     expect(tx.team.create).toHaveBeenCalledWith({
-      data: { name: 'New Team', managerId: 'mgr-9', organizationId: ORG, autoAssignLeads: false },
+      data: {
+        name: 'New Team',
+        managerId: 'mgr-9',
+        organizationId: ORG,
+        autoAssignLeads: false,
+        acceptsLeads: true,
+      },
     });
     expect(tx.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -241,7 +253,13 @@ describe('TeamsService.create', () => {
     const result = await svc.create(adminActor, { name: 'Unled Team' });
     expect(result.managerId).toBeNull();
     expect(tx.team.create).toHaveBeenCalledWith({
-      data: { name: 'Unled Team', managerId: null, organizationId: ORG, autoAssignLeads: false },
+      data: {
+        name: 'Unled Team',
+        managerId: null,
+        organizationId: ORG,
+        autoAssignLeads: false,
+        acceptsLeads: true,
+      },
     });
   });
 });
@@ -270,6 +288,26 @@ describe('TeamsService.update', () => {
     await expect(svc.update(adminActor, 'team-deleted', { name: 'Renamed' })).rejects.toMatchObject(
       { name: 'NotFoundException' },
     );
+  });
+
+  it('persists the acceptsLeads switch and leaves it alone when omitted', async () => {
+    // T-TEAM-LEADS-CLOSED (2026-12-04). Two halves, both load-bearing:
+    //   - an explicit false is written (the Teams page switch), and
+    //   - a PATCH that does not mention the field does NOT reset it, or renaming
+    //     a team would silently switch lead assignment back on.
+    const tx = makeTx({
+      teams: { 'team-1': { id: 'team-1', name: 'Team 1', managerId: null, deletedAt: null } },
+    });
+    const svc = new TeamsService({ $client: {} } as never);
+
+    await svc.update(adminActor, 'team-1', { acceptsLeads: false });
+    expect(tx.team.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ acceptsLeads: false }) }),
+    );
+
+    await svc.update(adminActor, 'team-1', { name: 'Renamed' });
+    const payload = tx.team.update.mock.calls.at(-1)?.[0] as { data: Record<string, unknown> };
+    expect(payload.data).not.toHaveProperty('acceptsLeads');
   });
 
   it('T-TEAM-AUTHORITATIVE: allows reassigning to a managerId that already leads a DIFFERENT team', async () => {

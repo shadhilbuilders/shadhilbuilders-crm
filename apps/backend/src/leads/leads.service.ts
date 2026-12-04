@@ -908,7 +908,14 @@ export class LeadsService {
     let teamId: string | null = null;
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       const memberships = await client.teamMember.findMany({
-        where: { userId: actor.sub, organizationId: actor.organizationId },
+        where: {
+          userId: actor.sub,
+          organizationId: actor.organizationId,
+          // T-TEAM-LEADS-CLOSED (2026-12-04): a switched-off team is not a
+          // destination, so it is not a default either. Filtering here keeps
+          // `memberTeamIds[0]` from silently picking a closed team.
+          team: { acceptsLeads: true },
+        },
         orderBy: [{ assignedAt: 'desc' }, { teamId: 'asc' }],
         select: { teamId: true },
       });
@@ -946,7 +953,10 @@ export class LeadsService {
         teamId = dto.teamId;
       } else {
         const team = await client.team.findFirst({
-          where: { id: { in: managedTeamIds } },
+          // Default to the oldest team they lead that still takes leads; a
+          // closed team only lands here through `managedTeamIds[0]` when every
+          // team they lead is closed, and the guard below then refuses.
+          where: { id: { in: managedTeamIds }, acceptsLeads: true },
           orderBy: { createdAt: 'asc' },
           select: { id: true },
         });
@@ -977,10 +987,17 @@ export class LeadsService {
       // can be assigned to any team").
       const chosen = await client.team.findUnique({
         where: { id: dto.teamId },
-        select: { id: true },
+        select: { id: true, name: true, acceptsLeads: true },
       });
       if (chosen === null) {
         throw new BadRequestException(`Team ${dto.teamId} not found`);
+      }
+      // T-TEAM-LEADS-CLOSED (2026-12-04): the team-level switch means exactly
+      // what it says - nobody assigns a lead here, including an admin.
+      if (chosen.acceptsLeads === false) {
+        throw new BadRequestException(
+          `${chosen.name} is switched off for lead assignment. Turn it back on from Teams, or pick another team.`,
+        );
       }
       teamId = chosen.id;
     }
@@ -992,11 +1009,15 @@ export class LeadsService {
       // lead; the manager-assignment engine then routes the owner within
       // that team. Mirrors pickDefaultProject() (oldest-first default).
       const defaultTeam = await client.team.findFirst({
+        // Only a team that accepts leads can be the default destination.
+        where: { acceptsLeads: true },
         orderBy: { createdAt: 'asc' },
         select: { id: true },
       });
       if (defaultTeam === null) {
-        throw new BadRequestException('No team exists - create a team before creating leads');
+        throw new BadRequestException(
+          'No team accepts leads - switch a team on (or create one) before creating leads',
+        );
       }
       teamId = defaultTeam.id;
     }
@@ -1543,6 +1564,23 @@ export class LeadsService {
         throw new BadRequestException(
           `Target user's role ${target.role} cannot own a lead in state ${existing.state}`,
         );
+      }
+
+      // 4b. T-TEAM-LEADS-CLOSED (2026-12-04): the target's team must accept
+      //     leads. The switch is a property of the TEAM, so it applies however
+      //     the reassign was asked for - an admin naming the user, a manager
+      //     moving within their own team, anything. Without this a closed team
+      //     keeps receiving work through the back door, one lead at a time.
+      if (targetTeamId !== null) {
+        const targetTeam = await tx.team.findUnique({
+          where: { id: targetTeamId },
+          select: { name: true, acceptsLeads: true },
+        });
+        if (targetTeam !== null && targetTeam.acceptsLeads === false) {
+          throw new BadRequestException(
+            `${targetTeam.name} is switched off for lead assignment - turn it on from Teams first.`,
+          );
+        }
       }
 
       // 5. Same-owner reassign is a no-op; return the current row.
@@ -2534,7 +2572,7 @@ export class LeadsService {
       select: {
         teamId: true,
         lastAssignedAt: true,
-        team: { select: { autoAssignLeads: true, managerId: true } },
+        team: { select: { autoAssignLeads: true, managerId: true, acceptsLeads: true } },
       },
     });
     if (projectTeams.length === 0) return creatingTeamManager('creating-team-fallback');
@@ -2545,10 +2583,18 @@ export class LeadsService {
       projectTeams.map((t) => t.team.managerId),
     );
 
+    // T-TEAM-LEADS-CLOSED (2026-12-04): members of a switched-off team are not
+    // candidates. Filtering at the pool, not at the pick, keeps the engine pure
+    // and means the "nobody eligible" branch below still fires correctly - so a
+    // project whose only open team is closed falls back to the creating team's
+    // manager instead of quietly feeding the closed team's telecallers.
     const members = await client.teamMember.findMany({
       where: {
-        teamId: { in: projectTeams.map((t) => t.teamId) },
+        teamId: {
+          in: projectTeams.filter((t) => t.team.acceptsLeads !== false).map((t) => t.teamId),
+        },
         organizationId: actor.organizationId,
+        team: { acceptsLeads: true },
       },
       select: { userId: true, teamId: true, weight: true, maxOpenLeads: true },
     });
@@ -2677,7 +2723,7 @@ export class LeadsService {
       select: {
         teamId: true,
         lastAssignedAt: true,
-        team: { select: { autoAssignLeads: true, managerId: true } },
+        team: { select: { autoAssignLeads: true, managerId: true, acceptsLeads: true } },
       },
     });
     if (projectTeams.length === 0) return null;
@@ -2687,6 +2733,10 @@ export class LeadsService {
       projectTeams.map((t) => t.team.managerId),
     );
     for (const pt of orderTeamsForRotation(projectTeams)) {
+      // T-TEAM-LEADS-CLOSED (2026-12-04): a switched-off team is not a
+      // destination, so the round-robin skips it entirely - including the
+      // "land on the manager" path below.
+      if (pt.team.acceptsLeads === false) continue;
       if (pt.team.autoAssignLeads === true) return pt.teamId;
       if (pt.team.managerId !== null && validManagers.has(pt.team.managerId)) {
         await this.advanceTeamCursor(client, projectId, pt.teamId);
