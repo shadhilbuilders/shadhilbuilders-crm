@@ -18,12 +18,19 @@ export function computeFittedHeight(args: {
   viewportHeight: number;
   /** Space to leave at the bottom. */
   gap: number;
-  /** Never go below this, whatever the arithmetic says. */
+  /** Absolute floor in px, whatever the arithmetic says. */
   minHeight?: number;
+  /**
+   * Viewport-relative floor, 0-1. The chat panel is the reason you open this
+   * page, so it must not be squeezed into a slot just because the header above
+   * it is tall. The floor is the larger of this fraction and `minHeight`.
+   */
+  minViewportFraction?: number;
 }): number {
-  const { top, viewportHeight, gap, minHeight = 0 } = args;
+  const { top, viewportHeight, gap, minHeight = 0, minViewportFraction = 0 } = args;
   const available = Math.floor(viewportHeight - top - gap);
-  return Math.max(minHeight, available);
+  const floor = Math.max(minHeight, Math.round(viewportHeight * minViewportFraction));
+  return Math.max(floor, available);
 }
 
 /**
@@ -43,9 +50,9 @@ export function computeFittedHeight(args: {
  */
 export function useFitViewportHeight(
   ref: RefObject<HTMLElement | null>,
-  options: { gap?: number; minHeight?: number } = {},
+  options: { gap?: number; minHeight?: number; minViewportFraction?: number } = {},
 ): void {
-  const { gap = 16, minHeight = 0 } = options;
+  const { gap = 16, minHeight = 0, minViewportFraction = 0 } = options;
 
   useEffect(() => {
     const el = ref.current;
@@ -69,6 +76,7 @@ export function useFitViewportHeight(
         viewportHeight: window.innerHeight,
         gap,
         minHeight,
+        minViewportFraction,
       });
       // Writing an unchanged height every scroll frame is what turns a cheap
       // handler into jank: the browser then re-runs layout for nothing.
@@ -102,5 +110,5 @@ export function useFitViewportHeight(
       if (frame !== 0) window.cancelAnimationFrame(frame);
       el.style.height = '';
     };
-  }, [ref, gap, minHeight]);
+  }, [ref, gap, minHeight, minViewportFraction]);
 }

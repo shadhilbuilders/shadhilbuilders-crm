@@ -27,6 +27,44 @@ describe('computeFittedHeight', () => {
   it('floors the result so a fractional top cannot produce a fraction of a pixel', () => {
     expect(computeFittedHeight({ top: 210.4, viewportHeight: 900, gap: 16 })).toBe(673);
   });
+
+  it('never goes below a fraction of the viewport, even when the header is tall', () => {
+    // 900px window, panel starts at 430px: only 454px of room. The 55% floor is
+    // 495, so the panel takes 495 and the page scrolls - the chat is not
+    // squeezed into the leftover space (owner, 2026-12-04).
+    expect(
+      computeFittedHeight({
+        top: 430,
+        viewportHeight: 900,
+        gap: 16,
+        minHeight: 320,
+        minViewportFraction: 0.55,
+      }),
+    ).toBe(495);
+  });
+
+  it('takes the larger of the px floor and the viewport floor', () => {
+    // Squat window where 320px beats 55% of 500px (275).
+    expect(
+      computeFittedHeight({
+        top: 400,
+        viewportHeight: 500,
+        gap: 16,
+        minHeight: 320,
+        minViewportFraction: 0.55,
+      }),
+    ).toBe(320);
+    // Tall window where 55% of 1200px (660) beats 320.
+    expect(
+      computeFittedHeight({
+        top: 900,
+        viewportHeight: 1200,
+        gap: 16,
+        minHeight: 320,
+        minViewportFraction: 0.55,
+      }),
+    ).toBe(660);
+  });
 });
 
 describe('useFitViewportHeight', () => {
