@@ -88,10 +88,9 @@ export function TeamFormBody({
   });
 
   function onSubmit(values: TeamFormValues) {
-    const managerId =
-      values.managerId === undefined || (values.managerId as unknown) === NO_MANAGER
-        ? null
-        : values.managerId;
+    // Combobox display uses NO_MANAGER; the field itself stores null when
+    // cleared so CreateTeamDtoSchema's z.cuid2().nullable() accepts it.
+    const managerId = values.managerId ?? null;
     const autoAssignLeads = values.autoAssignLeads ?? false;
     if (mode === 'create') {
       createTeam.mutate(
@@ -141,8 +140,12 @@ export function TeamFormBody({
       label: 'Manager',
       render: ({ field }) => (
         <Combobox
-          value={(field.value as string | undefined) ?? NO_MANAGER}
-          onValueChange={(v) => field.onChange(v ?? NO_MANAGER)}
+          value={(field.value as string | null | undefined) ?? NO_MANAGER}
+          onValueChange={(v) =>
+            // Keep the sentinel out of RHF: '__none__' is not a cuid2 and
+            // would fail CreateTeamDtoSchema before onSubmit can map it.
+            field.onChange(v === NO_MANAGER || v == null || v === '' ? null : v)
+          }
           options={managerOptions}
           placeholder="Search managers..."
           loadingMessage="Loading managers..."
