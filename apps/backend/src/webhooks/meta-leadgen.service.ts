@@ -245,6 +245,18 @@ export type LeadgenOutcome =
   | { status: 'ignored'; reason: string };
 
 function errorMessage(error: unknown): string {
+  // Nest's HttpException.message is the generic "Bad Request Exception"; the
+  // reason a human needs (e.g. PublicLeadsService's "No project for this lead"
+  // or "Please enter a valid phone number") lives in getResponse().
+  if (error instanceof HttpException) {
+    const response = error.getResponse();
+    if (typeof response === 'string') return response;
+    if (response !== null && typeof response === 'object') {
+      const message = (response as { message?: unknown }).message;
+      if (Array.isArray(message)) return message.join('; ');
+      if (typeof message === 'string' && message.length > 0) return message;
+    }
+  }
   return error instanceof Error ? error.message : String(error);
 }
 

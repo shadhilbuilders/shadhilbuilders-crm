@@ -220,6 +220,9 @@ describe('MetaLeadgenService.handle', () => {
     const svc = new MetaLeadgenService(service, store, fetcher);
     const outcome = await svc.handle({ leadgen_id: 'lg_5' });
     expect(outcome.status).toBe('rejected');
+    // The reason carries Nest's real 400 message, not the generic
+    // "Bad Request Exception", so the failure is diagnosable from logs.
+    expect(outcome).toMatchObject({ reason: 'Please enter a valid phone number' });
     expect(store.errors.at(-1)?.retryable).toBe(false);
   });
 
