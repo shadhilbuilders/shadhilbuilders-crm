@@ -157,6 +157,15 @@ export class DashboardService {
       // "Today" is defined in ONE place (@shadhil/api-types `startOfToday`),
       // not re-derived here - T-STATUS-ONE-TRUTH (2026-09-28).
       const todayStart = startOfToday(now);
+      // 2026-12-04: the dashboard page passes the window its visit LIST used, so
+      // the "Visits today" card cannot answer a different question from the list
+      // under it. The server day is only the fallback for callers that do not
+      // send one (the container runs UTC; the operators run IST, so the two days
+      // are 5.5 hours apart).
+      const visitsWindow =
+        query.visitsFrom !== undefined && query.visitsTo !== undefined
+          ? { from: new Date(query.visitsFrom), to: new Date(query.visitsTo) }
+          : { from: todayStart, to: new Date(todayStart.getTime() + 24 * 60 * 60 * 1000) };
       const weekStart = startOfWeek(now);
       const weekEnd = new Date(weekStart);
       weekEnd.setDate(weekEnd.getDate() + 7);
@@ -278,8 +287,8 @@ export class DashboardService {
             // Withdrawn / replaced rows are not visits that happen today.
             status: { notIn: [...NON_ATTENDABLE_VISIT_STATUSES] },
             scheduledFor: {
-              gte: todayStart,
-              lt: new Date(todayStart.getTime() + 24 * 60 * 60 * 1000),
+              gte: visitsWindow.from,
+              lt: visitsWindow.to,
             },
           },
           _count: { _all: true },

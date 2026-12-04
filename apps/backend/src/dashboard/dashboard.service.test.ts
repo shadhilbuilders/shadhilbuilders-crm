@@ -430,4 +430,46 @@ describe('DashboardService.getStats - visits today split', () => {
     // A withdrawn visit is not work that happens today, so it is in neither.
     expect(stats.kpis.visitsToday).toBe(2);
   });
+
+  it("buckets today's visits in the WINDOW the caller sent, not the server day", async () => {
+    // 2026-12-04 (owner's report): the "Visits today" card counted the server's
+    // UTC day while the list under it used the browser's day. In IST the two are
+    // 5.5 hours apart, so for a third of every day the card and the list counted
+    // different visits. The page now sends the window it queried the list with.
+    const tx = makeTx({});
+    const groupBy = vi.fn(async (_args: unknown) => [{ status: 'SCHEDULED', _count: { _all: 4 } }]);
+    tx.siteVisit.groupBy = groupBy;
+    txCapture.current = tx;
+    const svc = new DashboardService({ $client: {} } as never);
+
+    const from = '2026-12-04T18:30:00.000Z';
+    const to = '2026-12-05T18:30:00.000Z';
+    const stats = await svc.getStats(adminActor, { visitsFrom: from, visitsTo: to });
+
+    expect(stats.kpis.visitsTodayOpen).toBe(4);
+    const where = (
+      groupBy.mock.calls[0]?.[0] as { where: { scheduledFor: { gte: Date; lt: Date } } }
+    ).where;
+    expect(where.scheduledFor.gte.toISOString()).toBe(from);
+    expect(where.scheduledFor.lt.toISOString()).toBe(to);
+  });
+
+  it('falls back to the server day when the caller sends no window', async () => {
+    // Half a window is not a window: without both instants the old behaviour
+    // stands, so a caller that was never updated keeps working.
+    const tx = makeTx({});
+    const groupBy = vi.fn(async (_args: unknown) => [{ status: 'SCHEDULED', _count: { _all: 1 } }]);
+    tx.siteVisit.groupBy = groupBy;
+    txCapture.current = tx;
+    const svc = new DashboardService({ $client: {} } as never);
+
+    await svc.getStats(adminActor, { visitsFrom: '2026-12-04T18:30:00.000Z' });
+
+    const where = (
+      groupBy.mock.calls[0]?.[0] as { where: { scheduledFor: { gte: Date; lt: Date } } }
+    ).where;
+    const spanHours =
+      (where.scheduledFor.lt.getTime() - where.scheduledFor.gte.getTime()) / 3_600_000;
+    expect(spanHours).toBe(24);
+  });
 });

@@ -264,6 +264,31 @@ describe('Work dashboard - one page, every action in place', () => {
     expect(container?.querySelector('[data-qa="queue-row-toggle"]')).not.toBeNull();
   });
 
+  it('makes the queue row a link to that lead, without turning the actions into links', async () => {
+    // 2026-12-04 (owner): clicking the queue item opens the lead's page. Both
+    // halves matter and they pull against each other: the row must navigate,
+    // and "Called" / "Wants a visit" / "Open" must keep doing exactly what they
+    // did. A naive row-level onClick would have swallowed those taps.
+    LEADS.current = [lead({ id: 'l-link', name: 'Asha Rao' })];
+    await mount();
+
+    const link = container?.querySelector(
+      '[data-qa="queue-row-lead-link"]',
+    ) as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toContain('/leads/l-link');
+    expect(link?.textContent).toBe('Asha Rao');
+
+    // The actions are still BUTTONS, outside the anchor - so a tap on "Called"
+    // runs the transition rather than navigating.
+    const called = container?.querySelector('[data-qa="queue-move-contacted"]');
+    const toggle = container?.querySelector('[data-qa="queue-row-toggle"]');
+    expect(called?.tagName).toBe('BUTTON');
+    expect(toggle?.tagName).toBe('BUTTON');
+    expect(link?.contains(called ?? null)).toBe(false);
+    expect(link?.contains(toggle ?? null)).toBe(false);
+  });
+
   it('does NOT offer a telecaller the "visited" action the server refuses', async () => {
     // Only the assigned SALES_EXEC (or manager/admin) records a visit. The page
     // must not OFFER what the API will 403.

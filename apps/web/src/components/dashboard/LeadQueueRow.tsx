@@ -16,6 +16,23 @@
 // date-time + assignee form genuinely needs a dialog, and an inline form inside
 // a queue row is worse for a novice.
 //
+// 2026-12-04 (owner): the ROW IS NOW A LINK TO THE LEAD, while the buttons keep
+// every action they had. Both were asked for and both are honest: the primary
+// action stays one tap away, and getting from "who is this?" to the lead's full
+// record no longer means expanding the row and hunting for a link inside it.
+//
+// How the two coexist without stealing taps: the lead's NAME carries a real
+// Next <Link> whose ::after covers the collapsed row (the stretched-link
+// pattern), and every interactive sibling - the action buttons, "More", "Open",
+// the tel: number - sits above that overlay with `relative z-10`. So a tap on
+// any control does exactly what it did before, a tap anywhere else on the row
+// navigates, and the link itself is a real anchor: keyboard, middle-click and
+// "open in new tab" all work without a click handler on a div (which the
+// repo's jsx-a11y rules reject, correctly).
+//
+// The overlay stops at the row's top strip, because the expanded panel below it
+// is a workspace: clicking a schedule button in there must not navigate away.
+//
 // Role-gating is done here rather than server-side-fingers-crossed: the action
 // table below is the telecaller lane, and `canScheduleVisits` /
 // `canLogVisitOutcome` guard the two actions that have role gates. The server
@@ -23,6 +40,7 @@
 // what the API will refuse.
 
 import { Button } from '@paalstack/react-ui';
+import Link from 'next/link';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -65,6 +83,11 @@ export type LeadQueueRowProps = {
    * makes the list's urgency order visible without reading a single status.
    */
   position?: number;
+  /**
+   * Where the row navigates on click (the lead's own page). Omitted = the row
+   * is not a link, and behaves exactly as it did before 2026-12-04.
+   */
+  leadHref?: string;
   /** Phone rendered as a tel: link (opens the dialer). */
   phone?: ReactNode;
   /** Primary + optional secondary action for this row's state. */
@@ -85,6 +108,7 @@ export type LeadQueueRowProps = {
 export function LeadQueueRow({
   lead,
   position,
+  leadHref,
   phone,
   actions,
   expanded,
@@ -125,7 +149,9 @@ export function LeadQueueRow({
       data-qa="queue-row"
       className={`border-border bg-card rounded-lg border ${tint}`}
     >
-      <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* `relative` anchors the name-link's stretched ::after overlay to this
+          strip only - the expanded panel below must stay clickable. */}
+      <div className="relative flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
         {/* Identifying column first, then status + reason. */}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           {typeof position === 'number' ? (
@@ -135,18 +161,34 @@ export function LeadQueueRow({
           ) : null}
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span
-                // Long names must not break the row; the full value stays
-                // available on hover and to screen readers.
-                className="max-w-64 truncate text-sm font-semibold"
-                title={lead.name}
-              >
-                {lead.name}
-              </span>
+              {leadHref !== undefined ? (
+                // The name IS the link, and its overlay covers the row. Real
+                // anchor: Enter, middle-click and open-in-new-tab all work, and
+                // no click handler sits on a div.
+                <Link
+                  href={leadHref}
+                  data-qa="queue-row-lead-link"
+                  title={`Open ${lead.name}`}
+                  className="focus-visible:ring-ring max-w-64 truncate rounded-sm text-sm font-semibold underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+                >
+                  {lead.name}
+                </Link>
+              ) : (
+                <span
+                  // Long names must not break the row; the full value stays
+                  // available on hover and to screen readers.
+                  className="max-w-64 truncate text-sm font-semibold"
+                  title={lead.name}
+                >
+                  {lead.name}
+                </span>
+              )}
               <span className={`text-xs ${secondary}`}>{labelFor('lead', status)}</span>
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              {phone}
+              {/* `relative z-10` lifts the dialer above the name's overlay, so a
+                  tap on the number still dials instead of navigating. */}
+              {phone !== undefined ? <span className="relative z-10">{phone}</span> : null}
               {reason.length > 0 ? <span className={reasonClass}>{reason}</span> : null}
             </div>
           </div>
@@ -157,8 +199,11 @@ export function LeadQueueRow({
  on request so the row stays calm on a phone. The expansion toggle is
  separated from the action buttons so a mis-tap on "Called" never
  opens the row.
+
+ `relative z-10`: every control here must sit ABOVE the name-link's
+ stretched overlay, or the row would swallow the taps it exists to serve.
  */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-2">
           {actions
             .filter((a): a is NonNullable<QueueAction> => a !== null)
             .map((action, index) => {

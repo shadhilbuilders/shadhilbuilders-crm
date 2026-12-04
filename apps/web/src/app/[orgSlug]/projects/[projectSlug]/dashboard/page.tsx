@@ -234,9 +234,6 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   // would under-report - and silently, since the number looks plausible.
   const leadsEnvelope = useLeadsEnvelope(leadsFilter);
 
-  const statsQuery = useDashboardStats(projectId ?? undefined);
-  const stats = statsQuery.data;
-
   // Today's visits. VisitFilterDto requires `datetime({ offset: true })`, so
   // these are ISO strings - the same shape the visits page sends.
   const today = useMemo(() => {
@@ -246,6 +243,13 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
     end.setDate(end.getDate() + 1);
     return { from: start.toISOString(), to: end.toISOString() };
   }, []);
+
+  // The KPI card and the list below it must answer about the SAME day: `today`
+  // is the browser's day (the operator's), and passing it to the stats query is
+  // what stops the card counting the server's UTC day (2026-12-04).
+  const statsQuery = useDashboardStats(projectId ?? undefined, today);
+  const stats = statsQuery.data;
+
   const visitsQuery = useVisits<VisitQueueRow>({
     from: today.from,
     to: today.to,
@@ -700,6 +704,10 @@ function QueueItem({
       // and leaves the number visible and readable everywhere.
       phone={<PhoneNumber phone={lead.phone} showIcon className="text-xs" largeTapTarget />}
       position={position}
+      // 2026-12-04 (owner): the row is clickable and lands on this lead's page.
+      // Only the identifying strip navigates - the action buttons, "Open" and the
+      // tel: number keep their own behaviour (LeadQueueRow's overlay).
+      leadHref={projectHref(orgSlug, projectSlug, `/leads/${lead.id}`)}
       isExpanded={isExpanded}
       onToggle={onToggle}
       actions={buildRowActions({

@@ -25,6 +25,20 @@ export const DashboardStatsQuerySchema = z.object({
   // Project.id is a plain string (cuid() default, but seed data uses
   // slug-like ids). Accept any non-empty string - NOT z.cuid2().
   projectId: z.string().min(1).optional(),
+  /**
+   * The operator's "today", in instants (2026-12-04).
+   *
+   * WHY. `visitsToday` was bucketed on the SERVER's day (`startOfToday(now)`,
+   * and the container runs UTC) while the list beside it asked for the
+   * BROWSER's day. In IST those two windows are 5.5 hours apart, so from 18:30Z
+   * the card and the list were answering different questions - the reported
+   * "KPI count does not match the visit list". Passing the window the list
+   * actually used makes one number come from one definition.
+   *
+   * Both or neither: a half-specified window falls back to the server day.
+   */
+  visitsFrom: z.string().datetime({ offset: true }).optional(),
+  visitsTo: z.string().datetime({ offset: true }).optional(),
 });
 export type DashboardStatsQuery = z.infer<typeof DashboardStatsQuerySchema>;
 

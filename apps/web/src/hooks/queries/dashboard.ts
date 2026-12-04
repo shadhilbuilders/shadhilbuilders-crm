@@ -13,11 +13,32 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, qs } from '@/apis/client';
 import type { DashboardExceptions, DashboardStats } from '@shadhil/api-types';
 
-export function useDashboardStats(projectId?: string) {
+/**
+ * Dashboard KPIs.
+ *
+ * `visitsWindow` is the operator's day, as instants - the SAME window the
+ * dashboard's visit list queries with (2026-12-04). Without it the "Visits
+ * today" card bucketed on the server's UTC day while the list used the
+ * browser's, and in IST those days are 5.5 hours apart: the card and the list
+ * counted different visits for a third of every day.
+ */
+export function useDashboardStats(projectId?: string, visitsWindow?: { from: string; to: string }) {
   return useQuery({
-    queryKey: ['dashboard-stats', projectId ?? null] as const,
+    queryKey: [
+      'dashboard-stats',
+      projectId ?? null,
+      visitsWindow?.from ?? null,
+      visitsWindow?.to ?? null,
+    ] as const,
     queryFn: ({ signal }) =>
-      api<DashboardStats>(`/dashboard/stats${qs({ projectId })}`, { signal }),
+      api<DashboardStats>(
+        `/dashboard/stats${qs({
+          projectId,
+          visitsFrom: visitsWindow?.from,
+          visitsTo: visitsWindow?.to,
+        })}`,
+        { signal },
+      ),
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
