@@ -218,10 +218,11 @@ export class NotificationsService {
       withRlsContext(this.client, rlsContextFrom(actor), (tx) =>
         (tx as unknown as PrismaClient).notification.count({
           // Same type clamp as the list, or the bell badge would count rows
-          // the list refuses to show. The admin-only exclusion matters most
-          // here: a demoted ADMIN must not carry a badge for rows they can no
-          // longer open. Both clauses compose - they are different axes (which
-          // types this ROLE works on vs which types only admins may see).
+          // the list refuses to show. The triage-only exclusion matters most
+          // here: a demoted ADMIN or MANAGER must not carry a badge for rows
+          // they can no longer open. Both clauses compose - they are different
+          // axes (which types this ROLE works on vs which types only the triage
+          // roles - MANAGER, ADMIN, OWNER - may see).
           where: {
             read: false,
             ...(siteOnly ? { type: { startsWith: SITE_ONLY_TYPE_PREFIX } } : {}),

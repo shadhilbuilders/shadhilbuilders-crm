@@ -101,12 +101,12 @@ const CURSOR_ORDER = [{ createdAt: 'asc' }, { id: 'asc' }] as const;
 
 /** Notifications fetcher - emits one frame per row.
  *
- * 2026-11-21: admin-only types are excluded for non-admin viewers. The SSE
- * stream builds its own `where` (it never goes through NotificationsService), so
- * this is the second place the rule has to be applied - without it a demoted
- * ADMIN keeps receiving `feedback.created` frames that link to a page that 403s
- * for them. Same helper as the REST list and the badge count, so the three read
- * paths cannot disagree. */
+ * 2026-11-21: triage-only types are excluded for viewers outside the triage
+ * roles (MANAGER, ADMIN, OWNER). The SSE stream builds its own `where` (it never
+ * goes through NotificationsService), so this is the second place the rule has
+ * to be applied - without it a demoted ADMIN keeps receiving `feedback.created`
+ * frames that link to a page that 403s for them. Same helper as the REST list
+ * and the badge count, so the three read paths cannot disagree. */
 export const notificationsFetcher =
   (prisma: PrismaClient, user: SseUser) =>
   async (cursor: StreamCursor): Promise<CursorFrame[]> => {

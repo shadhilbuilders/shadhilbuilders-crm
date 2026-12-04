@@ -1,6 +1,6 @@
 // FeedbackNotifier (2026-11-21).
 //
-// protects= every live ADMIN and OWNER of the submitting org is emitted one
+// protects= every live MANAGER, ADMIN and OWNER of the submitting org is emitted one
 //           notification, each carrying organizationId (or the owner-only insert
 //           policy writes nothing) and an org-level deep link to the triage page;
 // fails_when= the submit reply waits on a notification, one bouncing recipient
@@ -107,25 +107,33 @@ describe('feedbackNotificationCopy', () => {
 });
 
 describe('FeedbackNotifier.notifyNewFeedback', () => {
-  it('protects= emits once to every live ADMIN and OWNER in the org', async () => {
-    mocks.userFindMany.mockResolvedValue([{ id: 'admin-1' }, { id: 'owner-1' }]);
+  it('protects= emits once to every live MANAGER, ADMIN and OWNER in the org', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      { id: 'admin-1' },
+      { id: 'owner-1' },
+      { id: 'manager-1' },
+    ]);
     const { notifier, emit } = build();
 
     const sent = await notifier.notifyNewFeedback(notice());
 
-    expect(sent).toBe(2);
-    expect(emit).toHaveBeenCalledTimes(2);
-    expect(emit.mock.calls.map((c) => c[0])).toEqual(['admin-1', 'owner-1']);
+    expect(sent).toBe(3);
+    expect(emit).toHaveBeenCalledTimes(3);
+    expect(emit.mock.calls.map((c) => c[0])).toEqual(['admin-1', 'owner-1', 'manager-1']);
   });
 
-  it('protects= the audience query targets ADMIN + OWNER and skips soft-deleted users', async () => {
+  it('protects= the audience query targets the triage roles and skips soft-deleted users', async () => {
+    // MANAGER joined on 2026-12-04 with the inbox move to /{orgSlug}/feedback:
+    // the roles that can work the queue are the roles paged for it. Widening
+    // this list without `notificationTypesHiddenFrom` (or the reverse) leaves a
+    // role holding rows it is never served.
     const { notifier } = build();
     await notifier.notifyNewFeedback(notice());
     expect(mocks.userFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           organizationId: ORG,
-          role: { in: ['ADMIN', 'OWNER'] },
+          role: { in: ['ADMIN', 'OWNER', 'MANAGER'] },
           deletedAt: null,
         }),
       }),

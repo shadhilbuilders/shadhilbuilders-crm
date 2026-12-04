@@ -1,10 +1,12 @@
-// Admin-only notifications are excluded from the SSE stream (2026-11-21).
+// Triage-only notifications are gated on the SSE stream (2026-11-21, widened to
+// MANAGER 2026-12-04).
 //
-// WHY THIS SUITE EXISTS SEPARATELY from the backend's admin-only-visibility
+// WHY THIS SUITE EXISTS SEPARATELY from the backend's triage-only-visibility
 // tests: the stream service builds its OWN Prisma `where` (it never calls
 // NotificationsService.list), so a gate added only to the REST list would leave
-// a demoted ADMIN receiving `feedback.created` frames over SSE - the bell badge
-// and inbox would look clean while live rows still arrived.
+// a demoted ADMIN - or a manager who joined the audience - out of step with the
+// live stream: the bell badge and inbox would look clean while live rows still
+// arrived, or a manager would get nothing pushed while the page showed rows.
 //
 // Same helper (`notificationTypesHiddenFrom`) as the REST list and badge count,
 // so the three read paths cannot drift apart.
@@ -37,22 +39,24 @@ function fakePrisma(): {
 const whereOf = (findMany: ReturnType<typeof vi.fn>): Record<string, unknown> =>
   findMany.mock.calls[0]![0].where as Record<string, unknown>;
 
-describe('notificationsFetcher - admin-only exclusion', () => {
-  it('protects= a non-admin stream excludes feedback notifications', async () => {
-    for (const role of ['MANAGER', 'TELECALLER', 'SALES_EXEC', 'ENGINEER'] as const) {
+describe('notificationsFetcher - triage-only exclusion', () => {
+  it('protects= a stream for a role outside the triage set excludes feedback notifications', async () => {
+    for (const role of ['TELECALLER', 'SALES_EXEC', 'ENGINEER'] as const) {
       const { client, findMany } = fakePrisma();
       await notificationsFetcher(client, user(role))(CURSOR);
-      expect(whereOf(findMany), `${role} must not stream admin-only rows`).toMatchObject({
+      expect(whereOf(findMany), `${role} must not stream triage-only rows`).toMatchObject({
         NOT: { type: { in: ['feedback.created'] } },
       });
     }
   });
 
-  it('protects= ADMIN and OWNER streams carry no exclusion clause', async () => {
-    for (const role of ['ADMIN', 'OWNER'] as const) {
+  // MANAGER is in the triage set as of 2026-12-04: their stream must not carry
+  // the exclusion, or a new feedback would land in the inbox with no live frame.
+  it('protects= MANAGER, ADMIN and OWNER streams carry no exclusion clause', async () => {
+    for (const role of ['MANAGER', 'ADMIN', 'OWNER'] as const) {
       const { client, findMany } = fakePrisma();
       await notificationsFetcher(client, user(role))(CURSOR);
-      expect(whereOf(findMany), `${role} must stream admin-only rows`).not.toHaveProperty('NOT');
+      expect(whereOf(findMany), `${role} must stream triage-only rows`).not.toHaveProperty('NOT');
     }
   });
 
@@ -71,12 +75,12 @@ describe('notificationsFetcher - admin-only exclusion', () => {
     ]);
   });
 
-  it('protects= a non-admin stream still starts from the beginning of the stream', async () => {
+  it('protects= a gated stream still starts from the beginning of the stream', async () => {
     // START_OF_STREAM is a concrete epoch cursor (not null), so the tuple
     // predicate is always present - this pins that the gate did not replace it
     // and that the first connect still reads from epoch.
     const { client, findMany } = fakePrisma();
-    await notificationsFetcher(client, user('MANAGER'))(START_OF_STREAM);
+    await notificationsFetcher(client, user('TELECALLER'))(START_OF_STREAM);
 
     const where = whereOf(findMany);
     expect(where.userId).toBe('user-1');

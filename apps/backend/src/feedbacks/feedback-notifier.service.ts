@@ -110,10 +110,17 @@ export class FeedbackNotifier {
           // Sequential, not Promise.all: @prisma/adapter-pg pins ONE pooled
           // client per transaction, so concurrent queries on one tx trip pg's
           // "client.query() while already executing" path (pg@9 will throw).
-          const admins = await db.user.findMany({
+          //
+          // MANAGER is in the audience as of 2026-12-04 (owner's call): the
+          // triage inbox moved to the Work sidebar and admits managers, so the
+          // people expected to work the queue are the people paged for it. This
+          // list and `notificationTypesHiddenFrom` (packages/api-types) are the
+          // same audience by construction - widen one, widen the other, or a
+          // role gets rows it is never served.
+          const triageUsers = await db.user.findMany({
             where: {
               organizationId: notice.organizationId,
-              role: { in: ['ADMIN', 'OWNER'] },
+              role: { in: ['ADMIN', 'OWNER', 'MANAGER'] },
               deletedAt: null,
             },
             select: { id: true },
@@ -123,7 +130,7 @@ export class FeedbackNotifier {
             select: { slug: true },
           });
           return {
-            recipients: admins.map((u: { id: string }) => u.id),
+            recipients: triageUsers.map((u: { id: string }) => u.id),
             orgSlug: org?.slug ?? null,
           };
         },

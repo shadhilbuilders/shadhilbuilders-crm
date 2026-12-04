@@ -58,47 +58,53 @@ export const ORG_LEVEL_NOTIFICATION_TYPES = ['feedback.created'] as const;
 export type OrgLevelNotificationType = (typeof ORG_LEVEL_NOTIFICATION_TYPES)[number];
 
 /**
- * Notification types that ONLY the admin class may be served (2026-11-21).
+ * Notification types that ONLY the triage roles may be served (2026-11-21,
+ * widened to MANAGER 2026-12-04).
  *
  * WHY THIS IS A SEPARATE LIST FROM "org-level". The two axes are different
  * questions and conflating them is a real leak:
  *
  *   - ORG-LEVEL means "not attached to a project", so the active-project filter
  *     must not hide it. `feedback.created` is org-level.
- *   - ADMIN-ONLY means "only ADMIN/OWNER may see it at all". `feedback.created`
- *     stays admin-only as a PRODUCT choice: triage inbox access was widened to
- *     MANAGER on 2026-12-04 (the page now lives at `/{orgSlug}/feedback`), but
- *     who gets PAGED for a new submission is still the owner and the admins.
- *     A manager sees the inbox in the Work sidebar; they are not woken by it.
+ *   - TRIAGE-ONLY means "only the roles that can work the inbox may see it at
+ *     all": ADMIN, OWNER and MANAGER. A public feedback submission is triaged at
+ *     `/{orgSlug}/feedback`, which admits exactly those three, so the same three
+ *     are paged for a new one. A TELECALLER holding a leftover row would be
+ *     pointed at a page the backend refuses them row by row.
  *
- * Resolving the audience at EMIT time (live ADMIN/OWNER rows) is necessary but
- * NOT sufficient: a Notification row is keyed by `userId` and outlives the role
- * that earned it. Demote an ADMIN to TELECALLER and their existing
- * `feedback.created` rows are still theirs - so the list, the unread badge and
- * the SSE stream would keep serving rows that link to a page they cannot open.
- * The role gate therefore has to be applied on every READ path as well, which is
- * what this list is for.
+ * Why MANAGER and not only the admin class: the inbox moved to the Work sidebar
+ * because the person who reads a 1-star complaint and decides what happens is as
+ * often a manager as the owner. Paging admins for a queue managers are expected
+ * to work is how a queue goes unread.
+ *
+ * Resolving the audience at EMIT time (live ADMIN/OWNER/MANAGER rows) is
+ * necessary but NOT sufficient: a Notification row is keyed by `userId` and
+ * outlives the role that earned it. Demote a MANAGER to TELECALLER and their
+ * existing `feedback.created` rows are still theirs - so the list, the unread
+ * badge and the SSE stream would keep serving rows that link to a page they
+ * cannot open. The role gate therefore has to be applied on every READ path as
+ * well, which is what this list is for.
  */
-export const ADMIN_ONLY_NOTIFICATION_TYPES = ['feedback.created'] as const;
+export const TRIAGE_ONLY_NOTIFICATION_TYPES = ['feedback.created'] as const;
 
-export type AdminOnlyNotificationType = (typeof ADMIN_ONLY_NOTIFICATION_TYPES)[number];
+export type TriageOnlyNotificationType = (typeof TRIAGE_ONLY_NOTIFICATION_TYPES)[number];
 
-/** ADMIN or OWNER - the roles the admin namespace (and its pages) admit. */
-function isAdminClassRole(role: string | null | undefined): boolean {
-  return role === 'ADMIN' || role === 'OWNER';
+/** ADMIN, OWNER or MANAGER - the roles the feedback triage inbox admits. */
+function mayTriage(role: string | null | undefined): boolean {
+  return role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER';
 }
 
 /**
  * Types the viewer's role must never be served.
  *
- * `null` = no restriction (admin class). An ARRAY, possibly empty in principle,
- * is a real restriction - callers must express it as `type: { notIn: [...] }`,
- * never treat it as "no filter". Used by all three read paths: the REST list,
- * the unread badge count, and the SSE stream fetcher. One helper so they can
- * never disagree about who sees what.
+ * `null` = no restriction (a triage role: ADMIN, OWNER, MANAGER). An ARRAY,
+ * possibly empty in principle, is a real restriction - callers must express it
+ * as `type: { notIn: [...] }`, never treat it as "no filter". Used by all three
+ * read paths: the REST list, the unread badge count, and the SSE stream fetcher.
+ * One helper so they can never disagree about who sees what.
  */
 export function notificationTypesHiddenFrom(role: string | null | undefined): string[] | null {
-  return isAdminClassRole(role) ? null : [...ADMIN_ONLY_NOTIFICATION_TYPES];
+  return mayTriage(role) ? null : [...TRIAGE_ONLY_NOTIFICATION_TYPES];
 }
 
 /** True when `type` is an org-level notification (no project anchor needed). */

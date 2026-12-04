@@ -158,9 +158,9 @@ describe('list - ENGINEER inbox is clamped to site updates', () => {
     const countWheres = client.notification.count.mock.calls.map((c) => c[0].where);
     expect(countWheres).toHaveLength(2);
     expect(countWheres).toContainEqual(expect.objectContaining(scope));
-    // The unread count carries BOTH the progress.* clamp and the admin-only
-    // exclusion (2026-11-21): different axes, so they compose rather than
-    // one overriding the other.
+    // The unread count carries BOTH the progress.* clamp and the triage-only
+    // exclusion (2026-11-21, widened to MANAGER 2026-12-04): different axes, so
+    // they compose rather than one overriding the other.
     expect(countWheres).toContainEqual({
       read: false,
       ...scope,
@@ -170,7 +170,7 @@ describe('list - ENGINEER inbox is clamped to site updates', () => {
 
   it('leaves a TELECALLER unread count unscoped by TYPE PREFIX (regression guard)', async () => {
     // A TELECALLER has no progress.* clamp - but since 2026-11-21 they DO carry
-    // the admin-only exclusion, so the count matches what the list will show.
+    // the triage-only exclusion, so the count matches what the list will show.
     const { service, client } = makeService();
     client.notification.findMany.mockResolvedValue([]);
     client.notification.count.mockResolvedValue(0);
@@ -268,7 +268,7 @@ describe('list - active-project narrowing (2026-11-08)', () => {
     const where = client.notification.findMany.mock.calls[0]?.[0]?.where;
     // A bare row matches none of the arms: `leadId IN (lead ids)` and
     // `unitId IN (unit ids)` are both false for `null`, and `type` is not in
-    // the org-level list. This actor is a TELECALLER, so the admin-only
+    // the org-level list. This actor is a TELECALLER, so the triage-only
     // exclusion is also present (and it is what makes the org-level arm
     // harmless for them - the arm admits the type, NOT excludes it back out).
     expect(where).toEqual({
