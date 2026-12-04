@@ -250,6 +250,11 @@ enum ConsentType {
 enum WebhookSource {
   WHATSAPP
   FREJUN
+  // 2026-12-04: Facebook/Meta Lead Ads (instant form) ingress. Meta posts a
+  // `leadgen` change when a buyer submits an ad form; the handler fetches the
+  // lead from the Graph API and creates a real CRM Lead. Same Meta app as
+  // WhatsApp, same signature secret, same WebhookEvent dedup table.
+  META_LEADGEN
 }
 
 enum FeedbackStatus {

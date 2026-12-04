@@ -37,6 +37,7 @@ import {
   Optional,
   Post,
   Query,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -58,6 +59,7 @@ import { resolveVisitStakeholders } from '../visits/visit-recipients';
 import { type JwtPayload } from '@shadhil/auth';
 
 import { WhatsappSignatureGuard } from './whatsapp-signature.guard';
+import { MetaLeadgenService } from './meta-leadgen.service';
 
 // ─── Meta envelope shape (subset we use) ─────────────────────────────
 // Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/components
@@ -116,6 +118,38 @@ type ProcessingResult = {
   errors: string[];
 };
 
+// ─── Meta Page (Lead Ads) envelope shape (subset we use) ─────────────
+// Reference: https://developers.facebook.com/docs/marketing-api/guides/lead-ads/
+// A `leadgen` change carries only the id; the answers are fetched from the
+// Graph API by MetaLeadgenService. page_id rides on the entry, not the value,
+// so the controller threads it down.
+//
+//   body.object = "page"
+//   body.entry[].id = <page_id>
+//   body.entry[].changes[].field = "leadgen"
+//   body.entry[].changes[].value = { leadgen_id, page_id?, form_id?, ad_id?, created_time? }
+type PageEnvelope = {
+  object?: string;
+  entry?: Array<{
+    id?: string;
+    changes?: Array<{
+      field?: string;
+      value?: Record<string, unknown> & {
+        leadgen_id?: string | number;
+        page_id?: string | number;
+      };
+    }>;
+  }>;
+};
+
+type FacebookInboundResult = {
+  created: number;
+  duplicate: number;
+  rejected: number;
+  ignored: number;
+  retrying: boolean;
+};
+
 /** Meta's failure explanation as one line, or null when it gave none. */
 export function describeMetaErrors(
   errors:
@@ -171,6 +205,12 @@ export class WebhooksController {
     @Optional()
     @Inject(LeadsService)
     private readonly leads?: LeadsService,
+    // 2026-12-04: Facebook/Meta Lead Ads. @Optional() for the same reason as the
+    // rest - the DB-backed WhatsApp tests construct this controller with no
+    // arguments, and the leadgen path is injected only in the real module.
+    @Optional()
+    @Inject(MetaLeadgenService)
+    private readonly metaLeadgen?: MetaLeadgenService,
   ) {}
 
   // ── GET handshake ─────────────────────────────────────────────────
@@ -989,6 +1029,96 @@ export class WebhooksController {
       );
       return null;
     }
+  }
+
+  // ── Facebook Lead Ads (Leadgen) ────────────────────────────────────
+  // Same shape as the WhatsApp handshake: Meta verifies the callback URL with
+  // GET ?hub.mode=subscribe&hub.verify_token=X&hub.challenge=Y and expects the
+  // challenge echoed. The verify token may be its own (FB_LEADGEN_VERIFY_TOKEN)
+  // or shared with WhatsApp (WA_WEBHOOK_VERIFY_TOKEN).
+  @Public()
+  @Get('facebook')
+  verifyFacebook(
+    @Query('hub.mode') mode: string,
+    @Query('hub.verify_token') token: string,
+    @Query('hub.challenge') challenge: string,
+  ): string {
+    const expected =
+      process.env['FB_LEADGEN_VERIFY_TOKEN'] ?? process.env['WA_WEBHOOK_VERIFY_TOKEN'];
+    if (mode === 'subscribe' && expected && token === expected && challenge) {
+      return challenge;
+    }
+    throw new Error(
+      'Facebook leadgen webhook verification failed: hub.mode/hub.verify_token mismatch ' +
+        'or FB_LEADGEN_VERIFY_TOKEN / WA_WEBHOOK_VERIFY_TOKEN unset',
+    );
+  }
+
+  // POST inbound. Each `leadgen` change is one buyer who submitted an instant
+  // form. Successes and permanent rejections are recorded (deduped) and acked
+  // with 200. A transient failure (Graph hiccup, create 5xx) throws 503 so Meta
+  // re-delivers the batch; dedup on leadgen_id means the already-created leads
+  // in that batch are skipped on the retry.
+  @Public()
+  @Post('facebook')
+  async facebookInbound(@Body() body: PageEnvelope): Promise<FacebookInboundResult> {
+    const summary: FacebookInboundResult = {
+      created: 0,
+      duplicate: 0,
+      rejected: 0,
+      ignored: 0,
+      retrying: false,
+    };
+
+    if (body?.object !== 'page' || !Array.isArray(body.entry)) {
+      this.logger.warn(`Facebook inbound: not a page event (object=${body?.object})`);
+      return summary;
+    }
+
+    if (this.metaLeadgen === undefined) {
+      this.logger.error('Facebook inbound: MetaLeadgenService is not wired into WebhooksModule');
+      return summary;
+    }
+
+    for (const entry of body.entry) {
+      for (const change of entry.changes ?? []) {
+        if (change.field !== 'leadgen' || !change.value) continue;
+        // page_id rides on the entry; keep the value's own page_id when present.
+        const value = { ...change.value, page_id: change.value.page_id ?? entry.id };
+        try {
+          const outcome = await this.metaLeadgen.handle(value);
+          switch (outcome.status) {
+            case 'created':
+              summary.created += 1;
+              break;
+            case 'duplicate':
+              summary.duplicate += 1;
+              break;
+            case 'rejected':
+              summary.rejected += 1;
+              break;
+            case 'ignored':
+              summary.ignored += 1;
+              break;
+            case 'retry':
+              summary.retrying = true;
+              break;
+          }
+        } catch (error) {
+          summary.retrying = true;
+          this.logger.error(
+            `Facebook leadgen change failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+
+    if (summary.retrying) {
+      throw new ServiceUnavailableException(
+        'One or more leadgen events failed transiently; Meta should re-deliver.',
+      );
+    }
+    return summary;
   }
 
   @Public()

@@ -9,8 +9,15 @@ import { Module } from '@nestjs/common';
 
 import { ChatModule } from '../chat/chat.module';
 import { LeadsModule } from '../leads/leads.module';
+import { PublicLeadsModule } from '../public-leads/public-leads.module';
 import { WhatsAppClient } from '../whatsapp/whatsapp.client';
 
+import {
+  GraphLeadFetcher,
+  LEADGEN_FETCHER,
+  MetaLeadgenService,
+  PrismaLeadgenEventStore,
+} from './meta-leadgen.service';
 import { WebhooksController } from './webhooks.controller';
 
 @Module({
@@ -20,7 +27,7 @@ import { WebhooksController } from './webhooks.controller';
   // LeadsModule (2026-11-28): a customer's RESCHEDULE reply moves the lead
   // through the real state machine. NotificationsService is @Global, so the
   // confirm arm needs no import here.
-  imports: [ChatModule, LeadsModule],
+  imports: [ChatModule, LeadsModule, PublicLeadsModule],
   controllers: [WebhooksController],
   providers: [
     // Construct once from env (same factory the WhatsappModule uses) so the
@@ -28,6 +35,13 @@ import { WebhooksController } from './webhooks.controller';
     {
       provide: WhatsAppClient,
       useFactory: () => WhatsAppClient.fromEnv(),
+    },
+    // Facebook Lead Ads (2026-12-04): dedup + Graph fetch + PublicLeadsService.
+    PrismaLeadgenEventStore,
+    MetaLeadgenService,
+    {
+      provide: LEADGEN_FETCHER,
+      useFactory: () => GraphLeadFetcher.fromEnv(),
     },
   ],
 })

@@ -56,6 +56,23 @@ export interface BootEnv {
   // it's a DB-dependent id, so the service throws a clear 400 if it's unset
   // (a missing id shouldn't take the whole API down; only the leads route).
   LEADS_FALLBACK_OWNER_ID?: string;
+
+  // Facebook/Meta Lead Ads (2026-12-04) - all optional. A deploy that does not
+  // run Facebook ads leaves them blank and the /api/webhooks/facebook path
+  // no-ops (verify fails, or handler logs "not configured"). Fail-fast is wrong
+  // here for the same reason as LEADS_FALLBACK_OWNER_ID: a DB-dependent token
+  // should not take the whole API down.
+  //   FB_PAGE_TOKEN          Page access token used to fetch the lead from Graph.
+  //   FB_PAGE_ID             The Page id; if set, changes from other Pages are ignored.
+  //   FB_APP_SECRET          Only needed if Lead Ads uses a DIFFERENT Meta app than
+  //                          WhatsApp (the signature guard accepts either secret).
+  //   FB_LEADGEN_VERIFY_TOKEN The GET-handshake token; falls back to WA_WEBHOOK_VERIFY_TOKEN.
+  //   FB_LEADGEN_PROJECT_SLUG Default project for FB leads; falls back to LEADS_FALLBACK_PROJECT_ID.
+  FB_PAGE_TOKEN?: string;
+  FB_PAGE_ID?: string;
+  FB_APP_SECRET?: string;
+  FB_LEADGEN_VERIFY_TOKEN?: string;
+  FB_LEADGEN_PROJECT_SLUG?: string;
 }
 
 export class BootEnvError extends Error {
@@ -199,5 +216,10 @@ export function assertBootEnv(env: NodeJS.ProcessEnv = process.env): BootEnv {
     PUBLIC_API_KEY,
     PUBLIC_ORG_ID,
     LEADS_FALLBACK_OWNER_ID,
+    FB_PAGE_TOKEN: env['FB_PAGE_TOKEN'],
+    FB_PAGE_ID: env['FB_PAGE_ID'],
+    FB_APP_SECRET: env['FB_APP_SECRET'],
+    FB_LEADGEN_VERIFY_TOKEN: env['FB_LEADGEN_VERIFY_TOKEN'],
+    FB_LEADGEN_PROJECT_SLUG: env['FB_LEADGEN_PROJECT_SLUG'],
   };
 }

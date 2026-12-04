@@ -198,7 +198,7 @@ export type ConsentType = z.infer<typeof ConsentTypeSchema>;
 // ────────────────────────────────────────────────────────────────────────────
 
 /** Inbound webhook source. */
-export const WebhookSourceSchema = z.enum(['WHATSAPP', 'FREJUN']);
+export const WebhookSourceSchema = z.enum(['WHATSAPP', 'FREJUN', 'META_LEADGEN']);
 export type WebhookSource = z.infer<typeof WebhookSourceSchema>;
 
 /** Outbound WhatsApp message delivery status (via the status webhook). */

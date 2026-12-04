@@ -80,20 +80,25 @@ export class WhatsappSignatureGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<RawBodyRequest>();
     if (req.method === 'GET') return true;
 
-    const appSecret = process.env['WA_APP_SECRET'];
-    if (!appSecret) {
+    // A single Meta app signs both WhatsApp and Lead Ads webhooks with the same
+    // secret. If Lead Ads runs under a separate Meta app, FB_APP_SECRET carries
+    // its secret and either one is accepted. WhatsApp behaviour is unchanged.
+    const secrets = [process.env['WA_APP_SECRET'], process.env['FB_APP_SECRET']].filter(
+      (s): s is string => typeof s === 'string' && s.length > 0,
+    );
+    if (secrets.length === 0) {
       if (process.env['NODE_ENV'] === 'production') {
         // Fail closed in production - a missing secret must NEVER
         // result in unauthenticated traffic being accepted.
         throw new ServiceUnavailableException(
-          'WA_APP_SECRET is not set; refusing to verify webhook signatures in production',
+          'No webhook signing secret (WA_APP_SECRET / FB_APP_SECRET) is set; refusing to verify webhook signatures in production',
         );
       }
       // Dev pass-through. Log a one-time-per-process warning so a
       // dev knows their webhook is being trusted blindly, but don't
       // spam the log on every request - once per boot is enough.
       this.warnOnce(
-        'WA_APP_SECRET is unset; webhook signature verification SKIPPED (dev mode). Set WA_APP_SECRET to verify Meta signatures.',
+        'WA_APP_SECRET / FB_APP_SECRET both unset; webhook signature verification SKIPPED (dev mode).',
       );
       return true;
     }
@@ -112,15 +117,15 @@ export class WhatsappSignatureGuard implements CanActivate {
       throw new UnauthorizedException('Cannot verify signature: request body was not captured');
     }
 
-    const expected = `sha256=${crypto
-      .createHmac('sha256', appSecret)
-      .update(rawBody)
-      .digest('hex')}`;
-
     const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-      this.logger.warn('WhatsApp webhook signature mismatch');
+    const matched = secrets.some((secret) => {
+      const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+      const expBuf = Buffer.from(expected);
+      // Constant-time compare per candidate, same defense against timing attacks.
+      return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+    });
+    if (!matched) {
+      this.logger.warn('Webhook signature mismatch (WhatsApp/Lead Ads)');
       throw new UnauthorizedException('Invalid webhook signature');
     }
 

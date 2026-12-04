@@ -1,0 +1,15 @@
+-- ────────────────────────────────────────────────────────────────────────────
+-- Facebook/Meta Lead Ads ingress (2026-12-04)
+-- ────────────────────────────────────────────────────────────────────────────
+-- Adds META_LEADGEN to the WebhookSource enum so the leadgen webhook can dedup
+-- its events through the existing WebhookEvent table (source=META_LEADGEN,
+-- externalId=<leadgen_id>). No new table and no new RLS policy: the existing
+-- webhook_cron_service_all (FOR ALL, org-scoped) and webhook_select_admin
+-- policies already cover every WebhookSource value, and the integration ops
+-- feed filters by source through WebhookSourceSchema (which now admits the
+-- new value).
+--
+-- Split into its own statement, like every other enum ADD VALUE here:
+-- ALTER TYPE ... ADD VALUE cannot be used in the same transaction that reads
+-- the new value, so this runs before any code path inserts a META_LEADGEN row.
+ALTER TYPE "WebhookSource" ADD VALUE IF NOT EXISTS 'META_LEADGEN';
