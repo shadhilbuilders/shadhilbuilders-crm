@@ -14,6 +14,16 @@
 // ships and the value of enabling goes up); the stored value is compared against
 // it so an older dismissal does not suppress the new offer.
 //
+// NEVER OFFER WHAT IS ALREADY ON (2026-12-04, owner): the open-gate also stops at
+// `permission === 'granted'`. Asking a user who already turned notifications on
+// to "enable notifications" is the single most common way this dialog reads as
+// broken - and it happened whenever the server had no usable row for an
+// otherwise-permitted device (row pruned, subscribe POST failed, push table
+// reset by a restore). The browser's permission is the user's answer to this
+// question; once it is yes, this prompt has nothing left to ask. A device that
+// is permitted but not registered is a Settings concern: Settings ->
+// Notifications shows "Needs re-registering" and a "Re-register" button.
+//
 // Drives the same usePushSubscription hook as the shell; permission is a
 // user gesture (the browser prompt fires only after they click "Enable"),
 // satisfying the platform requirement that requestPermission be inside a
@@ -72,7 +82,8 @@ export function PushEnablePrompt() {
   const doneRef = useRef(false);
 
   // Show the dialog once push capability resolves. Two ways in:
-  //   1. push is available here, not enabled yet, not dismissed -> offer it;
+  //   1. push is available here, the browser permission is NOT already granted,
+  //      not enabled yet, not dismissed -> offer it;
   //   2. this is an iPhone/iPad browser tab, where push cannot exist at all ->
   //      show the Add to Home Screen instructions. Without this branch the
   //      prompt rendered nothing on iOS, and silence reads as "broken".
@@ -81,6 +92,12 @@ export function PushEnablePrompt() {
   useEffect(() => {
     if (!push.checked || open || doneRef.current) return;
     if (push.isSupported) {
+      // Already allowed at the browser level: notifications are ON for this
+      // device as far as the user is concerned, so there is nothing to ask. See
+      // the file header - this is the "stop nagging me, I already enabled it"
+      // gate, and it also covers a permitted device the server has no row for
+      // (Settings offers the Repair button for that case).
+      if (push.permission === 'granted') return;
       if (!push.isSubscribed && safeGetItem(DISMISS_KEY) !== PROMPT_VERSION) {
         setInstallHint(false);
         setOpen(true);
@@ -94,7 +111,7 @@ export function PushEnablePrompt() {
       setInstallHint(true);
       setOpen(true);
     }
-  }, [push.checked, push.isSupported, push.isSubscribed, open]);
+  }, [push.checked, push.isSupported, push.isSubscribed, push.permission, open]);
 
   // If the user was guided to fix the block and returns to the tab with the
   // permission now granted (the hook re-reads Notification.permission on
@@ -144,14 +161,39 @@ export function PushEnablePrompt() {
       setBlocked(false);
       setOpen(false);
       toast.success('Push notifications enabled');
-    } else if (push.permission === 'denied') {
-      // Permission is permanently blocked for this site - `requestPermission`
-      // will never show a prompt again. Keep the dialog open and walk the user
-      // through the browser's site settings instead of a dead-end toast.
-      setBlocked(true);
+    } else {
+      // Read the permission LIVE, not from props. The hook updates its state
+      // inside enablePush(), but this callback closed over the value from the
+      // previous render, so the prop still says 'default' the instant after the
+      // user clicks Allow or Block. Branching on the stale value mis-routes both
+      // outcomes (no blocked guidance on a deny, no exit on a granted-but-failed
+      // register).
+      const livePermission: NotificationPermission =
+        typeof Notification !== 'undefined' ? Notification.permission : push.permission;
+      if (livePermission === 'denied') {
+        // Permission is permanently blocked for this site - `requestPermission`
+        // will never show a prompt again. Keep the dialog open and walk the user
+        // through the browser's site settings instead of a dead-end toast.
+        setBlocked(true);
+      } else if (livePermission === 'granted') {
+        // The browser already allows notifications but the device could not be
+        // registered (subscribe threw, or the POST to /push/subscribe failed).
+        // Re-offering is pointless - the permission cannot be re-asked and the
+        // failure is on our side of the wire - so close and send them to
+        // Settings, where "Re-register" retries with a fresh subscription.
+        // Leaving the dialog open is how a user ends up dismissing the same box
+        // on every load.
+        doneRef.current = true;
+        safeSetItem(DISMISS_KEY, PROMPT_VERSION);
+        setBlocked(false);
+        setOpen(false);
+        toast.error(
+          'Notifications are allowed, but this device could not be registered. Open Settings, Notifications, then Re-register.',
+        );
+      }
+      // 'default' (the user closed the browser prompt without choosing) stays
+      // open for another try.
     }
-    // 'default' (the user closed the browser prompt without choosing) and
-    // transient API failures just leave the dialog open for another try.
   };
 
   return (

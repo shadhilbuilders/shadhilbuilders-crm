@@ -110,6 +110,15 @@ describe('PortalPushPrompt capability gates', () => {
     setCapability({ isSubscribed: true });
     expect(prompt(mount())).toBeNull();
   });
+
+  it('fails_when= a buyer who already granted notifications is asked again', () => {
+    // Regression (2026-12-04): the card only checked `isSubscribed`, so a
+    // permitted-but-unregistered device - the row pruned, or the subscribe POST
+    // failed - was asked "Enable notifications" on every visit. Permission
+    // 'granted' is the buyer's answer; the card must respect it.
+    setCapability({ permission: 'granted', isSubscribed: false });
+    expect(prompt(mount())).toBeNull();
+  });
 });
 
 describe('PortalPushPrompt behaviour', () => {

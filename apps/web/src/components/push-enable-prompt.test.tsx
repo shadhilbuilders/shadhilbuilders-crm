@@ -196,6 +196,48 @@ describe('PushEnablePrompt - consent gating', () => {
     expect(mocks.toast.success).not.toHaveBeenCalled();
   });
 
+  it('never opens once the browser permission is granted (notifications already on)', async () => {
+    // The reported bug: a user who had ALREADY turned notifications on kept
+    // getting "Enable notifications?" on every load, because the gate only asked
+    // whether the server had a usable row for this device - and a pruned row, a
+    // failed subscribe POST or a restored push table all leave a permitted device
+    // unregistered. The browser's permission is the user's answer: once it is
+    // 'granted', this dialog has nothing left to ask.
+    mocks.usePushSubscription.mockReturnValue(
+      basePush({ permission: 'granted', isSubscribed: false }),
+    );
+    await mount();
+    expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(false);
+  });
+
+  it('granted on the browser but unregistered: closes with a Settings pointer instead of nagging', async () => {
+    // Permission flips to 'granted' during the click (the user allowed it), but
+    // registering the device fails - subscribe threw, or POST /push/subscribe
+    // failed. Re-offering cannot help: the permission cannot be re-asked and the
+    // failure is server-side. Close, latch, and point at Settings -> Re-register.
+    const stubbed = { permission: 'granted' as NotificationPermission };
+    vi.stubGlobal('Notification', stubbed);
+    const enablePush = vi.fn(async () => false);
+    mocks.usePushSubscription.mockReturnValue(basePush({ enablePush }));
+    await mount();
+
+    // It opened because the render-time permission was still 'default'...
+    expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(true);
+
+    await act(async () => mocks.AlertDialog.mock.calls.at(-1)?.[0]?.onConfirm?.({}));
+
+    // ...then closed for good, with a route to the repair button.
+    expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(false);
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem('shadhil:push-prompt-dismissed')).toBe('v1');
+
+    await unmount();
+    mocks.AlertDialog.mockClear();
+    await mount();
+    expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it('completes when the user returns and re-confirms after fixing the block', async () => {
     // After the block is fixed in browser settings, permission flips to
     // 'granted'. The confirm button now reads "I've enabled it" - clicking it

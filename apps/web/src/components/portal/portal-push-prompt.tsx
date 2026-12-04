@@ -97,7 +97,12 @@ export function PortalPushPrompt() {
       toast.success('Notifications enabled');
       return;
     }
-    if (push.permission === 'denied') {
+    // Live value, not the prop: the hook's state updates inside enablePush(),
+    // so this closure still holds the pre-click permission ('default') and would
+    // miss a deny that just happened.
+    const livePermission: NotificationPermission =
+      typeof Notification !== 'undefined' ? Notification.permission : push.permission;
+    if (livePermission === 'denied') {
       // Permanently blocked for this origin - requestPermission can never
       // prompt again, so guide instead of leaving a dead button.
       setBlocked(true);
@@ -125,11 +130,21 @@ export function PortalPushPrompt() {
   };
 
   // Hidden while: the latch is set, capability has not resolved, the browser
-  // cannot push here, or this device is already subscribed. A buyer who cannot
-  // receive push is never shown a promise the app cannot keep - except for the
-  // install hint above, which is the one offer that is actionable.
+  // cannot push here, this device is already subscribed, or the buyer has
+  // already granted notifications at the browser level (2026-12-04 - asking
+  // someone who has said yes to "enable notifications" again is the same
+  // never-repeat-a-question rule the staff shell's prompt follows; a permitted
+  // but unregistered device is invisible here because a CUSTOMER has no Settings
+  // to repair from, and re-posting the subscription needs a gesture we only have
+  // while the card is up - so it is retried on the next subscribe attempt rather
+  // than nagged). A buyer who cannot receive push is never shown a promise the
+  // app cannot keep - except for the install hint above, which is the one offer
+  // that is actionable.
   if (dismissed || !push.checked) return null;
-  if (!installHint && (!push.isSupported || push.isSubscribed)) return null;
+  if (!installHint) {
+    if (!push.isSupported || push.isSubscribed) return null;
+    if (push.permission === 'granted') return null;
+  }
 
   return (
     <div
