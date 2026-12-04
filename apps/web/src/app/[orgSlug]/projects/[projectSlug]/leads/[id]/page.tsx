@@ -202,9 +202,16 @@ export default function LeadDetailPage() {
 
           {/* Right - embedded chat (permanently visible on desktop).
               LeadChatPane renders its own Card (border + rounding).
-              Cap the aside to the viewport + sticky so the composer is
-              always visible and the scroller can't grow the page. */}
-          <aside className="min-w-0 self-start overflow-hidden lg:sticky lg:top-24 lg:h-[calc(100dvh-14rem)]">
+              
+              2026-12-04 (owner: "lead chatpanel height"): this was a FIXED
+              `h-[calc(100dvh-14rem)]`, which is only correct while the aside
+              starts at a known offset. Once the page header grew, the box ran
+              past the fold and the composer and the 24-hour notice were cut off -
+              the panel's own bottom border was off screen. A cap cannot do that:
+              the card is content-sized up to the space available, and when the
+              content is longer, the MESSAGE LIST scrolls and the footer stays
+              put (shrink-0 on the header and footer inside the pane). */}
+          <aside className="max-h-[calc(100dvh-6rem)] min-w-0 self-start overflow-hidden lg:sticky lg:top-20 lg:flex lg:min-h-[26rem]">
             <LeadChatPane
               leadId={leadId}
               leadName={lead.name}

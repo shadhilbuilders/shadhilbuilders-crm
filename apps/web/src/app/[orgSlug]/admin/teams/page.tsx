@@ -27,12 +27,17 @@ import {
   Heading,
   Loading,
   Switch,
+  TooltipContent,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
   TypographyP,
   toast,
 } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import {
   LuEllipsis,
+  LuInfo,
   LuPencil,
   LuPlus,
   LuTrash2,
@@ -328,23 +333,65 @@ function TeamsTable({
         // the switch is not merely advisory. Existing leads stay where they are -
         // closing a team is a routing decision, not a migration.
         id: 'acceptsLeads',
-        header: 'Takes leads',
+        // The header carries the meaning, because a switch labelled "Takes
+        // leads" is ambiguous until you know which way is which (owner request,
+        // 2026-12-04).
+        header: () => (
+          <span className="inline-flex items-center gap-1">
+            Takes leads
+            <TooltipProvider>
+              <TooltipRoot>
+                <TooltipTrigger
+                  className="text-muted-foreground/60 hover:text-muted-foreground inline-flex cursor-help items-center"
+                  aria-label="What does Takes leads mean?"
+                  data-qa="teams-takes-leads-info"
+                >
+                  <LuInfo className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-72">
+                  <div className="space-y-1.5 text-xs">
+                    <p>
+                      <span className="font-medium">On</span> - this team is a destination for
+                      leads. New leads can land here and an admin can reassign leads into it,
+                      subject to the team&apos;s auto-assign setting.
+                    </p>
+                    <p>
+                      <span className="font-medium">Off</span> - nobody assigns a lead to this team:
+                      not the round-robin, not auto-assign, not the team&apos;s own manager, and not
+                      an admin picking it by hand. The team keeps its members, projects and visits.
+                    </p>
+                    <p>Leads already on the team stay where they are.</p>
+                  </div>
+                </TooltipContent>
+              </TooltipRoot>
+            </TooltipProvider>
+          </span>
+        ),
         cell: ({ row }) => {
           const takesLeads = row.original.acceptsLeads !== false;
+          const switchId = `team-accepts-leads-switch-${row.original.id}`;
           return (
+            // The row opens the team when clicked. A switch inside a clickable
+            // row must not navigate - so the word beside it is a real <label>
+            // for the switch (clicking "On"/"Off" toggles it), and the row
+            // handler skips role=switch and labels (owner, 2026-12-04).
             <div className="flex items-center gap-2">
               <Switch
+                id={switchId}
                 checked={takesLeads}
                 disabled={leadsSwitchBusyTeamId === row.original.id}
                 onCheckedChange={(checked) => onToggleLeads(row.original, !!checked)}
                 aria-label={`Assign leads to ${row.original.name}`}
                 data-qa={`team-accepts-leads-${row.original.id}`}
               />
-              <span
-                className={`text-xs ${takesLeads ? 'text-muted-foreground' : 'text-foreground font-medium'}`}
+              <label
+                htmlFor={switchId}
+                className={`cursor-pointer text-xs ${
+                  takesLeads ? 'text-muted-foreground' : 'text-foreground font-medium'
+                }`}
               >
                 {takesLeads ? 'On' : 'Off'}
-              </span>
+              </label>
             </div>
           );
         },
@@ -413,7 +460,10 @@ function TeamsTable({
           onClick: (row, event) => {
             const target = event.target;
             if (!(target instanceof Element)) return;
-            if (target.closest('a, button, [role="menuitem"]')) return;
+            // Switches and their labels act on the row's data, not on the row
+            // itself - a switch that navigates is a switch nobody can use
+            // (owner, 2026-12-04).
+            if (target.closest('a, button, [role="menuitem"], [role="switch"], label')) return;
             router.push(orgHref(orgSlug, `/admin/teams/${row.original.id}`));
           },
         }}

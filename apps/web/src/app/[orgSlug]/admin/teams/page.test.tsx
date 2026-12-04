@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   // T-TEAM-LEADS-CLOSED (2026-12-04): the page now also toggles a team's lead
   // switch, so the hook mock must expose the mutation.
   useUpdateTeam: vi.fn(),
+  // The row is clickable (it opens the team). Held here so a test can prove the
+  // lead switch does NOT go through it.
+  push: vi.fn(),
 }));
 
 vi.mock('@/hooks/queries/teams', () => ({
@@ -42,7 +45,7 @@ vi.mock('@/lib/tenant-context', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: mocks.push }),
 }));
 
 import TeamsPage from './page';
@@ -171,6 +174,51 @@ describe('TeamsPage - org teams list', () => {
     expect(on?.getAttribute('aria-checked')).toBe('true');
     expect(off?.getAttribute('aria-checked')).toBe('false');
     expect(on?.getAttribute('aria-label')).toBe('Assign leads to Takes Work');
+  });
+
+  it('the lead switch does not navigate - clicking it (or its label) stays put', async () => {
+    // Owner report, 2026-12-04: flipping the switch opened the team page, because
+    // the whole row is a click target. The switch and the "On"/"Off" label belong
+    // to the row's DATA, not to the row's navigation.
+    const mutate = vi.fn();
+    mocks.useUpdateTeam.mockReturnValue({ mutate, isPending: false, variables: undefined });
+    mocks.push.mockClear();
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', role: 'ADMIN', name: 'Admin', email: 'a@x' },
+      isPending: false,
+      error: null,
+    });
+    mocks.useTeams.mockReturnValue({
+      data: [
+        {
+          id: 't-1',
+          name: 'Construction Desk',
+          defaultAssigneeId: null,
+          memberCount: 2,
+          managerId: null,
+          managerName: null,
+          autoAssignLeads: false,
+          acceptsLeads: false,
+          ownerName: 'Deepak Owner',
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    await mount();
+    const label = container?.querySelector('label[for="team-accepts-leads-switch-t-1"]');
+    expect(label?.textContent).toBe('Off');
+    await act(async () => {
+      label?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(mocks.push).not.toHaveBeenCalled();
+
+    const control = container?.querySelector('[data-qa="team-accepts-leads-t-1"]');
+    await act(async () => {
+      control?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it('renders team rows (name, manager, member count)', async () => {

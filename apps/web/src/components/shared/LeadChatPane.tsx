@@ -640,11 +640,14 @@ export function LeadChatPane({
 
   return (
     <CardRoot
-      className="border-border flex h-full min-h-80 flex-col gap-0 overflow-hidden border pt-0"
+      // min-h-0, not min-h-80: the pane lives under a max-height cap on the
+      // lead page, and a 320px floor inside a shorter box is what pushed the
+      // composer out of view (2026-12-04). The floor belongs to the aside.
+      className="border-border flex min-h-0 flex-col gap-0 overflow-hidden border pt-0"
       data-qa="lead-chat-card"
     >
       {/* Conversation header - who you're talking to + thread toggle */}
-      <div className="border-border flex items-center gap-3 border-b px-4 py-3">
+      <div className="border-border flex shrink-0 items-center gap-3 border-b px-4 py-3">
         <AvatarRoot className="h-8 w-8 shrink-0 rounded-full">
           <AvatarFallback className="rounded-full text-xs">{initials(displayName)}</AvatarFallback>
         </AvatarRoot>
@@ -793,7 +796,10 @@ export function LeadChatPane({
         </div>
       </CardContent>
 
-      <CardFooter className="flex flex-col gap-2 border-t p-2">
+      {/* shrink-0: the composer and the WhatsApp-window notice are the point of
+          this panel - they must never be the thing flexbox drops when space is
+          tight. The message list above is what scrolls. */}
+      <CardFooter className="flex shrink-0 flex-col gap-2 border-t p-2">
         <form onSubmit={onSubmit} className="w-full" data-qa="chat-send-form">
           {/* MEDIA (2026-09-17): hidden file input driving the paperclip button. */}
           <input
