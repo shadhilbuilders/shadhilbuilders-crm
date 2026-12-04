@@ -1091,24 +1091,55 @@ describe.skipIf(!HAS_DB)('VisitsService.create - which leads accept a visit', ()
     expect(after?.ownerId).toBe(TC_ID);
   });
 
-  it('refuses a telecaller booking who does not name the exec', async () => {
-    // The `?? actor.sub` fallback made the telecaller the visit's assignee, and a
-    // telecaller may not drive VISIT_SCHEDULED -> VISITED, so the lead froze after
-    // the visit with nothing on screen explaining why. Refuse up front instead.
+  it('lets a telecaller book without naming who attends, holding the visit themselves', async () => {
+    // 2026-12-04 (owner): "who attends" is optional for every role. The old rule
+    // refused this call up front, because a telecaller-held visit can only be
+    // marked NO_SHOW by that telecaller - a manager/admin has to close it as
+    // COMPLETED before the lead moves past Visit booked. The owner decided a
+    // booking that cannot be made is the worse failure, so the refusal is gone
+    // and the visit is the telecaller's.
     const leadId = await seedLeadInState('VISIT_REQUESTED');
+    const created = await service.create(
+      actorFor(TC_ID, 'TELECALLER') as never,
+      {
+        leadId,
+        scheduledFor: new Date(Date.now() + 86_400_000).toISOString(),
+      } as never,
+    );
+
+    expect(created.leadId).toBe(leadId);
+    expect(created.status).toBe('SCHEDULED');
+    expect(created.userId).toBe(TC_ID);
+
+    const rows = await adminSeed((db) =>
+      db.siteVisit.findMany({ where: { leadId }, select: { userId: true, status: true } }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({ userId: TC_ID, status: 'SCHEDULED' });
+  });
+
+  it('still refuses a visit handed to someone who cannot conduct one', async () => {
+    // The field being optional does not make any value acceptable: naming a
+    // TELECALLER explicitly stays a 400, because that person cannot conduct a
+    // site visit and the lead would strand at VISIT_SCHEDULED with no one able
+    // to record the outcome.
+    const leadId = await seedLeadInState('VISIT_REQUESTED');
+    // ADMIN, so the lead is visible and the failure can only be the assignee's
+    // role - a manager outside the lead's team gets a 404 here instead, which
+    // would pin the wrong thing.
     await expect(
       service.create(
-        actorFor(TC_ID, 'TELECALLER') as never,
+        actorFor(ADMIN_ID, 'ADMIN') as never,
         {
           leadId,
           scheduledFor: new Date(Date.now() + 86_400_000).toISOString(),
+          salesExecId: TC_ID,
         } as never,
       ),
     ).rejects.toMatchObject({
       name: 'BadRequestException',
-      message: expect.stringContaining('must name the sales exec'),
+      message: expect.stringContaining('SALES_EXEC or higher'),
     });
-    // Nothing was written: the refusal happens before the visit row exists.
     const visits = await adminSeed((db) => db.siteVisit.count({ where: { leadId } }));
     expect(visits).toBe(0);
   });

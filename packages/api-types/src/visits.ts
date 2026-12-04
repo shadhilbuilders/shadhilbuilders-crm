@@ -137,7 +137,7 @@ export const UpdateVisitOutcomeDtoSchema = z.object({
 export type UpdateVisitOutcomeDto = z.infer<typeof UpdateVisitOutcomeDtoSchema>;
 
 /**
- * PATCH /api/visits/:id/reschedule - same shape as create, but pinned to
+ * POST /api/visits/:id/reschedule - same shape as create, but pinned to
  * an existing visit. The old visit row is marked RESCHEDULED and the new
  * one carries `rescheduledFromId`.
  */

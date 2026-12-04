@@ -635,17 +635,23 @@ export function leadSyncNoteOf(data: unknown): string | null {
 }
 
 /**
- * Reschedule a site visit (drag-and-drop on the calendar). PATCH
+ * Reschedule a site visit (drag-and-drop on the calendar). POST
  * /api/visits/:id/reschedule - the old visit is marked RESCHEDULED and a
  * new row carries `rescheduledFromId`. The server enforces `scheduledFor`
  * must be in the future.
+ *
+ * POST, not PATCH (fixed 2026-12-04). This hook sent PATCH while the controller
+ * declares `@Post(':id/reschedule')`, so every reschedule answered 404 and the
+ * dialog reported "Reschedule failed" - the whole feature was dead, including
+ * the calendar's drag-reschedule which shares this hook. The route is the
+ * authority; keep the verb here in step with `visits.controller.ts`.
  */
 export function useRescheduleVisit() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: RescheduleVisitDto) =>
       api<unknown>(`/visits/${body.visitId}/reschedule`, {
-        method: 'PATCH',
+        method: 'POST',
         json: body,
       }),
     onSuccess: () => {

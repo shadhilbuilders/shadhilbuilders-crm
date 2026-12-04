@@ -409,19 +409,28 @@ export class VisitsService {
   }
 
   /**
-   * Who conducts the visit. `salesExecId` is REQUIRED from anyone who cannot
-   * conduct a visit themselves: the `?? actor.sub` fallback made a telecaller the
-   * assignee of their own booking, and the lead then froze at VISIT_SCHEDULED
-   * after the visit, because a telecaller may not drive the handoff to VISITED.
-   * A manager, exec, admin or owner booking their own visit still leaves the
-   * field empty and means "me".
+   * Who holds the visit. `salesExecId` is OPTIONAL for everyone (owner's call,
+   * 2026-12-04): omitted means the booking actor. An explicit id is validated by
+   * the caller, so a visit can never be handed to someone who cannot conduct
+   * one - but choosing nobody is a valid booking.
    */
   private resolveAssignee(actor: JwtPayload, salesExecId: string | undefined): string {
-    if (salesExecId !== undefined) return salesExecId;
-    if ((VISIT_CONDUCTOR_ROLES as readonly string[]).includes(actor.role)) return actor.sub;
-    throw new BadRequestException(
-      `A ${actor.role} must name the sales exec who will conduct this visit (salesExecId).`,
-    );
+    // 2026-12-04 (owner): "who attends" is OPTIONAL, for every role that can
+    // book. A telecaller who names nobody holds the visit themselves.
+    //
+    // The earlier rule refused a telecaller without an exec, on the theory that
+    // a telecaller-held visit freezes the lead: a TELECALLER may only record
+    // NO_SHOW (`canLogVisitOutcome`), so only a manager/admin can close it as
+    // COMPLETED and move the lead to VISITED. That trade is the owner's to make
+    // and he made it - a booking that cannot be made at all is worse than one
+    // that a manager has to close. The consequence is real and documented in
+    // `updateOutcome`: a telecaller-held visit stays at Visit booked until a
+    // manager/admin records the outcome.
+    //
+    // An EXPLICIT salesExecId is still validated by the caller
+    // (`assertConductsVisits`): naming a telecaller as the conductor stays a
+    // 400, because that person genuinely cannot conduct a site visit.
+    return salesExecId ?? actor.sub;
   }
 
   /**
@@ -484,7 +493,11 @@ export class VisitsService {
       if (assignee === null) {
         throw new NotFoundException(`User ${userId} not found`);
       }
-      assertConductsVisits(assignee.role);
+      // Only a NAMED conductor has to be able to conduct. When the field was
+      // left empty the actor holds the visit, and a telecaller may do that
+      // (2026-12-04) - refusing their own role here is what made "who attends"
+      // mandatory for the role that books most visits.
+      if (dto.salesExecId !== undefined) assertConductsVisits(assignee.role);
 
       // T-VISIT-EXEC-LEAD-VISIBILITY (2026-09-28): give the conducting exec
       // access to the lead (see the helper's doc comment for why the
@@ -1137,7 +1150,10 @@ export class VisitsService {
       if (assignee === null) {
         throw new NotFoundException(`User ${userId} not found`);
       }
-      assertConductsVisits(assignee.role);
+      // Same rule as create: only a NAMED conductor is role-checked. An empty
+      // field keeps whoever already holds the visit, and a telecaller holding
+      // their own booking must still be able to move it (2026-12-04).
+      if (dto.salesExecId !== undefined) assertConductsVisits(assignee.role);
 
       // T-VISIT-EXEC-LEAD-VISIBILITY (2026-09-28): a re-scheduled visit can
       // move to a DIFFERENT exec, who needs the same access the original

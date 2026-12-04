@@ -8,25 +8,22 @@
 // packages/api-types/src/visits.ts - the server validates the same
 // shape and surfaces errors verbatim via toast.
 //
-// scheduledFor is required (must be in the future per the Zod refine);
-// salesExecId is required from a telecaller and optional for a manager or exec,
-// who may omit it and mean "me" (visits.service.ts resolveAssignee).
+// scheduledFor is required (must be in the future per the Zod refine).
+// salesExecId - "who attends" - is OPTIONAL FOR EVERYONE as of 2026-12-04
+// (owner's call). Leaving it blank means the booking holds the visit themselves;
+// naming someone still requires a conductor (SALES_EXEC or higher), which the
+// server validates.
 //
-// T-DASH-QUEUE (2026-09-16) - TELECALLER FIX. Two things blocked a telecaller
-// from scheduling a visit at all, both verified against the running server:
-//   1. `visits.service.create` sets `userId = dto.salesExecId ?? actor.sub`
-//      (visits.service.ts:245) and then rejects any assignee that is not
-//      SALES_EXEC-or-higher (:255-264). A telecaller who leaves the exec blank
-//      therefore gets a 400: "Visit assignee must be SALES_EXEC or higher
-//      (got TELECALLER)". Omitting the exec is not a valid path for them.
-//   2. The exec picker is fed by `/users/project/:id/sales-execs`, which
-//      returns [] for TELECALLER (users.service.ts:1011-1013) - so the picker
-//      was EMPTY and there was no way to fill the field in.
-// Fix: for a telecaller, source the picker from `/users/team` (staff scope =
-// team + manager, already powering the chat @mention picker) filtered to
-// SALES_EXEC/MANAGER, and make the field REQUIRED so a blank submit - which
-// would 400 - is impossible. No backend change: supplying a valid salesExecId
-// passes the existing assignee check.
+// HISTORY, because the old rule had a real reason and its cost is still real:
+// a telecaller used to be FORCED to name a sales exec. `create` set
+// `userId = dto.salesExecId ?? actor.sub` and then rejected any non-conductor
+// assignee, so a blank field 400'd; and the picker was empty for a telecaller
+// (it read `/users/project/:id/sales-execs`, which returns [] for them), so the
+// fix at the time was a team-sourced picker plus `required`. The owner has since
+// decided a booking that cannot be made is worse than one a manager has to
+// close: a telecaller-held visit can only be marked NO_SHOW by that telecaller,
+// so a manager/admin closes it as COMPLETED and the lead moves on. That
+// consequence is deliberate - see `resolveAssignee` in visits.service.ts.
 import { useEffect, useMemo } from 'react';
 
 import type { FormFieldItemType } from '@paalstack/react-ui';
@@ -171,7 +168,6 @@ export function ScheduleVisitDialog({
   // A telecaller CANNOT omit the exec: the server falls back to the actor and
   // then rejects a TELECALLER assignee with a 400. So required for them, and
   // only for them - a manager's blank field legitimately means "me".
-  const execRequired = isTelecaller;
 
   // When a lead is preselected AND the form has a real value for it, hide the
   // picker: from the work queue the telecaller clicked a specific lead, so
@@ -179,18 +175,8 @@ export function ScheduleVisitDialog({
   // back to showing the picker when there is nothing preselected.
   const hideLeadPickerEffective = hideLeadPicker || (initialLeadId ?? '').length > 0;
 
-  // The exec field's rule has to be built per role, so the resolver schema is
-  // derived from the module-scope one rather than forked.
-  const schema = useMemo(
-    () =>
-      execRequired
-        ? scheduleVisitSchema.refine((v) => (v.salesExecId ?? '').length > 0, {
-            message: 'Select who will attend the visit',
-            path: ['salesExecId'],
-          })
-        : scheduleVisitSchema,
-    [execRequired],
-  );
+  // No per-role rule any more: the field is optional for everyone, so the
+  // module-scope schema is the resolver's schema (2026-12-04).
 
   // Default to tomorrow at 10am - gives the user a sensible starting
   // point while still requiring them to confirm the date. When a calendar
@@ -214,7 +200,7 @@ export function ScheduleVisitDialog({
   }, [initialDate]);
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(scheduleVisitSchema),
     defaultValues: {
       leadId: initialLeadId ?? '',
       scheduledForDate: defaultDate,
@@ -377,13 +363,11 @@ export function ScheduleVisitDialog({
           {
             type: 'combobox' as const,
             name: 'salesExecId',
-            // Required for a telecaller (see T-DASH-QUEUE note at top): the
-            // server rejects a TELECALLER assignee, so a blank field would 400.
-            // For MANAGER/ADMIN blank legitimately means "me", so optional.
-            // A manager can conduct a visit too (the server accepts SALES_EXEC or
-            // higher), so the label names the act rather than one role.
-            label: execRequired ? 'Who attends the visit' : 'Who attends (optional)',
-            required: execRequired,
+            // Optional for everyone (2026-12-04): blank means the booking holds
+            // the visit. The label names the act, not a role, because a manager
+            // or admin can conduct a visit too.
+            label: 'Who attends (optional)',
+            required: false,
             options: salesExecOptions,
             placeholder: 'Search a sales exec...',
             comboboxProps: {

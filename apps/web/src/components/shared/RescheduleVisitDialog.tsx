@@ -10,7 +10,7 @@
 //
 // IT IS A SIBLING OF ScheduleVisitDialog ON PURPOSE, not a variant of it. The
 // two hit different endpoints with different DTOs (`POST /api/visits` vs
-// `PATCH /api/visits/:id/reschedule`), and reschedule must NOT offer a lead
+// `POST /api/visits/:id/reschedule`), and reschedule must NOT offer a lead
 // picker: the lead is fixed by the visit being moved. Forking the create form
 // would have meant a `mode` prop threaded through every field - the
 // over-configuration the component guidelines warn about - so this is a small
