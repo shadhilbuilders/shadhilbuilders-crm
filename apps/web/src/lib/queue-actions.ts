@@ -123,11 +123,16 @@ export function queueActionsFor({
     return [{ kind: 'scheduleVisit', label: 'Schedule visit', dataQa: 'queue-schedule-visit' }];
   }
 
-  // VISIT_SCHEDULED: the telecaller's only outcome is No-show. There is NO
-  // VISITED transition here for any role - recording the visit belongs to the
-  // exec's own visit surface, not to a queue button.
+  // VISIT_SCHEDULED: the person who attended records what happened. That is
+  // "Visit done" (VISITED) or "No show".
+  //
+  // 2026-12-04 (owner): the telecaller gets BOTH. They can conduct the visit -
+  // in a one-team project they usually do - and the lead machine now lets them
+  // drive VISIT_SCHEDULED -> VISITED, so offering it is honest. It was hidden
+  // before because the API refused it, and an offered-and-refused button reads
+  // as a broken tool.
   if (status === 'VISIT_SCHEDULED') {
-    return [transition('NO_SHOW', 'No show')];
+    return [transition('VISITED', 'Visit done'), transition('NO_SHOW', 'No show')];
   }
 
   // The exec's lane.

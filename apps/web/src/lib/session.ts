@@ -275,12 +275,18 @@ export function canScheduleLeadVisit(role: Role | undefined): boolean {
 /** Exec conducts/log outcomes; telecaller can mark NO_SHOW only. */
 export function canLogVisitOutcome(
   role: Role | undefined,
-  outcome: 'COMPLETED' | 'NO_SHOW' | 'CANCELLED' | 'RESCHEDULED',
+  // Kept in the signature on purpose: the rule is per-OUTCOME, and the day some
+  // role is allowed one outcome but not another this argument is where it goes.
+  // Today every role that can record one can record all of them.
+  _outcome: 'COMPLETED' | 'NO_SHOW' | 'CANCELLED' | 'RESCHEDULED',
 ): boolean {
   if (role === undefined) return false;
   if (isAdminLike(role) || isManager(role)) return true;
-  if (role === 'SALES_EXEC') return outcome !== 'NO_SHOW';
-  if (role === 'TELECALLER') return outcome === 'NO_SHOW';
+  // 2026-12-04 (owner): "a telecaller can do the work for a sales exec as well".
+  // A telecaller may attend the site and record any outcome, so the panel offers
+  // what the API accepts. Before this the split (telecaller schedules, exec
+  // conducts) hid "Mark completed" from the one person who was actually there.
+  if (role === 'SALES_EXEC' || role === 'TELECALLER') return true;
   return false;
 }
 

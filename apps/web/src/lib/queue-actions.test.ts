@@ -33,11 +33,13 @@ describe('queueActionsFor - the telecaller lane', () => {
     ]);
   });
 
-  it('NEVER offers a route to VISITED, for any role', () => {
-    // The single most important assertion in this file. Recording a visit is
-    // the assigned exec's action, not a queue button.
+  it('offers VISITED only from a scheduled visit, never as a bare state flip', () => {
+    // 2026-12-04 (owner): "a telecaller can do the work for a sales exec as
+    // well", so the row that records a conducted visit now offers it. What is
+    // still forbidden is a route to VISITED from anywhere else - a lead cannot
+    // become "visited" without a visit to record.
     for (const role of ROLES) {
-      for (const status of ['NEW', 'CONTACTED', 'VISIT_SCHEDULED', 'VISITED', 'NO_SHOW']) {
+      for (const status of ['NEW', 'CONTACTED', 'VISITED', 'NO_SHOW', 'NEGOTIATION']) {
         const targets = queueActionsFor({ role, status })
           .filter((a) => a.kind === 'transition')
           .map((a) => (a.kind === 'transition' ? a.to : ''));
@@ -46,10 +48,12 @@ describe('queueActionsFor - the telecaller lane', () => {
     }
   });
 
-  it('gives the telecaller No-show as their only outcome on a scheduled visit', () => {
+  it('gives the telecaller both outcomes on a scheduled visit: done, or no-show', () => {
     const actions = queueActionsFor({ role: 'TELECALLER', status: 'VISIT_SCHEDULED' });
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({ kind: 'transition', to: 'NO_SHOW' });
+    expect(actions).toEqual([
+      expect.objectContaining({ kind: 'transition', to: 'VISITED' }),
+      expect.objectContaining({ kind: 'transition', to: 'NO_SHOW' }),
+    ]);
   });
 
   it('offers Schedule visit on every state that can accept one', () => {

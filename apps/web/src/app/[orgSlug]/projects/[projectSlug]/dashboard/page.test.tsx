@@ -289,15 +289,15 @@ describe('Work dashboard - one page, every action in place', () => {
     expect(link?.contains(toggle ?? null)).toBe(false);
   });
 
-  it('does NOT offer a telecaller the "visited" action the server refuses', async () => {
-    // Only the assigned SALES_EXEC (or manager/admin) records a visit. The page
-    // must not OFFER what the API will 403.
+  it('offers a telecaller both visit outcomes: done, or no-show', async () => {
+    // 2026-12-04 (owner): a telecaller can conduct the visit, so the API accepts
+    // VISITED from them (visits lane gained COMPLETED, lead lane gained the
+    // VISIT_SCHEDULED -> VISITED edge). The page must therefore OFFER it: an
+    // action the API allows but the UI hides is work the operator cannot do.
     LEADS.current = [lead({ status: 'VISIT_SCHEDULED' })];
     await mount();
     const out = html();
-    expect(out).not.toContain('data-qa="queue-move-visited"');
-    expect(out).not.toContain('Mark completed');
-    // Their outcome from a scheduled visit is No-show.
+    expect(out).toContain('data-qa="queue-move-visited"');
     expect(out).toContain('data-qa="queue-move-no_show"');
   });
 

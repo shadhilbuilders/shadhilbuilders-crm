@@ -1118,22 +1118,33 @@ describe.skipIf(!HAS_DB)('VisitsService.create - which leads accept a visit', ()
     expect(rows[0]).toEqual({ userId: TC_ID, status: 'SCHEDULED' });
   });
 
-  it('still refuses a visit handed to someone who cannot conduct one', async () => {
-    // The field being optional does not make any value acceptable: naming a
-    // TELECALLER explicitly stays a 400, because that person cannot conduct a
-    // site visit and the lead would strand at VISIT_SCHEDULED with no one able
-    // to record the outcome.
+  it('refuses a visit handed to someone who cannot conduct one', async () => {
+    // Optional does not mean "any value": a TELECALLER is a legitimate conductor
+    // now (2026-12-04), but an ENGINEER never conducts a sales visit, so naming
+    // one is still a 400. This is the assertion that keeps the conductor list
+    // from being widened by accident.
+    const engineer = await adminSeed(async (db) =>
+      db.user.upsert({
+        where: { id: `test-cve-eng-${RUN}` },
+        update: { role: 'ENGINEER' },
+        create: {
+          id: `test-cve-eng-${RUN}`,
+          email: `test-cve-eng-${RUN}@shadhilbuilders.in`,
+          name: 'CVE Engineer',
+          role: 'ENGINEER',
+          organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+          mustChangePassword: false,
+        },
+      }),
+    );
     const leadId = await seedLeadInState('VISIT_REQUESTED');
-    // ADMIN, so the lead is visible and the failure can only be the assignee's
-    // role - a manager outside the lead's team gets a 404 here instead, which
-    // would pin the wrong thing.
     await expect(
       service.create(
         actorFor(ADMIN_ID, 'ADMIN') as never,
         {
           leadId,
           scheduledFor: new Date(Date.now() + 86_400_000).toISOString(),
-          salesExecId: TC_ID,
+          salesExecId: engineer.id,
         } as never,
       ),
     ).rejects.toMatchObject({

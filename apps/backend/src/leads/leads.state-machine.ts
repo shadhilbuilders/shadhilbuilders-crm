@@ -83,11 +83,15 @@ const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR'];
  *     ("Drive the parent lead state on COMPLETED"). Before this it threw
  *     ROLE_FORBIDDEN for a real exec, because VISIT_SCHEDULED is not in the
  *     exec lane; the only test coverage ran as ADMIN, which masked it.
- *   - TELECALLER may NOT drive it. Only the exec (or manager/admin) marks a
- *     visit as conducted. The telecaller's outcomes from VISIT_SCHEDULED are
- *     NO_SHOW / RESCHEDULED / RNR / LOST, all of which stay permitted - the
- *     lane reuses the raw TRANSITIONS list, which is why VISITED had to be
- *     carved out explicitly rather than left to the lane check.
+ *   - The handoff edge is drivable by BOTH the exec and the telecaller
+ *     (2026-12-04, owner: "a telecaller can do the work for a sales exec as
+ *     well"). `VisitsService.updateOutcome` drives it when whoever CONDUCTED the
+ *     visit records it as COMPLETED, and in a single-team project that is often
+ *     the telecaller. Before the change the edge was exec-only and a
+ *     telecaller-held visit left the lead stuck at Visit booked - which is why
+ *     booking one used to be refused outright.
+ *   - Everything else from VISIT_SCHEDULED stays in the telecaller lane:
+ *     NO_SHOW / RESCHEDULED / RNR / LOST are theirs, and still are.
  *
  * Deliberately ONE edge, not "add VISIT_SCHEDULED to the exec lane": adding
  * the state would hand the exec the whole TRANSITIONS['VISIT_SCHEDULED'] list
@@ -139,8 +143,13 @@ function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean 
       'NO_SHOW',
     ];
     if (!telecallerLane.includes(from)) return false;
-    // The handoff edge is reserved for the exec.
-    if (isHandoffEdge) return false;
+    // 2026-12-04 (owner): the visit handoff is NO LONGER reserved for the exec.
+    // "A telecaller can do the work for a sales exec as well" - in a one-team
+    // project they are the person who attends the site, so a completed visit
+    // must be able to move the lead to VISITED. Without this the visit recorded
+    // COMPLETED while the lead sat at Visit booked, which is why the old code
+    // refused a telecaller-held visit at booking time. The restriction is gone,
+    // so the refusal is gone too.
     return TRANSITIONS[from].includes(to);
   }
 

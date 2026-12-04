@@ -146,12 +146,13 @@ export function ScheduleVisitDialog({
 
     if (!showExecPicker) return [];
 
-    // Only roles the SERVER will accept as a visit assignee (SALES_EXEC or
-    // higher). Offering a fellow telecaller would produce a 400.
+    // Only roles the SERVER accepts as the person attending: TELECALLER,
+    // SALES_EXEC or MANAGER (2026-12-04 - a telecaller can conduct the visit
+    // too, so offering one is no longer a 400).
     const assignable = (rows: unknown) =>
       Array.isArray(rows)
         ? (rows as { id: string; name: string; role: string }[]).filter(
-            (u) => u.role === 'SALES_EXEC' || u.role === 'MANAGER',
+            (u) => u.role === 'TELECALLER' || u.role === 'SALES_EXEC' || u.role === 'MANAGER',
           )
         : [];
 
@@ -165,9 +166,10 @@ export function ScheduleVisitDialog({
     return source.map(asOption);
   }, [showExecPicker, teamMembersQuery.data, projectSalesExecsQuery.data]);
 
-  // A telecaller CANNOT omit the exec: the server falls back to the actor and
-  // then rejects a TELECALLER assignee with a 400. So required for them, and
-  // only for them - a manager's blank field legitimately means "me".
+  // Blank is always valid now (2026-12-04): the booking holds the visit, and a
+  // telecaller is a legitimate conductor, so there is no role that must name
+  // somebody. Kept as a comment so the next reader does not re-add the rule that
+  // used to sit here.
 
   // When a lead is preselected AND the form has a real value for it, hide the
   // picker: from the work queue the telecaller clicked a specific lead, so

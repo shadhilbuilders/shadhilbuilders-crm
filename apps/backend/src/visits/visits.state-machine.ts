@@ -50,8 +50,13 @@ const ROLE_LANES: Readonly<Record<Role, Readonly<Record<VisitStatus, readonly Vi
     CANCELLED: [],
   },
   TELECALLER: {
-    SCHEDULED: ['CANCELLED', 'NO_SHOW', 'RESCHEDULED'],
-    RESCHEDULED: ['CANCELLED', 'NO_SHOW'],
+    // 2026-12-04 (owner): a telecaller can conduct the visit too, so COMPLETED
+    // leads their lane. The old split - telecaller schedules, exec carries it
+    // out - assumed two people were always available; in one-team projects the
+    // telecaller IS the person who goes. Their extra edges (cancel, reschedule)
+    // stay, because they are the ones re-engaging a lead afterwards.
+    SCHEDULED: ['COMPLETED', 'CANCELLED', 'NO_SHOW', 'RESCHEDULED'],
+    RESCHEDULED: ['COMPLETED', 'CANCELLED', 'NO_SHOW'],
     COMPLETED: [],
     NO_SHOW: ['RESCHEDULED', 'CANCELLED'],
     CANCELLED: [],

@@ -166,15 +166,12 @@ describe('canTransition - TELECALLER lane (NEW..VISIT_SCHEDULED + re-engagement)
     'RESCHEDULED',
     'NO_SHOW',
   ];
-  // Allowed outgoing edges from inside the lane, minus the ones the visit
-  // handoff reserves. The telecaller lane reuses the raw TRANSITIONS list
-  // for its `from` states, so VISIT_SCHEDULED → VISITED used to be permitted
-  // to a TELECALLER. The 2026-09-16 owner ruling closed that: only the exec
-  // (or manager/admin) marks a visit as conducted; the telecaller's outcome
-  // from this state is NO_SHOW, which returns the lead for re-engagement.
-  const HANDOFF_RESERVED: Readonly<Record<string, readonly LeadState[]>> = {
-    VISIT_SCHEDULED: ['VISITED'],
-  };
+  // The visit handoff (VISIT_SCHEDULED → VISITED) is NOT reserved from the
+  // telecaller any more: 2026-12-04 (owner) "a telecaller can do the work for a
+  // sales exec as well". They may attend the site and record the visit as done,
+  // and the lead has to follow or the deal strands at Visit booked. So the lane
+  // uses the raw TRANSITIONS list for every state it owns, including that edge.
+  const HANDOFF_RESERVED: Readonly<Record<string, readonly LeadState[]>> = {};
   for (const from of telecallerLane) {
     const reserved = HANDOFF_RESERVED[from] ?? [];
     for (const to of ALLOWED_EDGES[from]) {
@@ -191,7 +188,7 @@ describe('canTransition - TELECALLER lane (NEW..VISIT_SCHEDULED + re-engagement)
   // assertion that stops the hole from silently reopening.
   for (const [from, targets] of Object.entries(HANDOFF_RESERVED)) {
     for (const to of targets) {
-      it(`TELECALLER: ${from} → ${to} is ROLE_FORBIDDEN (handoff belongs to the exec)`, () => {
+      it(`TELECALLER: ${from} → ${to} is ROLE_FORBIDDEN`, () => {
         const result = canTransition({
           from: from as LeadState,
           to: to as LeadState,

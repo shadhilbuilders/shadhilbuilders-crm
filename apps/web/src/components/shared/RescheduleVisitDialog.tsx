@@ -91,8 +91,16 @@ export function RescheduleVisitDialog({
         const r = row as { id?: string; name?: string; email?: string; role?: string };
         if (typeof r.id !== 'string') return null;
         // A telecaller's source is the wider team list; narrow it to the roles
-        // the server accepts as an assignee (SALES_EXEC or MANAGER).
-        if (isTelecaller && r.role !== 'SALES_EXEC' && r.role !== 'MANAGER') return null;
+        // the server accepts as the person attending (2026-12-04: TELECALLER,
+        // SALES_EXEC or MANAGER - a telecaller can conduct the visit too).
+        if (
+          isTelecaller &&
+          r.role !== 'TELECALLER' &&
+          r.role !== 'SALES_EXEC' &&
+          r.role !== 'MANAGER'
+        ) {
+          return null;
+        }
         return { value: r.id, label: r.name ?? r.email ?? 'User' };
       })
       .filter((o): o is { value: string; label: string } => o !== null);

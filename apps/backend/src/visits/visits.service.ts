@@ -68,7 +68,14 @@ import { canTransition } from './visits.state-machine';
  * disagree: create validated the assignee's role, reschedule did not validate it
  * at all. One list and one guard, so a hole cannot reopen on one path only.
  */
-const VISIT_CONDUCTOR_ROLES = ['SALES_EXEC', 'MANAGER', 'ADMIN', 'OWNER'] as const;
+// TELECALLER joined the list on 2026-12-04 (owner): "a telecaller can do the
+// work for a sales exec as well". In a single-team project the telecaller is
+// often the only person who can physically attend, so naming them as the visit's
+// person is a real path, not a workaround. Their visit lane gained COMPLETED
+// (visits.state-machine) and the lead lane gained VISIT_SCHEDULED -> VISITED
+// (leads.state-machine), which is what makes a telecaller-conducted visit
+// actually finish instead of freezing the lead at Visit booked.
+const VISIT_CONDUCTOR_ROLES = ['TELECALLER', 'SALES_EXEC', 'MANAGER', 'ADMIN', 'OWNER'] as const;
 
 function assertConductsVisits(role: string): void {
   if (!(VISIT_CONDUCTOR_ROLES as readonly string[]).includes(role)) {

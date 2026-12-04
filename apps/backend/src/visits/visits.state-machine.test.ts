@@ -74,10 +74,14 @@ describe('visits.state-machine - canTransition', () => {
         true,
       );
     });
-    it('forbids SCHEDULED → COMPLETED (sales exec owns outcomes)', () => {
-      const r = canTransition({ from: 'SCHEDULED', to: 'COMPLETED', role: 'TELECALLER' });
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.code).toBe('ROLE_FORBIDDEN');
+    it('allows SCHEDULED → COMPLETED (a telecaller can conduct the visit too)', () => {
+      // 2026-12-04 (owner): the telecaller may do the exec's work. In a
+      // single-team project they are the person who attends, so recording the
+      // visit as done has to be theirs - and the lead now follows (see the
+      // handoff edge in leads.state-machine).
+      expect(canTransition({ from: 'SCHEDULED', to: 'COMPLETED', role: 'TELECALLER' }).ok).toBe(
+        true,
+      );
     });
     it('allows NO_SHOW → RESCHEDULED (re-engagement)', () => {
       expect(canTransition({ from: 'NO_SHOW', to: 'RESCHEDULED', role: 'TELECALLER' }).ok).toBe(
@@ -137,9 +141,9 @@ describe('visits.state-machine - allowedNextStates', () => {
     expect(next).toEqual(['COMPLETED', 'NO_SHOW', 'CANCELLED', 'RESCHEDULED']);
   });
 
-  it('TELECALLER SCHEDULED → [CANCELLED, NO_SHOW, RESCHEDULED]', () => {
+  it('TELECALLER SCHEDULED → [COMPLETED, CANCELLED, NO_SHOW, RESCHEDULED]', () => {
     const next = allowedNextStates('SCHEDULED', 'TELECALLER');
-    expect(next).toEqual(['CANCELLED', 'NO_SHOW', 'RESCHEDULED']);
+    expect(next).toEqual(['COMPLETED', 'CANCELLED', 'NO_SHOW', 'RESCHEDULED']);
   });
 
   it('SALES_EXEC SCHEDULED → [COMPLETED, NO_SHOW]', () => {
