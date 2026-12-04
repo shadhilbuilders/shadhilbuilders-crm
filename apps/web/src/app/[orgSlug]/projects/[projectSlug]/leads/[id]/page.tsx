@@ -23,7 +23,7 @@ import {
   toast,
 } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { LeadActionPanel } from '@/components/shared/LeadActionPanel';
 import { LeadFactsPanel } from '@/components/leads/lead-facts-panel';
@@ -36,6 +36,7 @@ import { ModulePending } from '@/components/shared/ModulePending';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useDeleteLead, useLead, useLeadActivities } from '@/hooks/queries/crm';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
+import { useFitViewportHeight } from '@/hooks/use-fit-viewport-height';
 import { labelFor } from '@/lib/labels';
 
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -56,6 +57,13 @@ export default function LeadDetailPage() {
 
   const leadQuery = useLead(leadId);
   const activitiesQuery = useLeadActivities(leadId);
+
+  // The chat panel is sized to the live viewport: measured from its own
+  // post-sticky top to 16px above the bottom, on scroll and on resize. A CSS
+  // constant cannot do that - the header above it changes height and the panel
+  // sticks once scrolled (owner, 2026-12-04).
+  const panelRef = useRef<HTMLElement | null>(null);
+  useFitViewportHeight(panelRef, { gap: 16, minHeight: 320 });
 
   // Delete lives here as well as in the list (2026-11-23): you decide a lead is
   // junk while READING it, and sending the operator back to the queue to hunt
@@ -203,15 +211,19 @@ export default function LeadDetailPage() {
           {/* Right - embedded chat (permanently visible on desktop).
               LeadChatPane renders its own Card (border + rounding).
               
-              2026-12-04 (owner: "lead chatpanel height"): this was a FIXED
-              `h-[calc(100dvh-14rem)]`, which is only correct while the aside
-              starts at a known offset. Once the page header grew, the box ran
-              past the fold and the composer and the 24-hour notice were cut off -
-              the panel's own bottom border was off screen. A cap cannot do that:
-              the card is content-sized up to the space available, and when the
-              content is longer, the MESSAGE LIST scrolls and the footer stays
-              put (shrink-0 on the header and footer inside the pane). */}
-          <aside className="max-h-[calc(100dvh-6rem)] min-w-0 self-start overflow-hidden lg:sticky lg:top-20 lg:flex lg:min-h-[26rem]">
+              2026-12-04 (owner: "chat panel bottom attach with viewport height,
+              small space at the bottom, calculate the viewport height
+              properly"): the height is MEASURED, not a fixed subtraction. The
+              panel starts under a header whose height changes and it sticks
+              once scrolled - two different offsets for one box - so
+              `useFitViewportHeight` reads the post-sticky top on every scroll
+              and resize and fills down to a 16px gap. The header and footer
+              inside the pane are shrink-0, so a long thread scrolls the message
+              list and never pushes the composer out of view. */}
+          <aside
+            ref={panelRef}
+            className="min-w-0 self-start overflow-hidden lg:sticky lg:top-20 lg:flex"
+          >
             <LeadChatPane
               leadId={leadId}
               leadName={lead.name}

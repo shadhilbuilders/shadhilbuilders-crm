@@ -643,7 +643,7 @@ export function LeadChatPane({
       // min-h-0, not min-h-80: the pane lives under a max-height cap on the
       // lead page, and a 320px floor inside a shorter box is what pushed the
       // composer out of view (2026-12-04). The floor belongs to the aside.
-      className="border-border flex min-h-0 flex-col gap-0 overflow-hidden border pt-0"
+      className="border-border flex h-full min-h-0 flex-col gap-0 overflow-hidden border pt-0"
       data-qa="lead-chat-card"
     >
       {/* Conversation header - who you're talking to + thread toggle */}
