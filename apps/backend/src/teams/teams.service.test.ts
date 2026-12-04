@@ -90,7 +90,12 @@ vi.mock('@shadhil/database', () => {
     // `select: { user: {...} } }` and gets the roster's ordinary members.
     teamMember: {
       findMany: vi.fn(
-        async (args: { select?: { user?: unknown }; where?: { userId?: string } } = {}) => {
+        async (
+          args: {
+            select?: { user?: unknown; teamId?: unknown };
+            where?: { userId?: string; teamId?: { in?: string[] } };
+          } = {},
+        ) => {
           if (args.select?.user !== undefined) {
             return [
               {
@@ -101,6 +106,16 @@ vi.mock('@shadhil/database', () => {
                   role: 'TELECALLER',
                 },
               },
+            ];
+          }
+          // TeamsService.list's live-seat count (select: { teamId: true },
+          // where: { teamId: { in }, user: { deletedAt: null } }). The fixture
+          // members are all live, so these are the same numbers the old
+          // `_count.teamMembers` produced: 4 and 2.
+          if (args.where?.teamId?.in !== undefined) {
+            return [
+              ...Array.from({ length: 4 }, () => ({ teamId: 'team-construction' })),
+              ...Array.from({ length: 2 }, () => ({ teamId: 'team-real-estate' })),
             ];
           }
           // TeamAccessService.getOrdinaryMemberTeamIds(userId) shape
@@ -216,7 +231,17 @@ describe('TeamsService.list', () => {
       defaultAssigneeId: true,
       managerId: true,
       manager: { select: { name: true } },
-      _count: { select: { teamMembers: true } },
+    });
+    // T-TEAM-MEMBER-COUNT (2026-12-04): the count is not `_count.teamMembers`
+    // any more - that counted soft-deleted accounts as seats. It comes from a
+    // live-member query instead (asserted below).
+    expect(args.select).not.toHaveProperty('_count');
+    expect(tx.teamMember.findMany).toHaveBeenCalledWith({
+      where: {
+        teamId: { in: ['team-construction', 'team-real-estate'] },
+        user: { deletedAt: null },
+      },
+      select: { teamId: true },
     });
     expect(args.orderBy).toEqual({ name: 'asc' });
   });

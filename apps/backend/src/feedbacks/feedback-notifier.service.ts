@@ -134,9 +134,10 @@ export class FeedbackNotifier {
       const copy = feedbackNotificationCopy(notice);
       // Org-level deep link: feedback has no lead and no unit, so there is no
       // project anchor to resolve. The triage page is org-scoped
-      // (`/{orgSlug}/admin/feedback`), which is also where notificationHref
-      // sends an in-app click.
-      const href = orgSlug !== null ? `/${orgSlug}/admin/feedback` : undefined;
+      // (`/{orgSlug}/feedback` since 2026-12-04 - it moved out of /admin so a
+      // manager can open it), which is also where notificationHref sends an
+      // in-app click.
+      const href = orgSlug !== null ? `/${orgSlug}/feedback` : undefined;
 
       let sent = 0;
       for (const recipientId of recipients) {

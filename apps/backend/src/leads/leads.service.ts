@@ -255,6 +255,61 @@ export class LeadsService {
   }
 
   /**
+   * Every team a user can OWN a lead in: their TeamMember rows plus the teams
+   * they lead.
+   *
+   * T-OWNER-TEAM (2026-12-04). `Team.managerId` is the ONLY link between a
+   * manager and the team they lead - a manager is not a TeamMember of it. So
+   * resolving "the target's team" from memberships alone returns nothing for
+   * the most common reassign target (a manager), and the callers below fell
+   * back to the lead's OLD team. The lead then belonged to a team whose
+   * manager was somebody else: invisible in the new owner's queue, visible in
+   * the previous manager's, and uneditable by the person who owns it.
+   */
+  private async ownedTeamIds(
+    tx: PrismaClient,
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const [memberships, managed] = await Promise.all([
+      tx.teamMember.findMany({
+        where: { userId, organizationId },
+        orderBy: { assignedAt: 'asc' },
+        select: { teamId: true },
+      }),
+      this.teamAccess.getManagedTeamIds(tx as never, userId, organizationId),
+    ]);
+    const ids: string[] = [];
+    for (const id of [...managed, ...memberships.map((m) => m.teamId)]) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }
+
+  /**
+   * May this actor act on this lead at all (reassign, set a co-owner, edit)?
+   *
+   * ADMIN/OWNER always. A MANAGER may act on any lead in a team they lead, AND
+   * on a lead they own or co-own whatever `teamId` it carries - which is
+   * exactly what the RLS update policies admit (`lead_update_manager` for the
+   * team lane, `lead_update_telecaller` for the owner/co-owner lane, which
+   * includes MANAGER). Denying the owner lane here while the database allows
+   * it is what made a manager-owned lead readable in the queue but impossible
+   * to move.
+   */
+  private async canActOnLead(
+    tx: PrismaClient,
+    actor: JwtPayload,
+    lead: { ownerId: string; coOwnerId?: string | null; teamId: string },
+  ): Promise<boolean> {
+    if (actor.role === 'ADMIN' || actor.role === 'OWNER') return true;
+    if (actor.role !== 'MANAGER') return false;
+    if (lead.ownerId === actor.sub || lead.coOwnerId === actor.sub) return true;
+    const managedTeamIds = await this.managerTeamIds(tx, actor);
+    return managedTeamIds.includes(lead.teamId);
+  }
+
+  /**
    * Build the Prisma `where` clause for the Lead list based on the
    * actor's role + the LeadFilterDto. Lives in one place so the role
    * scoping has a single source of truth and a single place to test.
@@ -301,9 +356,22 @@ export class LeadsService {
       where['ownerId'] = actor.sub;
     } else if (actor.role === 'MANAGER') {
       const teamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-      // Manager with no team sees nothing - narrow with a sentinel so the
-      // `where` is still well-formed.
-      where['teamId'] = teamIds.length > 0 ? { in: teamIds } : '__no_team__';
+      // A manager's queue is the teams they lead AND anything they own.
+      // Ownership is independent of the team column, and the team column can
+      // legitimately disagree with the owner (a lead reassigned before
+      // T-OWNER-TEAM kept the old team). The RLS select policies already admit
+      // MANAGER by ownerId/coOwnerId (`lead_select_telecaller`), so this
+      // mirrors the database instead of hiding rows the database would return.
+      // `AND` (not `OR`) so the search/linkedUser predicates above survive.
+      where['AND'] = [
+        {
+          OR: [
+            ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            { ownerId: actor.sub },
+            { coOwnerId: actor.sub },
+          ],
+        },
+      ];
     }
     // OWNER/ADMIN: no narrowing (RLS policies enforce cross-tenant
     // boundaries; role-scoping is the role lane only).
@@ -383,10 +451,14 @@ export class LeadsService {
       conditions.push(Prisma.sql`"ownerId" = ${actor.sub}`);
     } else if (actor.role === 'MANAGER') {
       const teamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
+      // Same lane as listWhere: the teams they lead PLUS what they own/co-own.
+      // Keep the two builders in step - `list()` reads THIS one, so a manager
+      // whose leads sit on another team's row would otherwise see an empty
+      // queue with a non-zero KPI, or the reverse.
       conditions.push(
         teamIds.length > 0
-          ? Prisma.sql`"teamId" IN (${Prisma.join(teamIds)})`
-          : Prisma.sql`"teamId" = '__no_team__'`,
+          ? Prisma.sql`("teamId" IN (${Prisma.join(teamIds)}) OR "ownerId" = ${actor.sub} OR "coOwnerId" = ${actor.sub})`
+          : Prisma.sql`("ownerId" = ${actor.sub} OR "coOwnerId" = ${actor.sub})`,
       );
     }
 
@@ -1054,6 +1126,15 @@ export class LeadsService {
       }
       ownerId = dto.assignedOwnerId;
       resolution = null; // forced-override path (audit logs this)
+      // T-OWNER-TEAM (2026-12-04): a lead owned by a MANAGER must sit on a team
+      // that manager LEADS. A manager is not a TeamMember of their own team, so
+      // the team resolution above (memberships / rotation / oldest default) had
+      // no way to land here, and the lead went to whichever team came first:
+      // owned by this manager, visible only in somebody else's queue.
+      if (isManager) {
+        const ownedTeams = await this.ownedTeamIds(client, ownerId, actor.organizationId);
+        if (ownedTeams.length > 0) teamId = ownedTeams[0]!;
+      }
     } else if (autoOwner !== null) {
       ownerId = autoOwner.userId;
       resolution = autoOwner.resolution;
@@ -1404,22 +1485,9 @@ export class LeadsService {
 
       // 2. Actor can reassign this lead at all? Same shape as
       //    assertCanEditLead (TELECALLER/SALES_EXEC cannot move
-      //    sideways; MANAGER must manage this lead's team; ADMIN/OWNER
-      //    always). T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): a
-      //    manager may lead multiple teams, checked via the FULL
-      //    DB-backed managed-team set (Team.managerId) - the legacy
-      //    `actor.teamId` equality fallback is gone (User.teamId no
-      //    longer exists).
-      const managesLeadTeam = async (teamId: string): Promise<boolean> => {
-        if (actor.role !== 'MANAGER') return false;
-        const managedTeamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-        return managedTeamIds.includes(teamId);
-      };
-      if (
-        actor.role !== 'ADMIN' &&
-        actor.role !== 'OWNER' &&
-        !(actor.role === 'MANAGER' && (await managesLeadTeam(existing.teamId)))
-      ) {
+      //    sideways; MANAGER must lead the lead's team OR own it;
+      //    ADMIN/OWNER always).
+      if (!(await this.canActOnLead(tx as unknown as PrismaClient, actor, existing))) {
         throw new ForbiddenException('You cannot reassign this lead');
       }
 
@@ -1427,10 +1495,10 @@ export class LeadsService {
       //    move to any user; MANAGER must match one of their teams.
       //    T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): "the right
       //    team" is resolved via the target's TeamMember rows now
-      //    (User.teamId is gone) - a target can be on multiple teams,
-      //    so a MANAGER's check looks for ANY overlap with their
-      //    managed-team set, and that overlapping team becomes the
-      //    lead's new teamId (below).
+      //    (User.teamId is gone). T-OWNER-TEAM (2026-12-04): the teams the
+      //    target LEADS are candidates too - a manager is not a TeamMember of
+      //    the team they lead, so membership alone resolved to nothing and the
+      //    lead kept the previous team.
       const [target, targetMemberships] = await Promise.all([
         // T-ORG-EXPLICIT: a User has `organizationId`, but `User` has no RLS,
         // so an id-only lookup resolves a user in ANOTHER ORG. Scope it.
@@ -1439,7 +1507,7 @@ export class LeadsService {
           select: { id: true, role: true, name: true },
         }),
         tx.teamMember.findMany({
-          where: { userId: dto.targetUserId },
+          where: { userId: dto.targetUserId, organizationId: actor.organizationId },
           orderBy: { assignedAt: 'asc' },
           select: { teamId: true },
         }),
@@ -1447,7 +1515,14 @@ export class LeadsService {
       if (target === null) {
         throw new NotFoundException(`Target user ${dto.targetUserId} not found`);
       }
-      const targetTeamIds = targetMemberships.map((m) => m.teamId);
+      const targetManagedTeamIds =
+        target.role === 'MANAGER'
+          ? await this.teamAccess.getManagedTeamIds(tx as never, target.id, actor.organizationId)
+          : [];
+      // A lead owned by a manager MUST sit on a team that manager leads, or
+      // their own queue cannot see it. Managed teams therefore outrank plain
+      // membership when both exist.
+      const targetTeamIds = [...targetManagedTeamIds, ...targetMemberships.map((m) => m.teamId)];
       let targetTeamId: string | null = targetTeamIds[0] ?? null;
       if (actor.role === 'MANAGER') {
         const managedTeamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
@@ -1636,21 +1711,9 @@ export class LeadsService {
         throw new NotFoundException(`Lead ${dto.leadId} not found`);
       }
 
-      // 2. Actor can set a co-owner on this lead at all? T-TEAM-
-      //    AUTHORITATIVE (2026-09-13 clean cutover): checks membership
-      //    in the actor's FULL DB-backed managed-team set (a manager
-      //    may lead multiple teams) - the legacy `actor.teamId`
-      //    equality fallback is gone (User.teamId no longer exists).
-      const managesLeadTeam = async (teamId: string): Promise<boolean> => {
-        if (actor.role !== 'MANAGER') return false;
-        const managedTeamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-        return managedTeamIds.includes(teamId);
-      };
-      if (
-        actor.role !== 'ADMIN' &&
-        actor.role !== 'OWNER' &&
-        !(actor.role === 'MANAGER' && (await managesLeadTeam(existing.teamId)))
-      ) {
+      // 2. Actor can set a co-owner on this lead at all? Same predicate as
+      //    reassign: the teams they lead OR ownership of the lead.
+      if (!(await this.canActOnLead(tx as unknown as PrismaClient, actor, existing))) {
         throw new ForbiddenException('You cannot assign a co-owner to this lead');
       }
 
@@ -1666,19 +1729,15 @@ export class LeadsService {
         if (target === null) {
           throw new NotFoundException(`Co-owner user ${dto.coOwnerId} not found`);
         }
-        // MANAGER may only co-own within one of their own teams.
-        // T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): resolved via
-        // the target's TeamMember rows (User.teamId is gone) - any
-        // overlap with the manager's managed-team set qualifies.
+        // MANAGER may only co-own within one of their own teams. A target who
+        // LEADS a team counts as being in it - they are not a TeamMember of
+        // their own team (T-OWNER-TEAM).
         if (actor.role === 'MANAGER') {
-          const [managedTeamIds, targetMemberships] = await Promise.all([
+          const [managedTeamIds, targetTeamIds] = await Promise.all([
             this.managerTeamIds(tx as unknown as PrismaClient, actor),
-            tx.teamMember.findMany({
-              where: { userId: target.id, organizationId: actor.organizationId },
-              select: { teamId: true },
-            }),
+            this.ownedTeamIds(tx as unknown as PrismaClient, target.id, actor.organizationId),
           ]);
-          const hasOverlap = targetMemberships.some((m) => managedTeamIds.includes(m.teamId));
+          const hasOverlap = targetTeamIds.some((id) => managedTeamIds.includes(id));
           if (!hasOverlap) {
             throw new ForbiddenException(
               'Manager can only assign a co-owner in one of their own teams',
@@ -2505,6 +2564,11 @@ export class LeadsService {
         id: { in: [...new Set(members.map((m) => m.userId))] },
         organizationId: actor.organizationId,
         role: 'TELECALLER',
+        // T-DELETE-FREES-SEAT (2026-12-04): a soft-deleted account is not a
+        // candidate. Deleting a user now removes their TeamMember rows, but a
+        // row written before that change would still name somebody who cannot
+        // sign in - and the engine would keep handing them first-touch leads.
+        deletedAt: null,
       },
       select: { id: true },
     });
@@ -2680,15 +2744,7 @@ export class LeadsService {
     coOwnerId: string | null | undefined,
     teamId: string,
   ): Promise<void> {
-    if (actor.role === 'ADMIN' || actor.role === 'OWNER') return;
-    if (actor.role === 'MANAGER') {
-      // T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): DB-backed
-      // managed-team set (supports a manager leading multiple teams) -
-      // the legacy `actor.teamId` equality fallback is gone (User.teamId
-      // no longer exists).
-      const managedTeamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-      if (managedTeamIds.includes(teamId)) return;
-    }
+    if (await this.canActOnLead(tx, actor, { ownerId, coOwnerId, teamId })) return;
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       // Owner or co-owner of the lead can edit it (option B: co-owner
       // gets full view + work).

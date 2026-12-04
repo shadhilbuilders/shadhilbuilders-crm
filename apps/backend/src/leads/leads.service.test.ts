@@ -153,8 +153,8 @@ describe('listWhere - TELECALLER/SALES_EXEC scoped to own leads', () => {
   });
 });
 
-describe('listWhere - MANAGER scoped to own team(s)', () => {
-  it('MANAGER with one team: where.teamId === { in: [their team.id] }', async () => {
+describe('listWhere - MANAGER scoped to own team(s) PLUS what they own', () => {
+  it('MANAGER with one team: team lane is { in: [their team.id] } inside an AND group', async () => {
     const { service, tx } = makeService([{ id: 'team-xyz' }]);
     const where = await (
       service as unknown as {
@@ -165,7 +165,19 @@ describe('listWhere - MANAGER scoped to own team(s)', () => {
         ) => Promise<Record<string, unknown>>;
       }
     ).listWhere(tx, manager, { limit: 50, offset: 0 });
-    expect(where['teamId']).toEqual({ in: ['team-xyz'] });
+    // T-OWNER-TEAM (2026-12-04): a manager's lane is the teams they lead OR
+    // anything they own/co-own - the team column can legitimately disagree with
+    // the owner, and a lead owned by them must never be invisible to them.
+    expect(where['AND']).toEqual([
+      {
+        OR: [
+          { teamId: { in: ['team-xyz'] } },
+          { ownerId: manager.sub },
+          { coOwnerId: manager.sub },
+        ],
+      },
+    ]);
+    expect(where['teamId']).toBeUndefined();
     expect(tx.team.findMany).toHaveBeenCalledWith({
       where: {
         managerId: manager.sub,
@@ -176,7 +188,7 @@ describe('listWhere - MANAGER scoped to own team(s)', () => {
     });
   });
 
-  it('MANAGER leading multiple teams: where.teamId === { in: [...every managed team] }', async () => {
+  it('MANAGER leading multiple teams: every managed team is in the OR group', async () => {
     const { service, tx } = makeService([{ id: 'team-a' }, { id: 'team-b' }]);
     const where = await (
       service as unknown as {
@@ -187,10 +199,18 @@ describe('listWhere - MANAGER scoped to own team(s)', () => {
         ) => Promise<Record<string, unknown>>;
       }
     ).listWhere(tx, manager, { limit: 50, offset: 0 });
-    expect(where['teamId']).toEqual({ in: ['team-a', 'team-b'] });
+    expect(where['AND']).toEqual([
+      {
+        OR: [
+          { teamId: { in: ['team-a', 'team-b'] } },
+          { ownerId: manager.sub },
+          { coOwnerId: manager.sub },
+        ],
+      },
+    ]);
   });
 
-  it('MANAGER with NO team: where.teamId === sentinel so nothing returns', async () => {
+  it('MANAGER with NO team still sees the leads they own or co-own', async () => {
     const { service, tx } = makeService([]);
     const where = await (
       service as unknown as {
@@ -201,7 +221,34 @@ describe('listWhere - MANAGER scoped to own team(s)', () => {
         ) => Promise<Record<string, unknown>>;
       }
     ).listWhere(tx, manager, { limit: 50, offset: 0 });
-    expect(where['teamId']).toBe('__no_team__');
+    expect(where['AND']).toEqual([{ OR: [{ ownerId: manager.sub }, { coOwnerId: manager.sub }] }]);
+    expect(where['teamId']).toBeUndefined();
+  });
+
+  it('MANAGER: a search term is ANDed with the scope, not overwritten by it', async () => {
+    const { service, tx } = makeService([{ id: 'team-xyz' }]);
+    const where = await (
+      service as unknown as {
+        listWhere: (
+          tx: unknown,
+          actor: typeof manager,
+          dto: Record<string, unknown>,
+        ) => Promise<Record<string, unknown>>;
+      }
+    ).listWhere(tx, manager, { limit: 50, offset: 0, search: 'Majid' });
+    expect(where['OR']).toEqual([
+      { name: { contains: 'Majid', mode: 'insensitive' } },
+      { phone: { contains: 'Majid' } },
+    ]);
+    expect(where['AND']).toEqual([
+      {
+        OR: [
+          { teamId: { in: ['team-xyz'] } },
+          { ownerId: manager.sub },
+          { coOwnerId: manager.sub },
+        ],
+      },
+    ]);
   });
 });
 

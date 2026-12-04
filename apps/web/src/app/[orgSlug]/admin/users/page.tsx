@@ -626,15 +626,18 @@ function UserTable({
         // wider than the viewport. The name still links to the detail page, and
         // the search matches email, so nothing becomes unreachable.
         cell: ({ row }) => {
-          // Staff invited with a phone only carry a generated
-          // `noemail+<hex>@users.invalid` address (2026-11-21). Printing it would
-          // look like a real mailbox and invites people to try it, so the cell
-          // says what is true: there is no address, sign in by phone.
+          // 2026-12-04 (owner): the address is shown, even when it is the
+          // generated `noemail+<hex>@users.invalid` placeholder that a
+          // phone-only invite carries. Hiding it behind "No email" left the
+          // admin unable to tell WHICH placeholder belonged to whom once two
+          // accounts had one, and it is the value the search matches. The
+          // tooltip still says what the address means, so the placeholder is
+          // not read as a real mailbox.
           if (isPlaceholderEmail(row.original.email)) {
             return (
               <Tooltip content="This account signs in with its phone number">
-                <span className="text-muted-foreground text-sm italic" data-qa="users-no-email">
-                  No email
+                <span className="text-muted-foreground text-sm" data-qa="users-no-email">
+                  {row.original.email}
                 </span>
               </Tooltip>
             );

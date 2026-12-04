@@ -1660,13 +1660,15 @@ describe('T-ARM-SCHEMA 129th + 130th case: ManagerAssignmentRule SELECT policy',
 // Feedback (2026-09-11) - public submit + admin triage RLS.
 // ────────────────────────────────────────────────────────────────────────────
 // Feedback is a STANDALONE table (no teamId/leadId scope): the landing page
-// writes it as the PUBLIC_API service marker, and only ADMIN/OWNER can read
-// or mutate it. Five cases pin the policy set end-to-end:
+// writes it as the PUBLIC_API service marker, and MANAGER/ADMIN/OWNER can read
+// or mutate it (widened 2026-12-04, feedback_select_org_reader /
+// feedback_update_org_reader). Six cases pin the policy set end-to-end:
 //   (a) PUBLIC_API can INSERT (feedback_insert_public_api)
 //   (b) PUBLIC_API cannot SELECT (insert-only - no read policy)
-//   (c) MANAGER cannot SELECT (feedback_select_admin excludes managers)
-//   (d) ADMIN can SELECT (feedback_select_admin)
-//   (e) ADMIN can UPDATE status NEW -> REVIEWED (feedback_update_admin)
+//   (c) MANAGER can SELECT (feedback_select_org_reader)
+//   (d) TELECALLER cannot SELECT (not in the reader roles)
+//   (e) ADMIN can SELECT (feedback_select_org_reader)
+//   (f) ADMIN can UPDATE status NEW -> REVIEWED (feedback_update_org_reader)
 describe('Feedback - public submit + admin triage RLS', () => {
   let fixture: Fixture;
   let insertedId: string;
@@ -1767,7 +1769,7 @@ describe('Feedback - public submit + admin triage RLS', () => {
   );
 
   it.skipIf(!DATABASE_AVAILABLE)(
-    'MANAGER cannot SELECT feedback (admin-only read)',
+    'MANAGER can SELECT feedback (manager triage, 2026-12-04)',
     { timeout: 30_000 },
     async () => {
       const rows = await withRlsContext(
@@ -1775,6 +1777,30 @@ describe('Feedback - public submit + admin triage RLS', () => {
         {
           userId: fixture.managerAId,
           role: 'MANAGER',
+          organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+        },
+        async (tx) =>
+          (
+            tx as unknown as {
+              feedback: {
+                findMany: (a: { where: { id: string } }) => Promise<Array<{ id: string }>>;
+              };
+            }
+          ).feedback.findMany({ where: { id: insertedId } }),
+      );
+      expect(rows.length).toBe(1);
+    },
+  );
+
+  it.skipIf(!DATABASE_AVAILABLE)(
+    'TELECALLER cannot SELECT feedback (not a triage role)',
+    { timeout: 30_000 },
+    async () => {
+      const rows = await withRlsContext(
+        prisma,
+        {
+          userId: fixture.teleAId,
+          role: 'TELECALLER',
           organizationId: 'ceid01lpfe1esm8jwsxid41k28',
         },
         async (tx) =>

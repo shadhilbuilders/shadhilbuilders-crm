@@ -42,6 +42,9 @@ const TEAM_A_ID = createId();
 const TEAM_B_ID = createId();
 const ADMIN_ID = createId();
 const MGR_A_ID = createId();
+// T-OWNER-TEAM (2026-12-04): a second manager who LEADS team B and has NO
+// TeamMember row - the production shape (Team.managerId is the only link).
+const MGR_B_ID = createId();
 const TC_A_ID = createId();
 const TC_A2_ID = createId();
 const TC_B_ID = createId();
@@ -143,6 +146,20 @@ beforeAll(async () => {
     // fallback this fixture used to lean on has been removed) - set it
     // explicitly rather than relying on the manager's own User.teamId.
     await db.team.update({ where: { id: TEAM_A_ID }, data: { managerId: MGR_A_ID } });
+    // Manager who leads team B without a membership row on it.
+    await db.user.upsert({
+      where: { id: MGR_B_ID },
+      update: { role: 'MANAGER' },
+      create: {
+        id: MGR_B_ID,
+        email: `${MGR_B_ID}@test.local`,
+        name: 'Reassign Test Manager B',
+        role: 'MANAGER',
+        organizationId: ORG,
+        mustChangePassword: false,
+      },
+    });
+    await db.team.update({ where: { id: TEAM_B_ID }, data: { managerId: MGR_B_ID } });
     // TELECALLER in team A (current owner of the test lead).
     await db.user.upsert({
       where: { id: TC_A_ID },
@@ -347,6 +364,56 @@ describe.skipIf(!HAS_DB)('T-G1 LeadsService.reassign', () => {
     expect(row?.ownerId).toBe(TC_B_ID);
     expect(row?.teamId).toBe(TEAM_B_ID);
     expect(row?.ownerType).toBe('TELECALLER');
+    TEST_AUDIT_KEYS.push(LEAD_ID);
+  });
+
+  it('ADMIN reassigns to a MANAGER: the lead follows the team that manager LEADS, not the old one', async () => {
+    // Production shape (2026-12-04): a manager is not a TeamMember of the team
+    // they lead, so membership-only resolution returned nothing and the lead
+    // kept the previous owner's team - invisible in the new manager's queue.
+    const leads = makeLeadsService();
+    await leads.reassign(actorFor({ sub: ADMIN_ID, role: 'ADMIN' }), {
+      leadId: LEAD_ID,
+      targetUserId: MGR_B_ID,
+      reason: 'Test: reassign to a manager',
+    });
+    const row = await adminSeed(async (db) =>
+      db.lead.findUnique({
+        where: { id: LEAD_ID },
+        select: { ownerId: true, teamId: true, ownerType: true },
+      }),
+    );
+    expect(row?.ownerId).toBe(MGR_B_ID);
+    expect(row?.teamId).toBe(TEAM_B_ID);
+    expect(row?.ownerType).toBe('MANAGER');
+    TEST_AUDIT_KEYS.push(LEAD_ID);
+  });
+
+  it('MANAGER can reassign a lead they OWN that sits on a team they do not lead', async () => {
+    // The pre-fix legacy state: owned by MGR_A, still filed under team B.
+    await adminSeed(async (db) => {
+      await db.lead.update({
+        where: { id: LEAD_ID },
+        data: { ownerId: MGR_A_ID, teamId: TEAM_B_ID, ownerType: 'MANAGER' },
+      });
+    });
+
+    const leads = makeLeadsService();
+    const result = await leads.reassign(actorFor({ sub: MGR_A_ID, role: 'MANAGER' }), {
+      leadId: LEAD_ID,
+      targetUserId: TC_A2_ID,
+      reason: 'Test: owner lane on a foreign-team lead',
+    });
+    expect(result.ownerId).toBe(TC_A2_ID);
+
+    const row = await adminSeed(async (db) =>
+      db.lead.findUnique({
+        where: { id: LEAD_ID },
+        select: { ownerId: true, teamId: true },
+      }),
+    );
+    // Handing it to a team-A telecaller pulls the lead back onto team A.
+    expect(row?.teamId).toBe(TEAM_A_ID);
     TEST_AUDIT_KEYS.push(LEAD_ID);
   });
 

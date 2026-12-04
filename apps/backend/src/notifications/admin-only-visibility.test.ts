@@ -3,9 +3,9 @@
 // protects= `feedback.created` rows are served ONLY to ADMIN/OWNER, on all three
 //           read paths: the REST list, the unread badge count, and the SSE
 //           stream. A non-admin's `where` carries an explicit exclusion;
-// fails_when= a demoted ADMIN keeps seeing (and badging) feedback rows whose only
-//           destination `/{orgSlug}/admin/feedback` 403s for them, or the
-//           exclusion clobbers the tab's own type/typePrefix filter;
+// fails_when= a demoted ADMIN keeps seeing (and badging) feedback rows they are no
+//           longer meant to be paged for, or the exclusion clobbers the tab's own
+//           type/typePrefix filter;
 // why a READ gate at all: the emit-time audience (live ADMIN/OWNER rows) is
 //           correct but a Notification row is keyed by userId and outlives the
 //           role that earned it - roles change, rows do not.

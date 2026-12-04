@@ -529,7 +529,7 @@ describe('emit - service hook for notification creation', () => {
       type: 'feedback.created',
       title: 'New 5/5 feedback',
       body: 'Priya: great plots',
-      href: '/shadhil-builders/admin/feedback',
+      href: '/shadhil-builders/feedback',
       organizationId: 'org-1',
     });
 
@@ -538,7 +538,7 @@ describe('emit - service hook for notification creation', () => {
       'admin-1',
       expect.objectContaining({
         title: 'New 5/5 feedback',
-        url: '/shadhil-builders/admin/feedback',
+        url: '/shadhil-builders/feedback',
       }),
       'org-1',
     );

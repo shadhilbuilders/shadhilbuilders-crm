@@ -293,6 +293,41 @@ describe('UsersPage - T-D3 state matrix', () => {
     expect(html).not.toContain('Not authorized');
   });
 
+  it('a phone-only account shows its generated placeholder address, not "No email"', async () => {
+    // 2026-12-04 (owner): the admin could not tell which phone-only account was
+    // which, and the address is the value the toolbar search matches, so the
+    // cell prints it. The tooltip still explains it (content is not in the
+    // static mount markup).
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', name: 'Admin', email: 'a@x', role: 'ADMIN', teamId: null },
+      isPending: false,
+      error: null,
+    });
+    mocks.useUsers.mockReturnValue({
+      data: {
+        rows: [
+          {
+            id: 'u-phone',
+            name: 'Bala',
+            email: 'noemail+5cb642b079702bb4@users.invalid',
+            role: 'TELECALLER',
+            teamId: 't-1',
+            projects: [],
+          },
+        ],
+        total: 1,
+      },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    });
+
+    await mount();
+    const html = container?.innerHTML ?? '';
+    expect(html).toContain('noemail+5cb642b079702bb4@users.invalid');
+    expect(html).not.toContain('>No email<');
+  });
+
   it('self-row shows "(you)"; role renders as text; actions column present', async () => {
     mocks.useSessionUser.mockReturnValue({
       user: { id: 'u-1', name: 'Admin', email: 'a@x', role: 'ADMIN', teamId: null },

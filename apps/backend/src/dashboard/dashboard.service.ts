@@ -127,8 +127,19 @@ export class DashboardService {
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       where['ownerId'] = actor.sub;
     } else if (actor.role === 'MANAGER') {
+      // Mirrors leads.service.listWhere: the teams they lead PLUS what they
+      // own/co-own. A count that disagrees with the list under it reads as a
+      // broken counter, so the two must move together (T-OWNER-TEAM).
       const teamIds = await this.managerTeamIds(tx, actor);
-      where['teamId'] = teamIds.length > 0 ? { in: teamIds } : '__no_team__';
+      where['AND'] = [
+        {
+          OR: [
+            ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            { ownerId: actor.sub },
+            { coOwnerId: actor.sub },
+          ],
+        },
+      ];
     }
     return where;
   }

@@ -66,8 +66,10 @@ export type OrgLevelNotificationType = (typeof ORG_LEVEL_NOTIFICATION_TYPES)[num
  *   - ORG-LEVEL means "not attached to a project", so the active-project filter
  *     must not hide it. `feedback.created` is org-level.
  *   - ADMIN-ONLY means "only ADMIN/OWNER may see it at all". `feedback.created`
- *     is also admin-only, because its only destination
- *     (`/{orgSlug}/admin/feedback`) 403s for every other role.
+ *     stays admin-only as a PRODUCT choice: triage inbox access was widened to
+ *     MANAGER on 2026-12-04 (the page now lives at `/{orgSlug}/feedback`), but
+ *     who gets PAGED for a new submission is still the owner and the admins.
+ *     A manager sees the inbox in the Work sidebar; they are not woken by it.
  *
  * Resolving the audience at EMIT time (live ADMIN/OWNER rows) is necessary but
  * NOT sufficient: a Notification row is keyed by `userId` and outlives the role

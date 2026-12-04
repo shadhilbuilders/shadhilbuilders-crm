@@ -100,15 +100,29 @@ export class TeamsService {
           autoAssignLeads: true,
           managerId: true,
           manager: { select: { name: true } },
-          _count: { select: { teamMembers: true } },
         },
         orderBy: { name: 'asc' },
       });
+      // T-TEAM-MEMBER-COUNT (2026-12-04): the count is "live seats", not
+      // "rows". A soft-deleted account keeps its TeamMember row (User is
+      // soft-deleted, memberships are not cascaded), so `_count.teamMembers`
+      // reported one seat too many for every team that ever lost a member -
+      // the Teams page said 2 for a team holding exactly 1 person. `getTeam`,
+      // `update` and `remove` already filter `user.deletedAt`, so this count
+      // was the odd one out.
+      const liveMembers = await tx.teamMember.findMany({
+        where: { teamId: { in: rows.map((r) => r.id) }, user: { deletedAt: null } },
+        select: { teamId: true },
+      });
+      const liveCountByTeam = new Map<string, number>();
+      for (const m of liveMembers) {
+        liveCountByTeam.set(m.teamId, (liveCountByTeam.get(m.teamId) ?? 0) + 1);
+      }
       return rows.map((r): TeamListItem => ({
         id: r.id,
         name: r.name,
         defaultAssigneeId: r.defaultAssigneeId,
-        memberCount: r._count.teamMembers,
+        memberCount: liveCountByTeam.get(r.id) ?? 0,
         managerId: r.managerId,
         managerName: r.manager?.name ?? null,
         autoAssignLeads: r.autoAssignLeads,

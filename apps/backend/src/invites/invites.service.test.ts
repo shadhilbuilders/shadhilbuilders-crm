@@ -304,6 +304,68 @@ describe.skipIf(SKIP)('InvitesService.create - hierarchy and guards', () => {
     );
   });
 
+  it('refuses a phone that already belongs to a user in this org (no link is minted)', async () => {
+    const service = makeService();
+    // T-INVITE-PHONE-UNIQUE (2026-12-04): the create path used to check only
+    // the email, so an invite for a number already in use produced a live link
+    // to somebody else's handset and failed later at the unique phone index.
+    const phone = uniquePhone();
+    const holderId = createId();
+    await seed(async (db) => {
+      await db.user.create({
+        data: {
+          id: holderId,
+          email: inviteEmail('phone-holder'),
+          name: 'Phone Holder',
+          role: 'TELECALLER',
+          organizationId: ORG,
+          mustChangePassword: false,
+          phone,
+        },
+      });
+    });
+
+    try {
+      await expectCoded(
+        service.create(adminActor, {
+          email: inviteEmail('phone-taken'),
+          name: 'Phone Taken',
+          phone,
+          role: 'TELECALLER',
+          teamId: TEAM_ID,
+        }),
+        'PHONE_ALREADY_EXISTS',
+      );
+      // No row and therefore no token: the refusal happens before minting.
+      const minted = await seed((db) => db.invite.count({ where: { phone, status: 'PENDING' } }));
+      expect(minted).toBe(0);
+    } finally {
+      await seed((db) => db.user.deleteMany({ where: { id: holderId } }));
+    }
+  });
+
+  it('refuses a second live invite for the same phone number', async () => {
+    const service = makeService();
+    const phone = uniquePhone();
+    await service.create(adminActor, {
+      email: inviteEmail('phone-1'),
+      name: 'Phone One',
+      phone,
+      role: 'TELECALLER',
+      teamId: TEAM_ID,
+    });
+    await expectCoded(
+      service.create(adminActor, {
+        email: inviteEmail('phone-2'),
+        name: 'Phone Two',
+        phone,
+        role: 'TELECALLER',
+        teamId: TEAM_ID,
+      }),
+      INVITE_ALREADY_PENDING,
+    );
+  });
+
   it('refuses CUSTOMER - it needs a lead this form cannot collect', async () => {
     const service = makeService();
     await expectCoded(

@@ -501,9 +501,30 @@ export class UsersWrites extends UsersBase {
     }
 
     // 3. Soft delete: stamp deletedAt (keep the account row).
-    await this.client.user.update({
-      where: { id: target.id },
-      data: { deletedAt: new Date() },
+    //
+    // T-DELETE-FREES-SEAT (2026-12-04): the membership rows go WITH the
+    // account. Soft delete leaves the User row (audit/history), but every
+    // surface that reads TeamMember counts a seat - the Teams page said "2
+    // members" for a team holding one person, and the auto-assign pool kept
+    // offering NEW leads to an account that cannot sign in. A deleted account
+    // holds no seat, leads no team and is nobody's default assignee, so the
+    // three pointers are released here, in one transaction with the delete.
+    await withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      await tx.user.update({
+        where: { id: target.id },
+        data: { deletedAt: new Date() },
+      });
+      await tx.teamMember.deleteMany({
+        where: { userId: target.id, organizationId: actor.organizationId },
+      });
+      await tx.team.updateMany({
+        where: { managerId: target.id, organizationId: actor.organizationId },
+        data: { managerId: null },
+      });
+      await tx.team.updateMany({
+        where: { defaultAssigneeId: target.id, organizationId: actor.organizationId },
+        data: { defaultAssigneeId: null },
+      });
     });
 
     // 4. Audit row in the actor's RLS context.

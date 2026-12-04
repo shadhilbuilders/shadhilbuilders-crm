@@ -141,13 +141,13 @@ describe('FeedbackNotifier.notifyNewFeedback', () => {
       expect.objectContaining({
         type: FEEDBACK_CREATED_NOTIFICATION_TYPE,
         organizationId: ORG,
-        href: '/shadhil-builders/admin/feedback',
+        href: '/shadhil-builders/feedback',
       }),
     );
   });
 
   it('omits the deep link when the org slug cannot be resolved', async () => {
-    // Better no link than `/admin/feedback`, which has no route.
+    // Better no link than `/{orgSlug}/feedback`, which needs a slug to resolve.
     mocks.orgFindUnique.mockResolvedValue(null);
     const { notifier, emit } = build();
 

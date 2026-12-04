@@ -1,27 +1,36 @@
 'use client';
 
-// /feedback - admin triage for public feedback submissions.
+// /{orgSlug}/feedback - triage for public feedback submissions.
 //
-// Feedback from the landing page (/feedback, FeedbackForm) now lands in the
-// CRM database (POST /api/public/feedback, API-key-gated) instead of
-// Supabase. This page is where ADMIN/OWNER read + triage those rows:
+// MOVED 2026-12-04 (owner): this lived at /admin/feedback, which is an ADMIN
+// namespace and 403s for everybody else. Feedback is manager work - the person
+// who reads a 1-star complaint and decides what happens is as often a manager
+// as the owner - so the page is now an ORG-LEVEL WORK surface, in the Work
+// sidebar, open to MANAGER/ADMIN/OWNER. It is org-level rather than
+// project-scoped because a landing-page submission belongs to the company, not
+// to a villa or a project site.
+//
+// Access is enforced in three places, deliberately:
+//   1. `canTriageFeedback` hides the nav item (lib/session.ts).
+//   2. The page renders a "Not authorized" panel for any other role, so a
+//      bookmarked or guessed URL does not hand a telecaller the inbox.
+//   3. The backend wall is RLS (`feedback_select_org_reader` /
+//      `feedback_update_org_reader`), extended to MANAGER on 2026-12-04.
+//
+// Feedback from the landing page (/feedback, FeedbackForm) lands in the CRM
+// database (POST /api/public/feedback, API-key-gated) instead of Supabase:
 //
 //   NEW (default):   the untouched inbox. Each row has "Mark reviewed" (→
 //                    REVIEWED) and "Archive" (→ ARCHIVED).
 //   REVIEWED:        acknowledged. Has "Archive" only.
 //   ARCHIVED:        done. Read-only.
 //
-// Permission gate is on the nav item (canViewAudit - admin-class only in
-// lib/session.ts); the page itself does not re-check because a non-admin
-// can't reach it. The backend re-checks at the controller + RLS
-// (feedback_select_admin / feedback_update_admin) - defense in depth.
-//
 // Manual refresh for v1 (no SSE channel for feedback yet).
 
 import { useState } from 'react';
 
 import { Button, Card, CardContent, toast } from '@paalstack/react-ui';
-import { LuArrowDown, LuStar } from '@paalstack/react-icons/lu';
+import { LuArrowDown, LuShieldAlert, LuStar } from '@paalstack/react-icons/lu';
 
 import { ModulePending } from '@/components/shared/ModulePending';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -32,6 +41,7 @@ import { useFeedback, useUpdateFeedbackStatus, type FeedbackRow } from '@/hooks/
 
 import { dateIntl } from '@/lib/format';
 import { labelFor } from '@/lib/labels';
+import { canTriageFeedback, useSessionUser } from '@/lib/session';
 
 // ---------------------------------------------------------------------------
 // Tab filter
@@ -50,6 +60,32 @@ const STATUS_TABS: ReadonlyArray<{ value: StatusTab; label: string }> = [
 // ---------------------------------------------------------------------------
 
 export default function FeedbackPage() {
+  // Route-level gate (2026-12-04). The nav hides this item from staff roles, but
+  // a URL someone saved before the move, or typed by hand, still lands here -
+  // so the page refuses rather than rendering an inbox the backend would 403
+  // row by row. `useSessionUser` resolves synchronously from the cookie; the
+  // skeleton covers the SSR/first-paint gap.
+  const { user, isPending } = useSessionUser();
+
+  if (isPending) {
+    return <Skeleton variant="table" />;
+  }
+  if (!canTriageFeedback(user?.role)) {
+    return (
+      <div className="py-24 text-center" data-qa="feedback-not-authorized">
+        <LuShieldAlert className="text-muted-foreground mx-auto size-8" />
+        <h1 className="mt-3 text-lg font-semibold">Not authorized</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Feedback triage is for managers, admins and the owner.
+        </p>
+      </div>
+    );
+  }
+
+  return <FeedbackInbox />;
+}
+
+function FeedbackInbox() {
   const [tab, setTab] = useState<StatusTab>('NEW');
   // Cursor pagination: accumulate rows across pages. `nextCursor` is null
   // when there are no more rows. Reset the accumulation on tab change.
@@ -106,7 +142,7 @@ export default function FeedbackPage() {
     <div className="space-y-6">
       <PageHeader
         title="Feedback"
-        breadcrumb={[{ label: 'Admin' }, { label: 'Feedback' }]}
+        breadcrumb={[{ label: 'Work' }, { label: 'Feedback' }]}
         subtitle="Customer feedback submitted from the shadhilbuilders.in feedback form."
         action={
           <Button

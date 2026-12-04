@@ -23,7 +23,9 @@ import { orgHref, projectHref } from '@/lib/nav';
 
 /** Org-scoped destination per org-level type. */
 const ORG_LEVEL_HREF: Record<string, string> = {
-  'feedback.created': '/admin/feedback',
+  // 2026-12-04: the triage inbox moved from `/admin/feedback` (admin namespace,
+  // 403 for managers) to the Work surface at `/{orgSlug}/feedback`.
+  'feedback.created': '/feedback',
 };
 
 export interface NotificationLinkInput {

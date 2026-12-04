@@ -159,6 +159,18 @@ export function canUseWhatsappInbox(role: Role | undefined): boolean {
   return isAdminLike(role) || isManager(role);
 }
 
+/**
+ * Feedback triage (2026-12-04, owner): MANAGER/ADMIN/OWNER.
+ *
+ * The page is a WORK surface now (`/{orgSlug}/feedback`), not an admin one -
+ * a manager reads the complaint and decides what happens. Mirrors the RLS
+ * policies `feedback_select_org_reader` / `feedback_update_org_reader`; a nav
+ * gate wider than the policy would render rows the database refuses.
+ */
+export function canTriageFeedback(role: Role | undefined): boolean {
+  return isAdminLike(role) || isManager(role);
+}
+
 /** Users module: admin-class creates any role below; manager → staff only.
  *  ENGINEER (issue #7) is the exception: OWNER/ADMIN only, never MANAGER -
  *  site-staff provisioning is an admin act (mirrors assertCanCreateRole). */

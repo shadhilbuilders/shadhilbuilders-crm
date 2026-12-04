@@ -226,12 +226,20 @@ describe('DashboardService.getStats', () => {
     expect(leadCountArgs.where).toMatchObject({ ownerId: 'tc-1' });
   });
 
-  it('MANAGER sees team leads (via managerTeamIds lookup)', async () => {
+  it('MANAGER sees team leads and their own (via managerTeamIds lookup)', async () => {
     const svc = new DashboardService({ $client: {} } as never);
     const tx = txCapture.current!;
     await svc.getStats(managerActor, {});
     const leadCountArgs = tx.lead.count.mock.calls[0]![0] as MockArgs;
-    expect(leadCountArgs.where).toMatchObject({ teamId: { in: ['team-1'] } });
+    // T-OWNER-TEAM (2026-12-04): the team lane is one arm of an OR - a manager
+    // also counts the leads they own/co-own, which may sit on another team's row.
+    expect(leadCountArgs.where).toMatchObject({
+      AND: [
+        {
+          OR: [{ teamId: { in: ['team-1'] } }, { ownerId: 'mgr-1' }, { coOwnerId: 'mgr-1' }],
+        },
+      ],
+    });
   });
 
   it('projectId filter is applied to the lead where clause', async () => {

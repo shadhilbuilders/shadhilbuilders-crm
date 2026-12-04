@@ -84,6 +84,7 @@ import { useEffect } from 'react';
 import { useSidebar } from '@paalstack/react-ui';
 
 import {
+  canTriageFeedback,
   canUseWhatsappInbox,
   canViewSiteUpdates,
   isAdminLike,
@@ -219,6 +220,17 @@ export const NAV_ITEMS: readonly NavItem[] = [
     group: 'work',
     badgeKey: 'unreadNotifications',
   },
+  // Feedback triage (2026-12-04, owner): MOVED out of the admin group into Work
+  // and re-scoped to MANAGER/ADMIN/OWNER. `scoped: false` because a
+  // landing-page submission belongs to the company, not a project - the route
+  // resolves to `/{orgSlug}/feedback` rather than `/{orgSlug}/projects/<slug>/…`.
+  {
+    href: '/feedback',
+    label: 'Feedback',
+    icon: LuMessageSquareText,
+    group: 'work',
+    scoped: false,
+  },
   // NOTE (2026-11-09): the Admin launcher used to be a `work` item here
   // (`href: '/admin'`). It MOVED into the account menus as "Switch Admin" -
   // see ADMIN_LAUNCHER below. It is not a nav entry because it is a mode
@@ -300,13 +312,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
     group: 'admin',
     scoped: false,
   },
-  {
-    href: '/admin/feedback',
-    label: 'Feedback',
-    icon: LuMessageSquareText,
-    group: 'admin',
-    scoped: false,
-  },
+  // NOTE (2026-12-04): Feedback used to be the last item here. It moved to the
+  // WORK group - see `/feedback` above - because triage is manager work, not an
+  // admin-only surface.
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -466,6 +474,13 @@ function isNavItemVisible(item: Pick<NavItem, 'href' | 'group'>, role: Role | un
   // which would otherwise show it to every authenticated role.
   if (item.href === '/whatsapp-chat') {
     return canUseWhatsappInbox(role);
+  }
+  // T-FEEDBACK-WORK (2026-12-04): feedback triage is MANAGER/ADMIN/OWNER and now
+  // lives in the Work group, so it needs its own arm - the catch-all below would
+  // otherwise advertise it to every authenticated role, including a telecaller
+  // the RLS policy would refuse row by row.
+  if (item.href === '/feedback') {
+    return canTriageFeedback(role);
   }
   // Remaining work items are visible to every authenticated role (and the
   // undefined-role SSR default, which matches the previous work-group

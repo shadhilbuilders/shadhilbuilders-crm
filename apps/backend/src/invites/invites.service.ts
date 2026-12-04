@@ -259,6 +259,44 @@ export class InvitesService {
         );
       }
 
+      // T-INVITE-PHONE-UNIQUE (2026-12-04, owner report): a phone is how a
+      // phone-only account signs in and it is unique per org (the partial index
+      // User_phone_organizationId_key). The create path checked the EMAIL and
+      // never the PHONE, so inviting a number that already belonged to somebody
+      // minted a live link to the same handset; accepting it then failed at the
+      // unique index with a P2002 the invitee could do nothing about. Refuse
+      // BEFORE a token exists, with the same coded 409 the accept path and the
+      // Create-user form use, so the dialog can put it under the Phone field.
+      const phoneUsed = canonicalPhoneOrThrow(dto.phone, dto.phoneCountry) ?? dto.phone;
+      const phoneOwner = await client.user.findFirst({
+        where: { organizationId: actor.organizationId, phone: phoneUsed },
+        select: { name: true, deletedAt: true },
+      });
+      if (phoneOwner !== null) {
+        throw new CodedConflictException(
+          'PHONE_ALREADY_EXISTS',
+          phoneOwner.deletedAt === null
+            ? `That phone number already belongs to ${phoneOwner.name} in this organization.`
+            : 'That phone number belongs to a deleted user. Edit that account instead of sending a new invite.',
+        );
+      }
+      // Two live links to one handset is the same mistake one step earlier:
+      // whoever opens the second one loses the race at acceptance.
+      const liveInviteForPhone = await client.invite.findFirst({
+        where: {
+          organizationId: actor.organizationId,
+          phone: phoneUsed,
+          status: 'PENDING',
+        },
+        select: { id: true },
+      });
+      if (liveInviteForPhone !== null) {
+        throw new CodedConflictException(
+          INVITE_ALREADY_PENDING,
+          'That phone number already has a pending invite. Resend that one instead of creating a new link.',
+        );
+      }
+
       const rawToken = generateInviteToken();
       const created = await this.createInviteRow(client, {
         organizationId: actor.organizationId,
@@ -266,7 +304,7 @@ export class InvitesService {
         name: dto.name,
         // The DTO requires a non-blank phone, so the null case cannot happen;
         // the fallback keeps the type honest without an assertion.
-        phone: canonicalPhoneOrThrow(dto.phone, dto.phoneCountry) ?? dto.phone,
+        phone: phoneUsed,
         role: dto.role as Role,
         teamId,
         tokenHash: hashInviteToken(rawToken),

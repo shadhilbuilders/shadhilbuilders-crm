@@ -105,6 +105,9 @@ describe('lib/nav', () => {
       '/bookings',
       '/whatsapp-chat',
       '/notifications',
+      // T-FEEDBACK-WORK (2026-12-04): feedback triage moved from the admin
+      // group to Work, so a manager now sees it here - last in NAV_ITEMS order.
+      '/feedback',
     ];
 
     it('TELECALLER sees their work group but NOT the site surface', () => {
@@ -156,6 +159,8 @@ describe('lib/nav', () => {
       expect(hrefs).not.toContain('/admin/whatsapp-unknown-contacts');
       expect(hrefs).not.toContain('/admin/teams');
       expect(hrefs).not.toContain('/admin/feedback');
+      // ...but feedback triage IS theirs: it is a Work item since 2026-12-04.
+      expect(hrefs).toContain('/feedback');
     });
 
     it('ADMIN sees the admin namespace, and the /admin launcher is NOT a nav item (it is the account-menu switch)', () => {
@@ -169,7 +174,9 @@ describe('lib/nav', () => {
       expect(hrefs).toContain('/admin/projects');
       expect(hrefs).toContain('/admin/teams');
       expect(hrefs).toContain('/admin/audit');
-      expect(hrefs).toContain('/admin/feedback');
+      // Feedback is a WORK surface since 2026-12-04, no longer an admin item.
+      expect(hrefs).not.toContain('/admin/feedback');
+      expect(hrefs).toContain('/feedback');
       expect(hrefs).toContain('/admin/whatsapp-unknown-contacts');
       const overview = items.find((i) => i.href === '/admin/overview' && i.group === 'admin');
       expect(overview?.scoped).toBe(false);

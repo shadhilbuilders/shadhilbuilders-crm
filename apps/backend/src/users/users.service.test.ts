@@ -1442,6 +1442,10 @@ function makeManageService(opts: ManageStubOptions = {}) {
   // target (SALES_EXEC fixture default) reads its NEWEST TeamMember row
   // (2026-11-07, D8: was oldest).
   const teamMemberFindFirst = vi.fn().mockResolvedValue({ teamId: 't-1' });
+  // T-DELETE-FREES-SEAT (2026-12-04): remove() releases the deleted account's
+  // seat and the two team pointers in the same transaction.
+  const teamMemberDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
+  const teamUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
   // update() now runs wholly inside ONE withRlsContext transaction, so the
   // tx must expose the user write, the audit row, and the Team/TeamMember
   // reads resolveDisplayTeamId performs.
@@ -1453,11 +1457,12 @@ function makeManageService(opts: ManageStubOptions = {}) {
       findFirst: userFindUnique,
       update: userUpdate,
     },
-    teamMember: { findFirst: teamMemberFindFirst },
+    teamMember: { findFirst: teamMemberFindFirst, deleteMany: teamMemberDeleteMany },
     team: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn().mockResolvedValue(null),
+      updateMany: teamUpdateMany,
     },
     auditLog: { create: auditCreate },
     $executeRawUnsafe: vi.fn().mockResolvedValue(undefined),
@@ -1470,8 +1475,8 @@ function makeManageService(opts: ManageStubOptions = {}) {
       delete: userDelete,
     },
     account: { deleteMany: accountDeleteMany },
-    teamMember: { findFirst: teamMemberFindFirst },
-    $transaction: async (cb: (tx: unknown) => Promise<unknown>) => cb(txMock),
+    teamMember: { findFirst: teamMemberFindFirst, deleteMany: teamMemberDeleteMany },
+    $transaction: async (cb: (tx: unknown) => Promise<void>) => cb(txMock),
   } as never;
   const prismaService = { $client: fakeClient } as never;
   return {
@@ -1481,6 +1486,8 @@ function makeManageService(opts: ManageStubOptions = {}) {
       userUpdate,
       userDelete,
       accountDeleteMany,
+      teamMemberDeleteMany,
+      teamUpdateMany,
       auditCreate,
     },
   };
@@ -1655,6 +1662,20 @@ describe('remove - DELETE /api/users/:id (SOFT delete, admin/owner only)', () =>
         data: expect.objectContaining({ action: 'user.delete' }),
       }),
     );
+    // T-DELETE-FREES-SEAT (2026-12-04): the account keeps its history but gives
+    // up every seat and pointer. Without this the Teams page kept counting a
+    // deleted person as a member and auto-assign kept offering them leads.
+    expect(mocks.teamMemberDeleteMany).toHaveBeenCalledWith({
+      where: { userId: 'u-priya', organizationId: adminActor.organizationId },
+    });
+    expect(mocks.teamUpdateMany).toHaveBeenCalledWith({
+      where: { managerId: 'u-priya', organizationId: adminActor.organizationId },
+      data: { managerId: null },
+    });
+    expect(mocks.teamUpdateMany).toHaveBeenCalledWith({
+      where: { defaultAssigneeId: 'u-priya', organizationId: adminActor.organizationId },
+      data: { defaultAssigneeId: null },
+    });
   });
 
   it('MANAGER deleting is rejected with 403 (admin/owner only)', async () => {

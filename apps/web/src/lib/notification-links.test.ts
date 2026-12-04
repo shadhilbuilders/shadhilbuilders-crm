@@ -37,7 +37,7 @@ describe('notificationHref', () => {
 
   it('protects= a feedback notification links to the admin triage page', () => {
     // fails_when= the reader clicks "New 5/5 feedback" and lands nowhere.
-    expect(href({ type: 'feedback.created' })).toBe('/shadhil/admin/feedback');
+    expect(href({ type: 'feedback.created' })).toBe('/shadhil/feedback');
   });
 
   it('protects= feedback links work WITHOUT an active project', () => {
@@ -45,7 +45,7 @@ describe('notificationHref', () => {
     // in context, where projectSlug is null. A project-scoped branch would have
     // returned a dead template path here.
     expect(notificationHref('shadhil', null, { type: 'feedback.created' })).toBe(
-      '/shadhil/admin/feedback',
+      '/shadhil/feedback',
     );
   });
 
