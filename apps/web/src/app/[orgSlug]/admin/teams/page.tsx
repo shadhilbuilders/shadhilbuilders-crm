@@ -288,26 +288,37 @@ function TeamsTable({
       {
         accessorKey: 'name',
         header: 'Team',
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <Link
-              href={orgHref(orgSlug, `/admin/teams/${row.original.id}`)}
-              className="text-link text-sm font-medium hover:underline hover:underline-offset-2"
-              data-qa={`team-row-link-${row.original.id}`}
-            >
-              {row.original.name}
-            </Link>
-            {/* T-AUTOASSIGN badge - reflects whether new leads auto-route to
+        cell: ({ row }) => {
+          const takesLeads = row.original.acceptsLeads !== false;
+          return (
+            <div className="flex items-center gap-2">
+              <Link
+                href={orgHref(orgSlug, `/admin/teams/${row.original.id}`)}
+                className="text-link text-sm font-medium hover:underline hover:underline-offset-2"
+                data-qa={`team-row-link-${row.original.id}`}
+              >
+                {row.original.name}
+              </Link>
+              {/* T-AUTOASSIGN badge - reflects whether new leads auto-route to
                 the least-loaded telecaller (success) or the manager first
-                (muted). */}
-            <Badge
-              variant={row.original.autoAssignLeads ? 'success' : 'secondary'}
-              data-qa={`team-auto-assign-${row.original.id}`}
-            >
-              {row.original.autoAssignLeads ? 'Auto-assign' : 'Manager first'}
-            </Badge>
-          </div>
-        ),
+                (muted). A team that takes NO leads shows that instead: its
+                routing mode is beside the point, and "Auto-assign" on a closed
+                team is a lie the badge used to tell (2026-12-04). */}
+              <Badge
+                variant={
+                  !takesLeads ? 'outline' : row.original.autoAssignLeads ? 'success' : 'secondary'
+                }
+                data-qa={`team-auto-assign-${row.original.id}`}
+              >
+                {!takesLeads
+                  ? 'No leads'
+                  : row.original.autoAssignLeads
+                    ? 'Auto-assign'
+                    : 'Manager first'}
+              </Badge>
+            </div>
+          );
+        },
         enableSorting: true,
       },
       {

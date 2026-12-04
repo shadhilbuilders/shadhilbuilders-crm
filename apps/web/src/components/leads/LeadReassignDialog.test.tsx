@@ -18,7 +18,13 @@ vi.mock('@/hooks/queries/users', () => ({
   useUsers: vi.fn(() => ({ data: { rows: [] } })),
 }));
 
-import { LeadReassignFormBody } from './LeadReassignDialog';
+// T-TEAM-LEADS-CLOSED (2026-12-04): the picker now hides people on a team that
+// was switched off, so the form body reads the team list. Same no-provider rule.
+vi.mock('@/hooks/queries/teams', () => ({
+  useTeams: vi.fn(() => ({ data: [] })),
+}));
+
+import { LeadReassignFormBody, isAssignableAssignee } from './LeadReassignDialog';
 
 const lead = { id: 'lead-1', name: 'Priya Sharma' };
 
@@ -56,5 +62,34 @@ describe('LeadReassignFormBody', () => {
       <LeadReassignFormBody currentOwnerId="owner-1" projectId={null} onSubmit={noopSubmit} />,
     );
     expect(html).not.toContain(lead.name);
+  });
+
+  it('treats a person on a switched-off team as NOT assignable', () => {
+    // T-TEAM-LEADS-CLOSED (2026-12-04): the server refuses a reassign into a
+    // closed team, so the picker must not offer those people. Offering a target
+    // the API rejects is the exact backend/UI drift this test guards against.
+    // The picker is a Base UI combobox: its options live in a popup that is not
+    // rendered in static markup, so the RULE is asserted directly. The rule is
+    // one exported predicate used by both the default list and the remote
+    // search, which is what keeps those two from drifting apart.
+    const closed = new Set(['t-closed']);
+    const opts = { currentOwnerId: 'owner-1', status: 'VISIT_SCHEDULED', closedTeamIds: closed };
+
+    expect(isAssignableAssignee({ id: 'u-open', role: 'TELECALLER', teamId: 't-open' }, opts)).toBe(
+      true,
+    );
+    expect(
+      isAssignableAssignee({ id: 'u-closed', role: 'TELECALLER', teamId: 't-closed' }, opts),
+    ).toBe(false);
+    // The current owner is never a target, and a role that cannot own the state
+    // is not one either - both conditions predate the team switch and must stay.
+    expect(
+      isAssignableAssignee({ id: 'owner-1', role: 'TELECALLER', teamId: 't-open' }, opts),
+    ).toBe(false);
+    expect(isAssignableAssignee({ id: 'u-x', role: 'SALES_EXEC', teamId: 't-open' }, opts)).toBe(
+      false,
+    );
+    // No team on the row: unknown, so the server stays the authority.
+    expect(isAssignableAssignee({ id: 'u-y', role: 'TELECALLER' }, opts)).toBe(true);
   });
 });

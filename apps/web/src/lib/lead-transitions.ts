@@ -112,7 +112,13 @@ export function allowedTransitionsFor(status: string, role: string): readonly st
   }
   if (role === 'TELECALLER') {
     if (!isTelecallerLane) return [];
-    return outgoing.filter((to) => !isHandoffEdge(to));
+    // 2026-12-04 (owner): the visit handoff is no longer exec-only. A telecaller
+    // can conduct the visit, the server's lead machine now lets them drive
+    // VISIT_SCHEDULED -> VISITED, and the visit-outcome path relies on it. This
+    // filter used to strip that edge, which is how the API and the lead page
+    // ended up disagreeing: the button was hidden, the request would have
+    // succeeded.
+    return outgoing;
   }
   if (role === 'SALES_EXEC') {
     if (isExecLane) return outgoing;

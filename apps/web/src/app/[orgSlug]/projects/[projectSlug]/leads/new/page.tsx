@@ -15,6 +15,8 @@
 //
 // We use the props-API Form (data-driven, declarative `fields` array)
 // per the canonical pattern in apps/web/src/app/dev/components/page.tsx.
+import { useMemo } from 'react';
+
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 
@@ -70,6 +72,15 @@ export default function NewLeadPage() {
   const managedTeams = (teamsQuery.data ?? []).filter(
     (t) => user?.role === 'MANAGER' && t.managerId === user.id,
   );
+  // T-TEAM-LEADS-CLOSED (2026-12-04): a team switched off in Teams takes no
+  // leads - the server answers 400 for an explicit pick. Filtering here keeps
+  // every option in the picker valid, and the people who sit on such a team out
+  // of the assignee list for the same reason.
+  const closedTeamIds = useMemo(
+    () => new Set((teamsQuery.data ?? []).filter((t) => t.acceptsLeads === false).map((t) => t.id)),
+    [teamsQuery.data],
+  );
+  const leadableTeams = managedTeams.filter((t) => !closedTeamIds.has(t.id));
   const form = useForm<CreateLeadSchema>({
     resolver: zodResolver(createLeadSchema),
     defaultValues: {
@@ -203,7 +214,7 @@ export default function NewLeadPage() {
   // who leads MORE THAN ONE team - a single-team manager (the common case)
   // sees no change, matching the backend's "unchanged behavior for
   // single-team actors" default.
-  if (managedTeams.length > 1) {
+  if (leadableTeams.length > 1) {
     fields.push({
       type: 'select',
       name: 'teamId',
@@ -212,7 +223,7 @@ export default function NewLeadPage() {
         'Which of your teams does this lead belong to? Defaults to your first team if left unset.',
       options: [
         { value: NO_TEAM_OVERRIDE, label: 'Default (first team)' },
-        ...managedTeams.map((t) => ({ value: t.id, label: t.name })),
+        ...leadableTeams.map((t) => ({ value: t.id, label: t.name })),
       ],
     });
   }
@@ -230,6 +241,9 @@ export default function NewLeadPage() {
       options: [
         { value: NO_OWNER_OVERRIDE, label: 'Auto-assign (rule engine)' },
         ...(usersQuery.data?.rows ?? [])
+          .filter(
+            (u) => !(u.teamId !== null && u.teamId !== undefined && closedTeamIds.has(u.teamId)),
+          )
           .map((u) => ({ value: u.id, label: `${u.name} (${u.email})` }))
           .sort((a, b) => a.label.localeCompare(b.label)),
       ],

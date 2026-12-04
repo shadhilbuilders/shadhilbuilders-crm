@@ -27,6 +27,7 @@ import { z } from 'zod';
 
 import { api, qs, type Role } from '@/apis/client';
 import { useReassignLead } from '@/hooks/queries/crm';
+import { useTeams } from '@/hooks/queries/teams';
 import { useUsers } from '@/hooks/queries/users';
 import { useProjectId } from '@/lib/tenant-context';
 import { isLinkableStaffRole } from '@/lib/session';
@@ -71,15 +72,38 @@ type ReassignFormValues = z.infer<typeof reassignSchema>;
 // The actor's `/api/users?search=` call is server-scoped to their own team
 // (MANAGER) or everyone (ADMIN/OWNER). We restrict to assignable staff roles
 // and drop the current owner. The server re-enforces all of this.
+/**
+ * Is this user a legal reassign target?
+ *
+ * One predicate for both the default list and the remote search: the two used to
+ * carry the same three conditions written twice, and a rule that lives in two
+ * places drifts. `closedTeamIds` is the T-TEAM-LEADS-CLOSED half (2026-12-04) -
+ * the server refuses a reassign into a team that was switched off, so the picker
+ * must not offer its people.
+ */
+export function isAssignableAssignee(
+  u: { id: string; role: Role; teamId?: string | null },
+  opts: { currentOwnerId: string; status?: string; closedTeamIds: ReadonlySet<string> },
+): boolean {
+  if (u.id === opts.currentOwnerId) return false;
+  if (!isLinkableStaffRole(u.role)) return false;
+  if (!canRoleOwnState(opts.status, u.role)) return false;
+  if (u.teamId !== undefined && u.teamId !== null && opts.closedTeamIds.has(u.teamId)) {
+    return false;
+  }
+  return true;
+}
+
 async function fetchAssignees(
   query: string,
   currentOwnerId: string,
   projectId: string | null,
   status: string | undefined,
+  closedTeamIds: ReadonlySet<string>,
 ): Promise<Array<{ value: string; label: string }>> {
   const q = query.trim();
   const res = await api<{
-    rows: Array<{ id: string; name: string; email: string; role: Role }>;
+    rows: Array<{ id: string; name: string; email: string; role: Role; teamId?: string | null }>;
   }>(
     // projectId narrows to the lead's OWN project staff. Without it the remote
     // search offered staff from other projects - and, for an admin/owner, from
@@ -92,10 +116,7 @@ async function fetchAssignees(
     })}`,
   );
   return (res.rows ?? [])
-    .filter(
-      (u) =>
-        u.id !== currentOwnerId && isLinkableStaffRole(u.role) && canRoleOwnState(status, u.role),
-    )
+    .filter((u) => isAssignableAssignee(u, { currentOwnerId, status, closedTeamIds }))
     .map((u) => ({ value: u.id, label: `${u.name} (${u.email})` }));
 }
 
@@ -119,8 +140,15 @@ export function LeadReassignFormBody({
     mode: 'onSubmit',
   });
 
+  // Teams the admin switched off. Read here, so the picker and the server agree
+  // on who is a valid target (T-TEAM-LEADS-CLOSED, 2026-12-04).
+  const teamsQuery = useTeams();
+  const closedTeamIds = useMemo(
+    () => new Set((teamsQuery.data ?? []).filter((t) => t.acceptsLeads === false).map((t) => t.id)),
+    [teamsQuery.data],
+  );
   const fetchAssigneesBound = (query: string) =>
-    fetchAssignees(query, currentOwnerId, projectId, status);
+    fetchAssignees(query, currentOwnerId, projectId, status, closedTeamIds);
 
   // Default list shown when the picker opens (no typing yet): the first 10
   // staff, filtered to assignable roles + not the current owner. Once the
@@ -137,12 +165,9 @@ export function LeadReassignFormBody({
   });
   const defaultOptions = useMemo(() => {
     return (defaultUsers?.rows ?? [])
-      .filter(
-        (u) =>
-          u.id !== currentOwnerId && isLinkableStaffRole(u.role) && canRoleOwnState(status, u.role),
-      )
+      .filter((u) => isAssignableAssignee(u, { currentOwnerId, status, closedTeamIds }))
       .map((u) => ({ value: u.id, label: `${u.name} (${u.email})` }));
-  }, [defaultUsers, currentOwnerId, status]);
+  }, [defaultUsers, currentOwnerId, status, closedTeamIds]);
 
   const fields: FormFieldItemType<ReassignFormValues>[] = [
     {

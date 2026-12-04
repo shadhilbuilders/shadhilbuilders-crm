@@ -116,6 +116,9 @@ export default function TeamRosterPage() {
           // edit-team dialog's auto-assign switch reflects the team's actual
           // setting (it was silently defaulting to false before).
           autoAssignLeads: team.autoAssignLeads ?? false,
+          // T-TEAM-LEADS-CLOSED (2026-12-04): same reason - the switch on the
+          // Teams list must read the truth when this page hands a row back.
+          acceptsLeads: team.acceptsLeads ?? true,
         }
       : null;
 
@@ -136,6 +139,10 @@ export default function TeamRosterPage() {
                 // reports to the org OWNER - fixed, so this is always the
                 // same answer, not per-team state.
                 team.owner ? `Reports to ${team.owner.name}.` : null,
+                // T-TEAM-LEADS-CLOSED (2026-12-04): say it here too. A team
+                // that stopped receiving leads and does not say so on its own
+                // page is the kind of thing that gets debugged for an hour.
+                team.acceptsLeads === false ? 'Does not take leads.' : null,
               ]
                 .filter(Boolean)
                 .join(' ')
