@@ -72,6 +72,18 @@ describe('allowedTransitionsFor - repeat visit', () => {
   it('telecaller cannot act on VISITED', () => {
     expect(allowedTransitionsFor('VISITED', 'TELECALLER')).toEqual([]);
   });
+
+  it('telecaller MAY drive the visit handoff (VISIT_SCHEDULED → VISITED)', () => {
+    // 2026-12-04 (owner): "a telecaller can do the work for a sales exec as
+    // well". The server's lead machine allows this edge and the visit outcome
+    // depends on it, so the lead page must offer it. Pinned here because this
+    // file is the web's own copy of the lanes and it drifted once already.
+    expect(allowedTransitionsFor('VISIT_SCHEDULED', 'TELECALLER')).toContain('VISITED');
+    // The rest of their lane is untouched.
+    for (const to of ['NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST']) {
+      expect(allowedTransitionsFor('VISIT_SCHEDULED', 'TELECALLER')).toContain(to);
+    }
+  });
 });
 
 describe('reopenTargetsFor - admin Reopen on closed leads', () => {
