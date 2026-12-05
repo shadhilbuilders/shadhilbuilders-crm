@@ -63,10 +63,11 @@ export default function LeadDetailPage() {
   // constant cannot do that - the header above it changes height and the panel
   // sticks once scrolled (owner, 2026-12-04).
   const panelRef = useRef<HTMLElement | null>(null);
-  // 16px off the bottom, and never shorter than 55% of the window - the chat is
-  // the reason this page is open, so a tall header above it must not squeeze it
-  // into a slot (owner, 2026-12-04).
-  useFitViewportHeight(panelRef, { gap: 16, minHeight: 320, minViewportFraction: 0.55 });
+  // Fill from where the panel starts to 16px above the fold, re-measured on
+  // scroll and on any screen change. An empty chat gets the same height as a
+  // busy one: the box fits the viewport, it is not sized to its content
+  // (owner, 2026-12-04).
+  useFitViewportHeight(panelRef, { gap: 16 });
 
   // Delete lives here as well as in the list (2026-11-23): you decide a lead is
   // junk while READING it, and sending the operator back to the queue to hunt

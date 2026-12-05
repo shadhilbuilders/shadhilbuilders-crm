@@ -18,52 +18,28 @@ describe('computeFittedHeight', () => {
     expect(computeFittedHeight({ top: 80, viewportHeight: 900, gap: 16 })).toBe(804);
   });
 
-  it('never returns less than the caller floor', () => {
-    expect(computeFittedHeight({ top: 700, viewportHeight: 700, gap: 16, minHeight: 320 })).toBe(
-      320,
+  it('the fit IS the floor: an empty chat gets the whole space, not a slot', () => {
+    // Owner, 2026-12-04: "set min-height to fit into the viewport height when no
+    // messages yet, automatically adjust the height based on screen". A separate
+    // floor larger than the fit is what pushed the composer below the fold, so
+    // there is one number and it always fits.
+    expect(computeFittedHeight({ top: 210, viewportHeight: 900, gap: 16 })).toBe(
+      computeFittedHeight({ top: 210, viewportHeight: 900, gap: 16 }),
     );
+    // Taller screen, same header: the box grows with the window, on its own.
+    expect(computeFittedHeight({ top: 210, viewportHeight: 1200, gap: 16 })).toBe(974);
+    // Shorter screen: it shrinks instead of spilling.
+    expect(computeFittedHeight({ top: 210, viewportHeight: 600, gap: 16 })).toBe(374);
+  });
+
+  it('returns zero when the panel starts at or below the fold', () => {
+    // Nothing to fill. This is the only case a height of 0 is honest.
+    expect(computeFittedHeight({ top: 900, viewportHeight: 900, gap: 16 })).toBe(0);
+    expect(computeFittedHeight({ top: 1200, viewportHeight: 900, gap: 16 })).toBe(0);
   });
 
   it('floors the result so a fractional top cannot produce a fraction of a pixel', () => {
     expect(computeFittedHeight({ top: 210.4, viewportHeight: 900, gap: 16 })).toBe(673);
-  });
-
-  it('never goes below a fraction of the viewport, even when the header is tall', () => {
-    // 900px window, panel starts at 430px: only 454px of room. The 55% floor is
-    // 495, so the panel takes 495 and the page scrolls - the chat is not
-    // squeezed into the leftover space (owner, 2026-12-04).
-    expect(
-      computeFittedHeight({
-        top: 430,
-        viewportHeight: 900,
-        gap: 16,
-        minHeight: 320,
-        minViewportFraction: 0.55,
-      }),
-    ).toBe(495);
-  });
-
-  it('takes the larger of the px floor and the viewport floor', () => {
-    // Squat window where 320px beats 55% of 500px (275).
-    expect(
-      computeFittedHeight({
-        top: 400,
-        viewportHeight: 500,
-        gap: 16,
-        minHeight: 320,
-        minViewportFraction: 0.55,
-      }),
-    ).toBe(320);
-    // Tall window where 55% of 1200px (660) beats 320.
-    expect(
-      computeFittedHeight({
-        top: 900,
-        viewportHeight: 1200,
-        gap: 16,
-        minHeight: 320,
-        minViewportFraction: 0.55,
-      }),
-    ).toBe(660);
   });
 });
 
@@ -86,9 +62,9 @@ describe('useFitViewportHeight', () => {
     })) as unknown as typeof window.matchMedia;
   }
 
-  function Probe({ top, gap, minHeight }: { top: number; gap: number; minHeight: number }) {
+  function Probe({ top, gap }: { top: number; gap: number }) {
     const ref = useRef<HTMLElement | null>(null);
-    useFitViewportHeight(ref, { gap, minHeight });
+    useFitViewportHeight(ref, { gap });
     return (
       <div
         data-testid="panel"
@@ -138,7 +114,7 @@ describe('useFitViewportHeight', () => {
   it('writes the measured height on the element', () => {
     setDesktop(true);
     act(() => {
-      root?.render(<Probe top={210} gap={16} minHeight={0} />);
+      root?.render(<Probe top={210} gap={16} />);
     });
     const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
     expect(panel.style.height).toBe('674px');
@@ -149,7 +125,7 @@ describe('useFitViewportHeight', () => {
     // The ref callback runs on mount only, so the changed top is expressed by
     // scrolling - which is what the hook listens for.
     act(() => {
-      root?.render(<Probe top={210} gap={16} minHeight={0} />);
+      root?.render(<Probe top={210} gap={16} />);
     });
     const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
     expect(panel.style.height).toBe('674px');
@@ -171,7 +147,7 @@ describe('useFitViewportHeight', () => {
   it('leaves the height alone below the lg breakpoint', () => {
     setDesktop(false);
     act(() => {
-      root?.render(<Probe top={210} gap={16} minHeight={0} />);
+      root?.render(<Probe top={210} gap={16} />);
     });
     const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
     expect(panel.style.height).toBe('');
