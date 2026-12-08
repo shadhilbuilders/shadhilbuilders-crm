@@ -18,7 +18,7 @@
 // Safety shell mirrors overdue-alerts: Redis lock + lease renewal, per-org
 // CRON_SERVICE contexts (forEachOrganization), in-process overlap guard,
 // 100 visits/tick/org cap, bounded emit concurrency.
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 
@@ -37,6 +37,11 @@ import { forEachOrganization } from '../common/cron-orgs';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.module';
 import { RedisService } from '../redis/redis.module';
+import {
+  templateMessageBody,
+  templateTextOrNull,
+  WhatsAppTemplateCatalog,
+} from '../whatsapp/template-catalog.service';
 import { resolveVisitStakeholders } from '../visits/visit-recipients';
 
 export const VISIT_REMINDER_LOCK_KEY = 'cron:visit-reminders:lock';
@@ -85,6 +90,13 @@ export class VisitRemindersService implements OnModuleDestroy {
     @Inject(RedisService) private readonly redis: RedisService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
     @Inject(OutboundService) private readonly outbound: OutboundService,
+    // TEMPLATE COPY (2026-12-08): approved wording for the two customer
+    // templates this cron sends. @Optional() (rule 7h) so the existing test
+    // factory that builds the service with four args stays green - absent means
+    // the thread row keeps its placeholder sentence.
+    @Optional()
+    @Inject(WhatsAppTemplateCatalog)
+    private readonly templates?: WhatsAppTemplateCatalog,
   ) {}
 
   private get client(): PrismaClient {
@@ -272,6 +284,11 @@ export class VisitRemindersService implements OnModuleDestroy {
       return false;
     }
 
+    // Approved copy, fetched BEFORE the transaction: a cold catalog is a Graph
+    // round trip and must not sit inside a transaction. Null keeps the sentence
+    // this used to write.
+    const templateText = await templateTextOrNull(this.templates, VISIT_CHECKIN_TEMPLATE);
+
     try {
       await withRlsContext(this.client, ctx, async (tx) => {
         const db = tx as unknown as PrismaClient;
@@ -282,6 +299,14 @@ export class VisitRemindersService implements OnModuleDestroy {
                 where: { id: visit.lead.projectId },
                 select: { name: true },
               });
+
+        // {{1}} the first name, {{2}} the site the visit was for - the order the
+        // approved template declares. Used twice: rendered into the thread row
+        // and passed to Meta as the ordered parameter array.
+        const templateVars = {
+          '1': greetingName(visit.lead.name),
+          '2': project?.name ?? 'your site visit',
+        };
 
         // Raw INSERT, no RETURNING. Message has INSERT policies for CRON_SERVICE
         // but no SELECT arm, so a typed `message.create()` fails on the read-back
@@ -298,7 +323,7 @@ export class VisitRemindersService implements OnModuleDestroy {
           // The exec who recorded the outcome: the column is a non-null FK, and a
           // system author would be a schema change across the thread.
           visit.userId,
-          `Site visit check-in sent (${VISIT_CHECKIN_TEMPLATE}).`,
+          templateMessageBody(templateText, templateVars, 'checkin', VISIT_CHECKIN_TEMPLATE),
         );
 
         await this.outbound.enqueue(
@@ -308,11 +333,7 @@ export class VisitRemindersService implements OnModuleDestroy {
             leadId: visit.leadId,
             sendType: 'TEMPLATE',
             templateName: VISIT_CHECKIN_TEMPLATE,
-            // {{1}} the first name, {{2}} the site the visit was for.
-            templateVars: {
-              '1': greetingName(visit.lead.name),
-              '2': project?.name ?? 'your site visit',
-            },
+            templateVars,
           },
           tx as unknown as Parameters<OutboundService['enqueue']>[1],
         );
@@ -410,6 +431,9 @@ export class VisitRemindersService implements OnModuleDestroy {
       return false;
     }
 
+    // Approved copy, fetched before the transaction - same reason as sendCheckin.
+    const templateText = await templateTextOrNull(this.templates, VISIT_REMINDER_TEMPLATE);
+
     try {
       await withRlsContext(this.client, ctx, async (tx) => {
         const db = tx as unknown as PrismaClient;
@@ -417,6 +441,14 @@ export class VisitRemindersService implements OnModuleDestroy {
           where: { id: visit.lead.projectId },
           select: { name: true },
         });
+
+        // {{1}} the site, {{2}} the slot. `Lead.projectId` is a required column,
+        // so the fallback is unreachable; it exists so a missing project row can
+        // never put an empty string into a customer message.
+        const templateVars = {
+          '1': project?.name ?? 'the site',
+          '2': formatVisitWhen(visit.scheduledFor),
+        };
 
         // Raw INSERT, no RETURNING: Message has INSERT policies for CRON_SERVICE
         // but no SELECT arm, so a typed create fails on the read-back Prisma
@@ -432,7 +464,7 @@ export class VisitRemindersService implements OnModuleDestroy {
           // The visit's assignee: the column is a non-null FK, and the send is on
           // the exec's behalf.
           visit.userId,
-          `Site visit reminder sent to the customer (${VISIT_REMINDER_TEMPLATE}).`,
+          templateMessageBody(templateText, templateVars, 'reminder', VISIT_REMINDER_TEMPLATE),
         );
 
         await this.outbound.enqueue(
@@ -442,13 +474,7 @@ export class VisitRemindersService implements OnModuleDestroy {
             leadId: visit.leadId,
             sendType: 'TEMPLATE',
             templateName: VISIT_REMINDER_TEMPLATE,
-            // {{1}} the site, {{2}} the slot. `Lead.projectId` is a required
-            // column, so the fallback is unreachable; it exists so a missing
-            // project row can never put an empty string into a customer message.
-            templateVars: {
-              '1': project?.name ?? 'the site',
-              '2': formatVisitWhen(visit.scheduledFor),
-            },
+            templateVars,
           },
           tx as unknown as Parameters<OutboundService['enqueue']>[1],
         );

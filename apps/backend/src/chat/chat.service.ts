@@ -48,6 +48,14 @@ import {
 
 import { PrismaService } from '../prisma/prisma.module';
 import { OutboundService } from '../whatsapp/outbound.service';
+import {
+  asStringMap,
+  isTemplatePlaceholderBody,
+  renderTemplateText,
+  templateMessageBody,
+  templateTextOrNull,
+  WhatsAppTemplateCatalog,
+} from '../whatsapp/template-catalog.service';
 import { NotificationsService } from '../notifications/notifications.service';
 // T-MENTION-TARGET (2026-09-29): the mention picker's scope, reused so the
 // server accepts exactly who the UI can offer (see the constructor note).
@@ -125,6 +133,13 @@ export class ChatService {
     @Optional()
     @Inject(UsersService)
     private readonly users?: UsersService,
+    // TEMPLATE COPY (2026-12-08): approved wording for WhatsApp templates, read
+    // from the WABA. @Optional() (rule 7h) so the existing test factories that
+    // construct ChatService with fewer args stay green - absent means template
+    // rows keep their stored placeholder sentence.
+    @Optional()
+    @Inject(WhatsAppTemplateCatalog)
+    private readonly templates?: WhatsAppTemplateCatalog,
   ) {}
 
   /**
@@ -156,6 +171,85 @@ export class ChatService {
 
   private get client(): PrismaClient {
     return this.prismaService.$client;
+  }
+
+  /**
+   * Core of the template-body repair: take candidate bodies and return the copy
+   * to show. Every caller funnels through here so the placeholder shapes, the
+   * caching and the degradation live in one place.
+   *
+   * One template lookup per distinct name, not per entry.
+   */
+  private async repairBodies(
+    entries: Array<{
+      body: string;
+      isTemplateOut: boolean;
+      templateName: string | null;
+      templateVars: unknown;
+    }>,
+  ): Promise<string[]> {
+    if (this.templates === undefined) return entries.map((entry) => entry.body);
+
+    const repairable = (entry: (typeof entries)[number]): string | null => {
+      if (!entry.isTemplateOut) return null;
+      const name = entry.templateName;
+      if (name === null || name.length === 0) return null;
+      return isTemplatePlaceholderBody(name, entry.body) ? name : null;
+    };
+
+    const names = new Set<string>();
+    for (const entry of entries) {
+      const name = repairable(entry);
+      if (name !== null) names.add(name);
+    }
+    if (names.size === 0) return entries.map((entry) => entry.body);
+
+    const texts = new Map<string, string | null>();
+    await Promise.all(
+      [...names].map(async (name) => {
+        texts.set(name, await templateTextOrNull(this.templates, name));
+      }),
+    );
+
+    return entries.map((entry) => {
+      const name = repairable(entry);
+      if (name === null) return entry.body;
+      const text = texts.get(name) ?? null;
+      if (text === null) return entry.body;
+      const rendered = renderTemplateText(text, asStringMap(entry.templateVars)).trim();
+      return rendered.length === 0 ? entry.body : rendered;
+    });
+  }
+
+  /**
+   * Replace the placeholder sentence on template-sent rows with the copy the
+   * customer actually received.
+   *
+   * Rows written before 2026-12-08 hold "Welcome message sent (<template>)" - a
+   * template NAME where a message should be, on both chat panes. The outbox row
+   * kept the template name AND the variable values, so the sentence can be rebuilt
+   * from the approved copy without touching a single stored row. Only the exact
+   * placeholder shapes are replaced; freeform text is returned untouched.
+   */
+  private async repairTemplateBodies<
+    T extends {
+      body: string;
+      direction: 'IN' | 'OUT';
+      outbound?: {
+        sendType: string;
+        templateName: string | null;
+        templateVars: unknown;
+      } | null;
+    },
+  >(rows: T[]): Promise<string[]> {
+    return this.repairBodies(
+      rows.map((row) => ({
+        body: row.body,
+        isTemplateOut: row.direction === 'OUT' && row.outbound?.sendType === 'TEMPLATE',
+        templateName: row.outbound?.templateName ?? null,
+        templateVars: row.outbound?.templateVars ?? null,
+      })),
+    );
   }
 
   /**
@@ -254,6 +348,11 @@ export class ChatService {
       );
     }
 
+    // Read the approved copy BEFORE the transaction opens: a cold cache is a
+    // Graph round trip, and holding a transaction open across it blocks the
+    // rows behind it. Null (catalog unreachable) keeps the old sentence.
+    const templateText = await templateTextOrNull(this.templates, templateName);
+
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const client = tx as unknown as PrismaClient;
       const lead = await client.lead.findUnique({
@@ -284,7 +383,7 @@ export class ChatService {
           // IN_APP staff reply.
           channel: 'WHATSAPP',
           kind: 'CUSTOMER',
-          body: `Welcome message sent (${templateName}).`,
+          body: templateMessageBody(templateText, { '1': firstName }, 'welcome', templateName),
         },
         select: { id: true, leadId: true },
       });
@@ -369,20 +468,31 @@ export class ChatService {
           mediaFilename: true,
           createdAt: true,
           user: { select: { name: true } },
+          // TEMPLATE COPY (2026-12-08): the outbox row carries the template name
+          // and its variable values, which is what lets a row written before the
+          // copy was known be repaired on read. Null for freeform/IN_APP rows.
+          outbound: {
+            select: { sendType: true, templateName: true, templateVars: true },
+          },
           // T-MENTION-TARGET: the addressed recipients, so the pane can show
           // who a note was directed at and highlight the current user.
           recipients: { select: { userId: true } },
         },
       });
 
-      return rows.map((r) => ({
+      // Approved copy instead of "Welcome message sent (<template>)" on every
+      // template-sent row. One cached template lookup per distinct name, and a
+      // no-op for rows that already hold real text.
+      const bodies = await this.repairTemplateBodies(rows);
+
+      return rows.map((r, index) => ({
         id: r.id,
         leadId: r.leadId,
         contactId: r.contactId,
         direction: r.direction,
         channel: r.channel,
         kind: r.kind,
-        body: r.body,
+        body: bodies[index] ?? r.body,
         // DERIVED per request (Option A): images resolve to the provider's
         // public CDN URL, documents to the authenticated BFF path. Legacy
         // rows without mediaKey fall back to their stored mediaUrl.
@@ -702,6 +812,10 @@ export class ChatService {
           linked_lead_id: string | null;
           project_name: string | null;
           last_message_body: string;
+          // TEMPLATE COPY (2026-12-08): null for freeform / inbound last messages.
+          template_name?: string | null;
+          template_vars?: unknown;
+          send_type?: string | null;
           last_message_direction: string;
           last_message_at: Date;
           last_inbound_at: Date | null;
@@ -719,6 +833,9 @@ export class ChatService {
             l.id                                      AS linked_lead_id,
             p.name                                    AS project_name,
             COALESCE(last_msg.body, '')               AS last_message_body,
+            last_msg.template_name                    AS template_name,
+            last_msg.template_vars                    AS template_vars,
+            last_msg.send_type                        AS send_type,
             COALESCE(last_msg.direction::text, 'IN')  AS last_message_direction,
             last_msg."createdAt"                      AS last_message_at,
             last_in."createdAt"                       AS last_inbound_at,
@@ -728,8 +845,14 @@ export class ChatService {
           -- Only leads that actually have WhatsApp traffic belong in a
           -- WhatsApp inbox; a lead with no messages is not a conversation.
           JOIN LATERAL (
-            SELECT m.body, m.direction, m."createdAt"
+            SELECT m.body, m.direction, m."createdAt",
+                   o."templateName" AS template_name,
+                   o."templateVars" AS template_vars,
+                   o."sendType"::text AS send_type
             FROM "Message" m
+            -- TEMPLATE COPY (2026-12-08): the outbox row is what turns a stored
+            -- placeholder sentence back into the copy the customer received.
+            LEFT JOIN "OutboundMessage" o ON o."messageId" = m.id
             WHERE m."leadId" = l.id AND m.channel = 'WHATSAPP' AND m.kind = 'CUSTOMER'
             ORDER BY m."createdAt" DESC
             LIMIT 1
@@ -768,6 +891,9 @@ export class ChatService {
             linked.id                                 AS linked_lead_id,
             NULL                                      AS project_name,
             COALESCE(last_msg.body, '')               AS last_message_body,
+            last_msg.template_name                    AS template_name,
+            last_msg.template_vars                    AS template_vars,
+            last_msg.send_type                        AS send_type,
             COALESCE(last_msg.direction::text, 'IN')  AS last_message_direction,
             last_msg."createdAt"                      AS last_message_at,
             last_in."createdAt"                       AS last_inbound_at,
@@ -775,8 +901,12 @@ export class ChatService {
           FROM "WhatsappUnknownContact" c
           LEFT JOIN "Lead" linked ON linked."phoneE164" = c."phoneE164"
           JOIN LATERAL (
-            SELECT m.body, m.direction, m."createdAt"
+            SELECT m.body, m.direction, m."createdAt",
+                   o."templateName" AS template_name,
+                   o."templateVars" AS template_vars,
+                   o."sendType"::text AS send_type
             FROM "Message" m
+            LEFT JOIN "OutboundMessage" o ON o."messageId" = m.id
             WHERE m."contactId" = c.id AND m.channel = 'WHATSAPP'
             ORDER BY m."createdAt" DESC
             LIMIT 1
@@ -854,8 +984,17 @@ export class ChatService {
          ) t`,
       );
 
+      const previews = await this.repairBodies(
+        rows.map((r) => ({
+          body: r.last_message_body,
+          isTemplateOut: r.last_message_direction === 'OUT' && (r.send_type ?? null) === 'TEMPLATE',
+          templateName: r.template_name ?? null,
+          templateVars: r.template_vars ?? null,
+        })),
+      );
+
       return {
-        rows: rows.map((r) => {
+        rows: rows.map((r, index) => {
           const threadKind = r.thread_kind === 'CONTACT' ? 'CONTACT' : 'LEAD';
           return {
             threadKind,
@@ -865,7 +1004,9 @@ export class ChatService {
             phoneE164: r.phone_e164,
             linkedLeadId: r.linked_lead_id,
             projectName: r.project_name,
-            lastMessageBody: r.last_message_body,
+            // The preview is the message, not the template's name - same repair
+            // as the thread itself, so the list never contradicts the panel.
+            lastMessageBody: previews[index] ?? r.last_message_body,
             lastMessageDirection: r.last_message_direction === 'OUT' ? 'OUT' : 'IN',
             lastMessageAt: r.last_message_at.toISOString(),
             lastInboundAt: r.last_inbound_at === null ? null : r.last_inbound_at.toISOString(),
@@ -915,21 +1056,27 @@ export class ChatService {
           mediaFilename: true,
           createdAt: true,
           user: { select: { name: true } },
+          // TEMPLATE COPY (2026-12-08): see list() - the outbox row is what lets
+          // a placeholder sentence be replaced with the copy the buyer received.
+          outbound: {
+            select: { sendType: true, templateName: true, templateVars: true },
+          },
         },
       });
 
       // Resolved ONCE per request, not per row: every inbound message on a
       // contact thread shares the same sender display name.
       const inboundSenderName = await this.contactSenderName(tx, contactId);
+      const bodies = await this.repairTemplateBodies(rows);
 
-      return rows.map((r) => ({
+      return rows.map((r, index) => ({
         id: r.id,
         leadId: r.leadId,
         contactId: r.contactId,
         direction: r.direction,
         channel: r.channel,
         kind: r.kind,
-        body: r.body,
+        body: bodies[index] ?? r.body,
         mediaUrl: this.displayMediaUrl(r),
         mediaType: r.mediaType,
         mediaFilename: r.mediaFilename,

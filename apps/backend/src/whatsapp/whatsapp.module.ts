@@ -24,6 +24,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { RedisModule } from '../redis/redis.module';
 import { OutboundCronService } from './outbound.cron';
 import { OutboundService } from './outbound.service';
+import { WhatsAppTemplateCatalog } from './template-catalog.service';
 import { WhatsAppClient } from './whatsapp.client';
 
 @Global()
@@ -36,12 +37,16 @@ import { WhatsAppClient } from './whatsapp.client';
       provide: WhatsAppClient,
       useFactory: () => WhatsAppClient.fromEnv(),
     },
+    // Approved template copy (name -> BODY text), cached. Read by the chat and
+    // reminder writers so a thread shows the message the customer received
+    // instead of the template's name.
+    WhatsAppTemplateCatalog,
     OutboundService,
     // T-E2b: cron processor that drains the outbox. The @Cron
     // decorator fires every 5s in production. Tests drive
     // `runOnce()` directly to avoid waiting on the schedule.
     OutboundCronService,
   ],
-  exports: [OutboundService, WhatsAppClient],
+  exports: [OutboundService, WhatsAppClient, WhatsAppTemplateCatalog],
 })
 export class WhatsappModule {}
