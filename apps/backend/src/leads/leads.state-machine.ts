@@ -131,18 +131,26 @@ function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean 
 
   const isHandoffEdge = from === HANDOFF_FROM && to === HANDOFF_TO;
 
-  // Telecaller + Sales Exec are gated to their lane, plus the reserved
-  // handoff edge (see the HANDOFF EXCEPTION note above).
+  // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
+  // sales_exec work". The telecaller now drives the EXEC lane as well
+  // (VISITED -> NEGOTIATION -> BOOKING_INITIATED). The lane split was never a
+  // RLS rule - the policies already treat TELECALLER and SALES_EXEC alike on
+  // these rows - it was a seat design that assumed two people per project. In a
+  // one-team project the telecaller carries the deal to the end, and a lead that
+  // enters VISITED would otherwise become unadvanceable by the only person
+  // holding it. Closing to WON stays with MANAGER/ADMIN/OWNER: that is an
+  // approval, not exec work.
+  const telecallerLane: readonly LeadState[] = [
+    'NEW',
+    'CONTACTED',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RESCHEDULED',
+    'NO_SHOW',
+  ];
+  const execLane: readonly LeadState[] = ['VISITED', 'NEGOTIATION', 'BOOKING_INITIATED'];
   if (role === 'TELECALLER') {
-    const telecallerLane: readonly LeadState[] = [
-      'NEW',
-      'CONTACTED',
-      'VISIT_REQUESTED',
-      'VISIT_SCHEDULED',
-      'RESCHEDULED',
-      'NO_SHOW',
-    ];
-    if (!telecallerLane.includes(from)) return false;
+    if (!telecallerLane.includes(from) && !execLane.includes(from)) return false;
     // 2026-12-04 (owner): the visit handoff is NO LONGER reserved for the exec.
     // "A telecaller can do the work for a sales exec as well" - in a one-team
     // project they are the person who attends the site, so a completed visit
@@ -154,7 +162,6 @@ function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean 
   }
 
   if (role === 'SALES_EXEC') {
-    const execLane: readonly LeadState[] = ['VISITED', 'NEGOTIATION', 'BOOKING_INITIATED'];
     if (execLane.includes(from)) {
       return TRANSITIONS[from].includes(to);
     }
@@ -283,13 +290,19 @@ export function canRoleOwnState(state: LeadState, role: Role): boolean {
     return true;
   }
   if (role === 'TELECALLER') {
+    // 2026-12-08 (owner): the telecaller works both lanes, so it may OWN a lead
+    // anywhere in the exec lane too. Without this the reassign endpoint refused
+    // a telecaller as the target of a VISITED lead - a state they can now drive.
     return (
       state === 'NEW' ||
       state === 'CONTACTED' ||
       state === 'VISIT_REQUESTED' ||
       state === 'VISIT_SCHEDULED' ||
       state === 'RESCHEDULED' ||
-      state === 'NO_SHOW'
+      state === 'NO_SHOW' ||
+      state === 'VISITED' ||
+      state === 'NEGOTIATION' ||
+      state === 'BOOKING_INITIATED'
     );
   }
   if (role === 'SALES_EXEC') {

@@ -347,15 +347,52 @@ describe('create - start a new booking in HOLD state', () => {
     expect(client.booking.create).not.toHaveBeenCalled();
   });
 
-  it('rejects TELECALLER - cannot initiate a booking (T-BOOK-ROLES)', async () => {
+  // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
+  // sales_exec work". Creating a booking is initiating one, which is exec work,
+  // so the telecaller is IN now. Approving stays ADMIN/OWNER - pinned below.
+  it('allows TELECALLER to initiate a booking (2026-12-08)', async () => {
     const { service, client } = makeService();
-    await expect(
-      service.create(makeActor({ role: 'TELECALLER', sub: 'tc-1' }), {
-        leadId: 'lead-1',
-        unitId: 'unit-1',
+    client.lead.findUnique.mockResolvedValue({
+      id: 'lead-1',
+      state: 'NEGOTIATION',
+      organizationId: 'ceid01lpfe1esm8jwsxid41k28',
+    });
+    client.unit.findUnique.mockResolvedValue({
+      id: 'unit-1',
+      unitNumber: 'A-101',
+      status: 'AVAILABLE',
+      price: { toString: () => '5000000.00' },
+      buildupSqft: { toString: () => '1250.00' },
+    });
+    client.booking.create.mockResolvedValue({
+      id: 'b-1',
+      leadId: 'lead-1',
+      unitId: 'unit-1',
+      userId: 'tc-1',
+      amount: { toString: () => '5000000.00' },
+      listAmount: { toString: () => '5000000.00' },
+      tokenAmount: null,
+      status: 'HOLD',
+      approvedById: null,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date('2026-01-01T00:00:00Z'),
+      lead: { name: 'Lead 1' },
+      unit: { unitNumber: 'A-101' },
+      user: { name: 'TC 1' },
+      approvedBy: null,
+    });
+
+    const result = await service.create(makeActor({ role: 'TELECALLER', sub: 'tc-1' }), {
+      leadId: 'lead-1',
+      unitId: 'unit-1',
+    });
+
+    expect(result.status).toBe('HOLD');
+    expect(client.booking.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ userId: 'tc-1', status: 'HOLD' }),
       }),
-    ).rejects.toThrow(/can create a booking/);
-    expect(client.booking.create).not.toHaveBeenCalled();
+    );
   });
 
   // ── T-BOOK-LEADSYNC: the lead must be negotiable, and it must stay in step
@@ -952,7 +989,7 @@ describe('transition - advance booking state', () => {
     expect(client.booking.update).not.toHaveBeenCalled();
   });
 
-  it('HOLD → TOKEN: rejects TELECALLER (cannot initiate a booking)', async () => {
+  it('HOLD → TOKEN: allows TELECALLER (initiating is exec work, 2026-12-08)', async () => {
     const { service, client } = makeServiceWithLeadSync();
     client.booking.findUnique.mockResolvedValue({
       id: 'b-1',
@@ -971,17 +1008,34 @@ describe('transition - advance booking state', () => {
       user: { name: 'TC 1' },
       approvedBy: null,
     });
+    // The transition returns the updated row, so the update must resolve with
+    // the TOKEN shape - same fixture the exec case uses.
+    client.booking.update.mockResolvedValue({
+      id: 'b-1',
+      status: 'TOKEN',
+      leadId: 'lead-1',
+      unitId: 'unit-1',
+      userId: 'tc-1',
+      amount: { toString: () => '5000000.00' },
+      listAmount: { toString: () => '5000000.00' },
+      tokenAmount: { toString: () => '500000.00' },
+      approvedById: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      lead: { name: 'Lead 1' },
+      unit: { unitNumber: 'A-101' },
+      user: { name: 'TC 1' },
+      approvedBy: null,
+    });
 
-    await expect(
-      service.transition(
-        makeActor({ role: 'TELECALLER', sub: 'tc-1' }),
-        'b-1',
-        // Amount supplied so the ONLY thing this can fail on is the ROLE gate -
-        // otherwise the new token-amount rule would mask what is being tested.
-        { toStatus: 'TOKEN', tokenAmount: 500_000 },
-      ),
-    ).rejects.toThrow(/can start a booking/);
-    expect(client.booking.update).not.toHaveBeenCalled();
+    await service.transition(
+      makeActor({ role: 'TELECALLER', sub: 'tc-1' }),
+      'b-1',
+      // Amount supplied so the ONLY thing this can fail on is the ROLE gate -
+      // otherwise the token-amount rule would mask what is being tested.
+      { toStatus: 'TOKEN', tokenAmount: 500_000 },
+    );
+    expect(client.booking.update).toHaveBeenCalled();
   });
 
   it('rejects illegal transition (HOLD → APPROVED not allowed)', async () => {

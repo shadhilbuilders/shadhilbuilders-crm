@@ -185,7 +185,21 @@ export const TERMINAL_LEAD_STATES: readonly string[] = ['WON', 'LOST', 'RNR'];
  * confirm today, and bookings to close. ADMIN/OWNER share it.
  */
 export const QUEUE_STATES_BY_ROLE = {
-  TELECALLER: ['NEW', 'CONTACTED', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RESCHEDULED', 'NO_SHOW'],
+  // 2026-12-08 (owner): the telecaller also works the exec lane, so a lead they
+  // own at VISITED or NEGOTIATION must appear in THEIR queue - otherwise the
+  // person holding the deal has no surface to move it from. BOOKING_INITIATED
+  // stays out: closing to WON is a manager approval, so that row belongs to the
+  // manager lane, and this scoping exists to keep rows with no button out.
+  TELECALLER: [
+    'NEW',
+    'CONTACTED',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RESCHEDULED',
+    'NO_SHOW',
+    'VISITED',
+    'NEGOTIATION',
+  ],
   // NOTE: BOOKING_INITIATED is deliberately NOT here. An exec could not act on
   // it - closing to WON is MANAGER/ADMIN/OWNER only - so it was a row in the
   // exec's queue with no button, exactly the defect this scoping exists to

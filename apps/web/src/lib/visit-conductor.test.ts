@@ -40,9 +40,11 @@ describe('coOwnerClash', () => {
 });
 
 describe('canConductVisit', () => {
-  it('accepts exactly the four roles the server accepts', () => {
+  it('accepts exactly the roles the server accepts', () => {
+    // The server's list (visits.service.ts) has included TELECALLER since
+    // 2026-12-04; the web mirror caught up on 2026-12-08.
     for (const role of VISIT_CONDUCTOR_ROLES) expect(canConductVisit(role)).toBe(true);
-    for (const role of ['TELECALLER', 'ENGINEER', 'CUSTOMER', '', null, undefined]) {
+    for (const role of ['ENGINEER', 'CUSTOMER', '', null, undefined]) {
       expect(canConductVisit(role)).toBe(false);
     }
   });

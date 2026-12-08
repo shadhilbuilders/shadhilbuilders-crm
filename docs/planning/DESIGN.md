@@ -149,29 +149,37 @@ Or, with a no-show:
 
 ## 4. Permission matrix (RBAC) - Model C handoff
 
-| Operation                                            | Super Admin           | Admin                     | Manager                          | Telecaller                           | Sales Exec                           |
-| ---------------------------------------------------- | --------------------- | ------------------------- | -------------------------------- | ------------------------------------ | ------------------------------------ |
-| Create user accounts                                 | ✅ (any below)        | ✅ (below admin)          | ✅ (telecaller + exec, own team) | ❌                                   | ❌                                   |
-| Change user roles                                    | ✅ (anyone, any role) | ✅ (below admin)          | ✅ (telecaller + exec, own team) | ❌                                   | ❌                                   |
-| Create lead / enquiry                                | ✅ (any team)         | ✅ (any team)             | ✅ (own team)                    | ✅ (becomes owner)                   | ✅ (becomes owner)                   |
-| View any lead                                        | ✅                    | ✅                        | their team only                  | own OR shared (VISIT_SCHEDULED)      | own OR shared (VISIT_SCHEDULED)      |
-| Assign telecaller to lead                            | ✅                    | ✅                        | ✅ (in team)                     | ❌                                   | ❌                                   |
-| Schedule site visit                                  | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                       | ❌ (exec conducts, doesn't schedule) |
-| Confirm visit with customer (24h, 2h before)         | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                       | ❌                                   |
-| Log visit outcome (VISITED / NO_SHOW)                | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team - all outcomes)      | ✅ (only NO_SHOW - marks as no-show) | ✅ (VISITED, RESCHEDULED, CANCELLED) |
-| Re-engage after no-show                              | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                       | ❌                                   |
-| Log activity (call, note, WhatsApp)                  | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                       | ✅ (own leads)                       |
-| Initiate booking                                     | ✅                    | ✅ (any lead, post-visit) | ✅ (in team, post-visit)         | ❌                                   | ✅ (post-visit only)                 |
-| Approve booking                                      | ✅                    | ✅                        | ❌                               | ❌                                   | ❌                                   |
-| Send WhatsApp message to customer                    | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                       | ✅ (own leads)                       |
-| Read chat on a lead                                  | ✅                    | ✅                        | ✅ (in team)                     | ✅ (own leads + shared)              | ✅ (own leads + shared)              |
-| Use the WhatsApp Chats inbox (T-WA-INBOX)            | ✅                    | ✅                        | ✅                               | ❌                                   | ❌                                   |
-| Reply to an unknown number (contact thread)          | ✅                    | ✅                        | ✅                               | ❌                                   | ❌                                   |
-| Convert an unknown number to a lead (from the inbox) | ✅                    | ✅                        | ✅                               | ❌                                   | ❌                                   |
-| View reports (own KPIs)                              | ✅ (org KPIs)         | ✅ (org KPIs)             | ✅ (team KPIs)                   | ✅ (own KPIs)                        | ✅ (own KPIs)                        |
-| Edit projects / units / inventory                    | ✅                    | ✅                        | ❌                               | ❌                                   | ❌                                   |
-| View audit log                                       | ✅                    | ✅                        | ❌                               | ❌                                   | ❌                                   |
-| Configure integrations (WhatsApp, FreJun, Expo Push) | ✅                    | ✅                        | ❌                               | ❌                                   | ❌                                   |
+| Operation                                    | Super Admin           | Admin                     | Manager                          | Telecaller                      | Sales Exec                           |
+| -------------------------------------------- | --------------------- | ------------------------- | -------------------------------- | ------------------------------- | ------------------------------------ |
+| Create user accounts                         | ✅ (any below)        | ✅ (below admin)          | ✅ (telecaller + exec, own team) | ❌                              | ❌                                   |
+| Change user roles                            | ✅ (anyone, any role) | ✅ (below admin)          | ✅ (telecaller + exec, own team) | ❌                              | ❌                                   |
+| Create lead / enquiry                        | ✅ (any team)         | ✅ (any team)             | ✅ (own team)                    | ✅ (becomes owner)              | ✅ (becomes owner)                   |
+| View any lead                                | ✅                    | ✅                        | their team only                  | own OR shared (VISIT_SCHEDULED) | own OR shared (VISIT_SCHEDULED)      |
+| Assign telecaller to lead                    | ✅                    | ✅                        | ✅ (in team)                     | ❌                              | ❌                                   |
+| Schedule site visit                          | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                  | ✅ (repeat visit only)               |
+| Confirm visit with customer (24h, 2h before) | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                  | ❌                                   |
+| Log visit outcome (VISITED / NO_SHOW)        | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team - all outcomes)      | ✅ (own leads - all outcomes)   | ✅ (VISITED, RESCHEDULED, CANCELLED) |
+| Re-engage after no-show                      | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                  | ❌                                   |
+| Log activity (call, note, WhatsApp)          | ✅ (any lead)         | ✅ (any lead)             | ✅ (in team)                     | ✅ (own leads)                  | ✅ (own leads)                       |
+| Initiate booking                             | ✅                    | ✅ (any lead, post-visit) | ✅ (in team, post-visit)         | ✅ (own leads, post-visit)      | ✅ (post-visit only)                 |
+| Approve booking                              | ✅                    | ✅                        | ❌                               | ❌                              | ❌                                   |
+
+> **2026-12-08 (owner): a telecaller does the sales exec's work too.** In a
+> one-team project the telecaller is the person who attends the site and carries
+> the deal, so the split between the two staff roles is no longer a permission
+> boundary: the telecaller may drive VISITED → NEGOTIATION → BOOKING_INITIATED,
+> own a lead in those states, conduct a visit, record any outcome, and initiate a
+> booking (HOLD → TOKEN). Approving a booking stays OWNER/ADMIN, and closing
+> BOOKING_INITIATED → WON remains a manager decision in the UI.
+> | Send WhatsApp message to customer | ✅ (any lead) | ✅ (any lead) | ✅ (in team) | ✅ (own leads) | ✅ (own leads) |
+> | Read chat on a lead | ✅ | ✅ | ✅ (in team) | ✅ (own leads + shared) | ✅ (own leads + shared) |
+> | Use the WhatsApp Chats inbox (T-WA-INBOX) | ✅ | ✅ | ✅ | ❌ | ❌ |
+> | Reply to an unknown number (contact thread) | ✅ | ✅ | ✅ | ❌ | ❌ |
+> | Convert an unknown number to a lead (from the inbox) | ✅ | ✅ | ✅ | ❌ | ❌ |
+> | View reports (own KPIs) | ✅ (org KPIs) | ✅ (org KPIs) | ✅ (team KPIs) | ✅ (own KPIs) | ✅ (own KPIs) |
+> | Edit projects / units / inventory | ✅ | ✅ | ❌ | ❌ | ❌ |
+> | View audit log | ✅ | ✅ | ❌ | ❌ | ❌ |
+> | Configure integrations (WhatsApp, FreJun, Expo Push) | ✅ | ✅ | ❌ | ❌ | ❌ |
 
 **What the model C RBAC matrix means in practice:**
 

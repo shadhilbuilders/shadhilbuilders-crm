@@ -15,19 +15,15 @@ import { describe, expect, it } from 'vitest';
 import { canApproveBookings, canInitiateBookings } from '@/lib/session';
 
 // DESIGN.md §4 columns: SuperAdmin | Admin | Manager | Telecaller | SalesExec
-//   Initiate booking: ✅ ✅ ✅(in team) ❌ ✅(post-visit)
+//   Initiate booking: ✅ ✅ ✅(in team) ✅ ✅(post-visit)   <- TELECALLER ✅ from 2026-12-08
 //   Approve booking:  ✅ ✅ ❌ ❌ ❌   <- Manager revoked 2026-09-24 (owner decision)
 const ALL_ROLES = ['OWNER', 'ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC'] as const;
 
 describe('canInitiateBookings (DESIGN.md §4 "Initiate booking")', () => {
-  it('allows SuperAdmin/Admin/Manager/SalesExec', () => {
-    for (const role of ['OWNER', 'ADMIN', 'MANAGER', 'SALES_EXEC'] as const) {
+  it('allows SuperAdmin/Admin/Manager/SalesExec/Telecaller', () => {
+    for (const role of ['OWNER', 'ADMIN', 'MANAGER', 'SALES_EXEC', 'TELECALLER'] as const) {
       expect(canInitiateBookings(role)).toBe(true);
     }
-  });
-
-  it('refuses TELECALLER', () => {
-    expect(canInitiateBookings('TELECALLER')).toBe(false);
   });
 
   it('refuses an absent/unknown role', () => {
@@ -36,7 +32,7 @@ describe('canInitiateBookings (DESIGN.md §4 "Initiate booking")', () => {
 
   it('covers every role in the enum (no accidental default-allow)', () => {
     const allowed = ALL_ROLES.filter((r) => canInitiateBookings(r));
-    expect([...allowed].sort()).toEqual(['ADMIN', 'MANAGER', 'OWNER', 'SALES_EXEC']);
+    expect([...allowed].sort()).toEqual(['ADMIN', 'MANAGER', 'OWNER', 'SALES_EXEC', 'TELECALLER']);
   });
 });
 

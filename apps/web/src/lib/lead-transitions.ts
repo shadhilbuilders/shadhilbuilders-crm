@@ -111,7 +111,10 @@ export function allowedTransitionsFor(status: string, role: string): readonly st
     return outgoing;
   }
   if (role === 'TELECALLER') {
-    if (!isTelecallerLane) return [];
+    // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
+    // sales_exec work". Both lanes are theirs now, matching the server's lead
+    // machine - the exec lane was never an RLS rule, only a seat design.
+    if (!isTelecallerLane && !isExecLane) return [];
     // 2026-12-04 (owner): the visit handoff is no longer exec-only. A telecaller
     // can conduct the visit, the server's lead machine now lets them drive
     // VISIT_SCHEDULED -> VISITED, and the visit-outcome path relies on it. This
@@ -150,7 +153,8 @@ const EXEC_LANE: readonly string[] = ['VISITED', 'NEGOTIATION', 'BOOKING_INITIAT
 export function canRoleOwnState(state: string | undefined, role: string): boolean {
   if (role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER') return true;
   if (state === undefined) return true;
-  if (role === 'TELECALLER') return TELECALLER_LANE.includes(state);
+  // 2026-12-08 (owner): both lanes, mirroring canRoleOwnState on the server.
+  if (role === 'TELECALLER') return TELECALLER_LANE.includes(state) || EXEC_LANE.includes(state);
   if (role === 'SALES_EXEC') return EXEC_LANE.includes(state);
   return false;
 }

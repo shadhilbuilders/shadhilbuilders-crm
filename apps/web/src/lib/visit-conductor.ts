@@ -16,7 +16,17 @@
 // a false block would forbid a legitimate hand-over to the team's own manager.
 
 /** Roles the server accepts as a visit's conductor (VISIT_CONDUCTOR_ROLES). */
-export const VISIT_CONDUCTOR_ROLES = ['SALES_EXEC', 'MANAGER', 'ADMIN', 'OWNER'] as const;
+// 2026-12-08: TELECALLER added. The backend list
+// (visits.service.ts VISIT_CONDUCTOR_ROLES) has included it since 2026-12-04;
+// this mirror was stale, so a telecaller scheduling a visit never got the
+// "me" default and had to name themselves by hand.
+export const VISIT_CONDUCTOR_ROLES = [
+  'TELECALLER',
+  'SALES_EXEC',
+  'MANAGER',
+  'ADMIN',
+  'OWNER',
+] as const;
 
 /** True when this role may conduct a visit themselves. */
 export function canConductVisit(role: string | null | undefined): boolean {

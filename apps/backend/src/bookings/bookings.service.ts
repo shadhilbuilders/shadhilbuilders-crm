@@ -365,15 +365,21 @@ export class BookingsService {
    * Lead's team/owner.
    */
   async create(actor: JwtPayload, dto: CreateBookingDto): Promise<BookingRow> {
-    // T-BOOK-ROLES (2026-09-15): creating a booking IS initiating one
-    // (it lands in HOLD), so it carries the same role gate as HOLD → TOKEN.
-    // TELECALLER is excluded per DESIGN.md §4 ("Initiate booking" ❌). The web
-    // form already hides itself from TELECALLER; this is the enforcement
-    // layer, and the RLS write policy only scopes by lead owner/team - it does
-    // not know about roles.
-    if (actor.role !== 'MANAGER' && actor.role !== 'SALES_EXEC' && !isAdminClass(actor.role)) {
+    // T-BOOK-ROLES (2026-09-15, widened 2026-12-08): creating a booking IS
+    // initiating one (it lands in HOLD), so it carries the same role gate as
+    // HOLD -> TOKEN. DESIGN.md used to exclude TELECALLER here; the owner
+    // overruled that on 2026-12-08 - "make sure telecaller can do both
+    // telecaller and sales_exec work" - because in a one-team project the
+    // telecaller is the person who carries the deal to a booking. Approving
+    // stays ADMIN/OWNER.
+    if (
+      actor.role !== 'MANAGER' &&
+      actor.role !== 'SALES_EXEC' &&
+      actor.role !== 'TELECALLER' &&
+      !isAdminClass(actor.role)
+    ) {
       throw new ForbiddenException(
-        `Only MANAGER/SALES_EXEC/ADMIN/OWNER can create a booking (actor is ${actor.role})`,
+        `Only MANAGER/SALES_EXEC/TELECALLER/ADMIN/OWNER can create a booking (actor is ${actor.role})`,
       );
     }
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
@@ -626,7 +632,7 @@ export class BookingsService {
       // owned the lead could advance a booking.
       //
       //   Initiate booking (HOLD → TOKEN):  ADMIN/OWNER/MANAGER/SALES_EXEC
-      //     - TELECALLER is excluded (DESIGN.md §4 "Initiate booking" ❌).
+      //     - TELECALLER joined on 2026-12-08 (owner: they do exec work too).
       //   Approve booking (→ APPROVED/REJECTED): ADMIN/OWNER only.
       //     - MANAGER was revoked 2026-09-24 (owner decision): approving is an
       //       admin/owner act, not a manager one. DESIGN.md §4 + the module
@@ -647,10 +653,11 @@ export class BookingsService {
         dto.toStatus === 'TOKEN' &&
         actor.role !== 'MANAGER' &&
         actor.role !== 'SALES_EXEC' &&
+        actor.role !== 'TELECALLER' &&
         !isAdminClass(actor.role)
       ) {
         throw new ForbiddenException(
-          `Only MANAGER/SALES_EXEC/ADMIN/OWNER can start a booking (actor is ${actor.role})`,
+          `Only MANAGER/SALES_EXEC/TELECALLER/ADMIN/OWNER can start a booking (actor is ${actor.role})`,
         );
       }
 

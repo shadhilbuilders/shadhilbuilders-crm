@@ -229,15 +229,17 @@ describe('TeamMembersService.preview', () => {
   it('404s (NO_ELIGIBLE_REPLACEMENT) when candidates exist but none satisfy the owner-state matrix', async () => {
     makeTx({
       team: { id: TEAM_ID, managerId: null, deletedAt: null },
-      // Owned lead in a SALES_EXEC-only state; the only other member is
-      // a TELECALLER, which cannot own VISITED/NEGOTIATION/BOOKING_INITIATED.
+      // Closed lead, and the only other member is a telecaller. This used to be
+      // ineligible on VISITED; since 2026-12-08 a telecaller owns the exec lane
+      // too (owner: they do the sales exec's work), so the state that keeps the
+      // matrix meaningful is a terminal one - only MANAGER/ADMIN/OWNER may hold it.
       leads: [
         {
           id: 'lead-1',
           updatedAt: new Date(),
           ownerId: TARGET_ID,
           coOwnerId: null,
-          state: 'VISITED',
+          state: 'WON',
           projectId: null,
         },
       ],
@@ -524,13 +526,19 @@ describe('TeamMembersService.reassignAndRemove', () => {
         updatedAt: new Date('2026-02-01'),
         ownerId: TARGET_ID,
         coOwnerId: null,
-        state: 'VISITED',
+        // WON: reassignment requires the target role to be able to hold it, which
+        // a telecaller cannot. VISITED stopped working as the ineligible case on
+        // 2026-12-08.
+        state: 'WON',
         projectId: null,
       },
     ];
     makeTx({
       team: { id: TEAM_ID, managerId: null, deletedAt: null },
       queryRawSequence: [[{ id: TEAM_ID }], [{ userId: TARGET_ID }], lockedLeads],
+      // A WON lead can only be owned by MANAGER/ADMIN/OWNER, so a telecaller is
+      // ineligible. It used to be the VISITED ineligibility, until the 2026-12-08
+      // widening let telecallers own the exec lane.
       candidateMembership: {
         userId: 'tc-2',
         user: { name: 'Other Telecaller', role: 'TELECALLER' },

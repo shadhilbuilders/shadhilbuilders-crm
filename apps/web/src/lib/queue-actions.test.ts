@@ -208,13 +208,18 @@ describe('queueActionsFor - closing and terminal states', () => {
 });
 
 describe('QUEUE_STATES_BY_ROLE', () => {
-  it('gives the telecaller their whole lane and nothing past it', () => {
+  it('gives the telecaller BOTH lanes and no terminal states', () => {
     const states = QUEUE_STATES_BY_ROLE.TELECALLER;
     expect(states).toContain('NEW');
     expect(states).toContain('NO_SHOW');
-    // The telecaller's queue must not pull in the exec lane or terminal states.
-    expect(states).not.toContain('VISITED');
-    expect(states).not.toContain('NEGOTIATION');
+    // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
+    // sales_exec work" - the exec lane is theirs too, so a lead they own at
+    // VISITED or NEGOTIATION must be in their queue or they have no surface to
+    // move it from. BOOKING_INITIATED stays out: its only action is closing to
+    // WON, which belongs to the manager lane.
+    expect(states).toContain('VISITED');
+    expect(states).toContain('NEGOTIATION');
+    expect(states).not.toContain('BOOKING_INITIATED');
     expect(states).not.toContain('WON');
     expect(states).not.toContain('LOST');
   });

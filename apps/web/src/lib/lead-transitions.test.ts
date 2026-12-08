@@ -69,8 +69,12 @@ describe('allowedTransitionsFor - repeat visit', () => {
     expect(allowedTransitionsFor('VISIT_REQUESTED', 'SALES_EXEC')).toEqual(['VISIT_SCHEDULED']);
   });
 
-  it('telecaller cannot act on VISITED', () => {
-    expect(allowedTransitionsFor('VISITED', 'TELECALLER')).toEqual([]);
+  it('telecaller works the exec lane too (2026-12-08)', () => {
+    // Owner: "make sure telecaller can do both telecaller and sales_exec work".
+    // The server's lead machine widened the same way, so hiding these here
+    // would bring back the hidden-button/working-API drift fixed on 2026-12-04.
+    expect(allowedTransitionsFor('VISITED', 'TELECALLER')).toContain('NEGOTIATION');
+    expect(allowedTransitionsFor('NEGOTIATION', 'TELECALLER')).toContain('BOOKING_INITIATED');
   });
 
   it('telecaller MAY drive the visit handoff (VISIT_SCHEDULED → VISITED)', () => {

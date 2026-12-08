@@ -157,7 +157,12 @@ describe('canTransition - MANAGER cannot reopen terminal states', () => {
   }
 });
 
-describe('canTransition - TELECALLER lane (NEW..VISIT_SCHEDULED + re-engagement)', () => {
+describe('canTransition - TELECALLER lane (both lanes, 2026-12-08)', () => {
+  // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
+  // sales_exec work". The telecaller drives the exec lane too, so VISITED,
+  // NEGOTIATION and BOOKING_INITIATED moved INTO this lane. The lane split was
+  // a two-people-per-project seat design, never an RLS rule - the policies
+  // already treat TELECALLER and SALES_EXEC alike on these rows.
   const telecallerLane: readonly LeadState[] = [
     'NEW',
     'CONTACTED',
@@ -165,6 +170,9 @@ describe('canTransition - TELECALLER lane (NEW..VISIT_SCHEDULED + re-engagement)
     'VISIT_SCHEDULED',
     'RESCHEDULED',
     'NO_SHOW',
+    'VISITED',
+    'NEGOTIATION',
+    'BOOKING_INITIATED',
   ];
   // The visit handoff (VISIT_SCHEDULED → VISITED) is NOT reserved from the
   // telecaller any more: 2026-12-04 (owner) "a telecaller can do the work for a

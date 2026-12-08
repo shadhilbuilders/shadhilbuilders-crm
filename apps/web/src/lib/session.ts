@@ -106,13 +106,14 @@ export function canApproveBookings(role: Role | undefined): boolean {
 }
 
 /**
- * T-BOOK-ROLES (2026-09-15): "Initiate booking" per DESIGN.md §4 - SuperAdmin /
- * Admin / Manager / Sales Exec. TELECALLER is excluded. Mirrors the service
- * gate in BookingsService.create() and .transition(→ TOKEN), so the UI never
- * offers an action the API answers 403 for.
+ * T-BOOK-ROLES (2026-09-15): "Initiate booking" - SuperAdmin / Admin / Manager
+ * / Sales Exec, plus TELECALLER from 2026-12-08 (owner: they do exec work too).
+ * Mirrors the service gate in BookingsService.create() and .transition(→ TOKEN),
+ * so the UI never offers an action the API answers 403 for. Approving a booking
+ * stays admin/owner (`canApproveBookings`).
  */
 export function canInitiateBookings(role: Role | undefined): boolean {
-  return isAdminLike(role) || role === 'MANAGER' || role === 'SALES_EXEC';
+  return isAdminLike(role) || role === 'MANAGER' || role === 'SALES_EXEC' || role === 'TELECALLER';
 }
 
 /** Audit log: admin + owner read (DESIGN.md §4). */

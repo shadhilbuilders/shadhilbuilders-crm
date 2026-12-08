@@ -374,13 +374,17 @@ describe('LeadVisitPanel - repeat visit + back step (2026-10-09)', () => {
     expect(qa('lead-request-visit-again')).not.toBeNull();
   });
 
-  it('a TELECALLER is not offered "Request visit again" (VISITED is the exec lane)', async () => {
+  it('offers a TELECALLER "Request visit again" too (2026-12-08: both lanes)', async () => {
+    // Owner: "make sure telecaller can do both telecaller and sales_exec work".
+    // The server's lead machine allows the telecaller to drive VISITED now, so a
+    // hidden button here would be the hidden-button/working-API drift the
+    // 2026-12-04 visit handoff change was written to kill.
     sessionMock.useSessionUser.mockReturnValue({
       user: { id: 'u-3', name: 'T', email: 't@x', role: 'TELECALLER', teamId: null },
       isPending: false,
     });
     await mountLead({ id: 'lead-2', status: 'VISITED' });
-    expect(qa('lead-request-visit-again')).toBeNull();
+    expect(qa('lead-request-visit-again')).not.toBeNull();
   });
 
   it('VISIT_REQUESTED shows Schedule visit and never the outcome/back controls', async () => {
