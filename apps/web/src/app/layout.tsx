@@ -48,9 +48,21 @@ export const metadata: Metadata = {
     index: false, // Internal CRM - not indexed
     follow: false,
   },
-  // PWA manifest. Next.js file convention `app/manifest.ts` is auto-served
-  // at `/manifest.webmanifest` (registered in the build manifest).
+  // PWA manifest lives in public/manifest.webmanifest and is served statically.
   manifest: '/manifest.webmanifest',
+  // iOS never reads the manifest icons - "Add to Home Screen" uses the
+  // apple-touch-icon link alone. Without it iOS falls back to a page
+  // screenshot, which is why the installed app showed the wrong image.
+  // All four files come from public/icons/brand-icon.png via
+  // scripts/build-pwa-icons.py.
+  icons: {
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/icons/apple-touch-180.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: [{ url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+  },
   appleWebApp: {
     capable: true,
     title: 'Shadhil CRM',
