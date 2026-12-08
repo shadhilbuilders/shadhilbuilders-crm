@@ -37,10 +37,43 @@ export type PageHeaderProps = {
    * pure refactor.
    */
   subtitle?: ReactNode;
+  /**
+   * Where the action sits relative to the title on a phone (below `sm`).
+   *
+   * `stacked` (default) puts the action on its own line under the title. That
+   * is the right shape when the action is wide - the Site Visits header holds
+   * Prev + Next + Schedule visit (~302px), and sharing a line with the title
+   * squeezed it to an ellipsis (T-VISITS-MOBILE, 2026-12-01).
+   *
+   * `inline` keeps the title and action on ONE row at every width, and is for
+   * headers whose action is narrow enough to sit beside a short title - the
+   * lead detail header is "Lead" plus Edit and Delete (~170px), so at 320px the
+   * row still has room and stacking only pushes the record down the screen
+   * (owner, 2026-12-09). Prefer `stacked` unless measured room exists.
+   */
+  actionLayout?: 'stacked' | 'inline';
 };
 
-export function PageHeader({ title, breadcrumb, action, subtitle }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  breadcrumb,
+  action,
+  subtitle,
+  actionLayout = 'stacked',
+}: PageHeaderProps) {
   const crumbs = breadcrumb ?? [{ label: 'Work' }, { label: title }];
+  const isInline = actionLayout === 'inline';
+  // The row is: title block, then action. Only the action is optional, so the
+  // title keeps the full width when there is none.
+  const rowClassName = isInline
+    ? 'mt-2 flex flex-row items-center justify-between gap-3 pb-2'
+    : 'mt-2 flex flex-col gap-2 pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3';
+  const actionClassName = isInline
+    ? // `shrink-0` at every width: the action is what the reader came for, and
+      // letting the title's `min-w-0` box eat into it would clip a button.
+      // `flex-nowrap` keeps Edit and Delete side by side, the way they read.
+      'flex shrink-0 flex-nowrap items-center gap-2'
+    : 'flex flex-wrap items-center gap-2 sm:shrink-0';
   return (
     <div className="border-border border-b">
       <Breadcrumb
@@ -57,8 +90,18 @@ export function PageHeader({ title, breadcrumb, action, subtitle }: PageHeaderPr
         "Week of ..." both rendered as "S..." and "W...". Stacking below `sm`
         is the standard phone pattern and costs nothing on desktop, where the
         row stays exactly as it was.
+
+        That stays the DEFAULT (`actionLayout="stacked"`), because it is the
+        safe shape for any action width. Headers with a measurably narrow
+        action opt into `actionLayout="inline"` instead - see the prop's note -
+        and keep this one row on a phone (lead detail, owner 2026-12-09).
       */}
-      <div className="mt-2 flex flex-col gap-2 pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+      {/* `mt-2`/`pb-2` and the row shape come from `rowClassName` above.
+          `data-qa` on the row and the action wrapper is what the mobile audits
+          measure (`leads-header-mobile-audit.spec.ts`): they compare the two
+          boxes directly instead of inferring the layout from the class list,
+          which is the mistake that let a "fixed" class list render stacked. */}
+      <div className={rowClassName} data-qa="page-header-row">
         <div className="min-w-0">
           <Heading as="h1" className="truncate">
             {title}
@@ -78,7 +121,9 @@ export function PageHeader({ title, breadcrumb, action, subtitle }: PageHeaderPr
           ) : null}
         </div>
         {action !== undefined && action !== null ? (
-          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{action}</div>
+          <div className={actionClassName} data-qa="page-header-action">
+            {action}
+          </div>
         ) : null}
       </div>
     </div>
