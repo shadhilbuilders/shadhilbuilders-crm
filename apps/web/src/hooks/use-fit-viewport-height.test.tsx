@@ -18,24 +18,33 @@ describe('computeFittedHeight', () => {
     expect(computeFittedHeight({ top: 80, viewportHeight: 900, gap: 16 })).toBe(804);
   });
 
-  it('the fit IS the floor: an empty chat gets the whole space, not a slot', () => {
+  it('the fit follows the window when it already exceeds the floor', () => {
     // Owner, 2026-12-04: "set min-height to fit into the viewport height when no
-    // messages yet, automatically adjust the height based on screen". A separate
-    // floor larger than the fit is what pushed the composer below the fold, so
-    // there is one number and it always fits.
-    expect(computeFittedHeight({ top: 210, viewportHeight: 900, gap: 16 })).toBe(
-      computeFittedHeight({ top: 210, viewportHeight: 900, gap: 16 }),
+    // messages yet, automatically adjust the height based on screen".
+    expect(computeFittedHeight({ top: 210, viewportHeight: 900, gap: 16, minHeight: 352 })).toBe(
+      674,
     );
     // Taller screen, same header: the box grows with the window, on its own.
     expect(computeFittedHeight({ top: 210, viewportHeight: 1200, gap: 16 })).toBe(974);
-    // Shorter screen: it shrinks instead of spilling.
+    // Shorter screen: it shrinks instead of spilling - until the floor catches it.
     expect(computeFittedHeight({ top: 210, viewportHeight: 600, gap: 16 })).toBe(374);
   });
 
+  it('never shrinks below the floor while there is any space at all', () => {
+    // Owner, 2026-12-08: the chat must stay a panel, not a 200px slot. 900px
+    // window, panel starts at 600: the fit is 284, the floor is 352.
+    expect(computeFittedHeight({ top: 600, viewportHeight: 900, gap: 16, minHeight: 352 })).toBe(
+      352,
+    );
+  });
+
   it('returns zero when the panel starts at or below the fold', () => {
-    // Nothing to fill. This is the only case a height of 0 is honest.
+    // Nothing to fill. This is the only case a height of 0 is honest, floor or no
+    // floor: the box is already off screen.
     expect(computeFittedHeight({ top: 900, viewportHeight: 900, gap: 16 })).toBe(0);
-    expect(computeFittedHeight({ top: 1200, viewportHeight: 900, gap: 16 })).toBe(0);
+    expect(computeFittedHeight({ top: 1200, viewportHeight: 900, gap: 16, minHeight: 352 })).toBe(
+      0,
+    );
   });
 
   it('floors the result so a fractional top cannot produce a fraction of a pixel', () => {
@@ -62,9 +71,9 @@ describe('useFitViewportHeight', () => {
     })) as unknown as typeof window.matchMedia;
   }
 
-  function Probe({ top, gap }: { top: number; gap: number }) {
+  function Probe({ top, gap, minHeight }: { top: number; gap: number; minHeight?: number }) {
     const ref = useRef<HTMLElement | null>(null);
-    useFitViewportHeight(ref, { gap });
+    useFitViewportHeight(ref, { gap, ...(minHeight === undefined ? {} : { minHeight }) });
     return (
       <div
         data-testid="panel"
@@ -151,5 +160,52 @@ describe('useFitViewportHeight', () => {
     });
     const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
     expect(panel.style.height).toBe('');
+  });
+
+  it('applies the floor and unpins the panel when the fit is smaller', () => {
+    // 900px window, panel starts at 600 -> fit 284, floor 352. The panel keeps
+    // the floor, and its sticky pinning is dropped so the composer at the bottom
+    // is still reachable by scrolling (owner, 2026-12-08).
+    setDesktop(true);
+    act(() => {
+      root?.render(<Probe top={600} gap={16} minHeight={352} />);
+    });
+    const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
+    expect(panel.style.height).toBe('352px');
+    expect(panel.style.position).toBe('static');
+  });
+
+  it('keeps the panel pinned while the fit is the larger number', () => {
+    setDesktop(true);
+    act(() => {
+      root?.render(<Probe top={210} gap={16} minHeight={352} />);
+    });
+    const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
+    expect(panel.style.height).toBe('674px');
+    // '' hands the positioning back to the `lg:sticky` class.
+    expect(panel.style.position).toBe('');
+  });
+
+  it('re-pins once scrolling makes room again', async () => {
+    setDesktop(true);
+    act(() => {
+      root?.render(<Probe top={600} gap={16} minHeight={352} />);
+    });
+    const panel = container?.querySelector('[data-testid="panel"]') as HTMLDivElement;
+    expect(panel.style.position).toBe('static');
+
+    // Scrolled to the panel: it sticks at 80px, so the fit is 804 again.
+    panel.getBoundingClientRect = () =>
+      ({ top: 80, bottom: 80, left: 0, right: 0, width: 0, height: 0, x: 0, y: 80 }) as DOMRect;
+    await act(async () => {
+      window.dispatchEvent(new Event('scroll'));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+    expect(panel.style.height).toBe('804px');
+    expect(panel.style.position).toBe('');
   });
 });

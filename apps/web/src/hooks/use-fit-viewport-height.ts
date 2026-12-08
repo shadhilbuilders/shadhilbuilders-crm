@@ -18,18 +18,24 @@ export function computeFittedHeight(args: {
   viewportHeight: number;
   /** Space to leave at the bottom. */
   gap: number;
+  /**
+   * Shortest the element may get, in px (owner, 2026-12-08). On a short window
+   * the fit alone can shrink the chat to a 200px slot; this keeps it a panel.
+   */
+  minHeight?: number;
 }): number {
-  const { top, viewportHeight, gap } = args;
-  // The fit IS the floor (owner, 2026-12-04: "set min-height to fit into the
-  // viewport height... automatically adjust based on screen"). A floor larger
-  // than the fit is a floor that pushes the composer below the fold, which is
-  // the bug this whole hook exists to kill - so there is only one number: the
-  // space between where the panel starts and `gap` above the bottom.
+  const { top, viewportHeight, gap, minHeight = 0 } = args;
+  // The fit is the number that keeps the bottom of the box on screen - a floor
+  // LARGER than the fit is what once pushed the composer below the fold, which
+  // is the bug this hook exists to kill. So a floor is only allowed to win when
+  // the hook also unpins the element (see useFitViewportHeight): the box grows,
+  // the page scrolls, and the composer stays reachable.
   const fit = Math.floor(viewportHeight - top - gap);
   // Starts at or below the fold: there is nothing to fill, and a zero-height box
   // is honest about it. This only happens on a window so short that the page is
   // scrolled to the panel's own position.
-  return Math.max(0, fit);
+  if (fit <= 0) return 0;
+  return Math.max(fit, Math.max(0, Math.floor(minHeight)));
 }
 
 /**
@@ -46,12 +52,16 @@ export function computeFittedHeight(args: {
  *
  * Only on desktop: below `lg` the panel sits in normal flow under the lead
  * details, where a viewport-tall box would be wrong.
+ *
+ * `minHeight` keeps the box a panel on a short window, where the fit alone can
+ * leave a 200px slot. When the floor wins the element is also unpinned, so the
+ * bottom of the box stays reachable by scrolling.
  */
 export function useFitViewportHeight(
   ref: RefObject<HTMLElement | null>,
-  options: { gap?: number } = {},
+  options: { gap?: number; minHeight?: number } = {},
 ): void {
-  const { gap = 16 } = options;
+  const { gap = 16, minHeight = 0 } = options;
 
   useEffect(() => {
     const el = ref.current;
@@ -67,19 +77,24 @@ export function useFitViewportHeight(
         // Below the two-column breakpoint the panel sits in flow under the lead
         // details; a viewport-tall box there would be wrong.
         el.style.height = '';
+        el.style.position = '';
         lastWritten = Number.NaN;
         return;
       }
-      const height = computeFittedHeight({
-        top: el.getBoundingClientRect().top,
-        viewportHeight: window.innerHeight,
-        gap,
-      });
+      const measured = { top: el.getBoundingClientRect().top, viewportHeight: window.innerHeight };
+      const fit = computeFittedHeight({ ...measured, gap });
+      const height = computeFittedHeight({ ...measured, gap, minHeight });
       // Writing an unchanged height every scroll frame is what turns a cheap
       // handler into jank: the browser then re-runs layout for nothing.
       if (height === lastWritten) return;
       lastWritten = height;
       el.style.height = `${height}px`;
+      // The floor beat the fit - the box is now taller than the space left
+      // below it. Pinning that box to the top would put its bottom (the composer)
+      // out of reach, so it stops sticking and the page scrolls instead.
+      // `position: static` overrides the `lg:sticky` class, and '' hands control
+      // back to it.
+      el.style.position = height > fit ? 'static' : '';
     };
 
     const schedule = (): void => {
@@ -107,5 +122,5 @@ export function useFitViewportHeight(
       if (frame !== 0) window.cancelAnimationFrame(frame);
       el.style.height = '';
     };
-  }, [ref, gap]);
+  }, [ref, gap, minHeight]);
 }

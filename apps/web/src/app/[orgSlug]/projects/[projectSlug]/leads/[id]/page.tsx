@@ -66,8 +66,10 @@ export default function LeadDetailPage() {
   // Fill from where the panel starts to 16px above the fold, re-measured on
   // scroll and on any screen change. An empty chat gets the same height as a
   // busy one: the box fits the viewport, it is not sized to its content
-  // (owner, 2026-12-04).
-  useFitViewportHeight(panelRef, { gap: 16 });
+  // (owner, 2026-12-04). The 22rem floor keeps it a chat panel on a short
+  // window, where the fit alone left a 200px slot (owner, 2026-12-08); when the
+  // floor wins the hook also unpins the aside, so the composer stays reachable.
+  useFitViewportHeight(panelRef, { gap: 16, minHeight: 352 });
 
   // Delete lives here as well as in the list (2026-11-23): you decide a lead is
   // junk while READING it, and sending the operator back to the queue to hunt
