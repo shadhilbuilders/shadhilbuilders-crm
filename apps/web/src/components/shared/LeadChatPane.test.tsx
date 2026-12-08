@@ -61,6 +61,7 @@ vi.mock('@/lib/session', () => ({
 
 import {
   LeadChatPane,
+  mergeMentionCandidates,
   withDateSeparators,
   groupForDate,
   validateChatFile,
@@ -715,5 +716,56 @@ describe('LeadChatPane - WhatsApp reachability', () => {
     const html = renderPane();
     expect(html).toContain('data-qa="chat-input"');
     expect(html).not.toContain('data-qa="chat-wa-unreachable"');
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 2026-12-08: the mention picker must offer the lead's owner and co-owner even
+// when they sit outside the actor's team - the server accepts exactly those two
+// from any team, and an id the picker never shows can never be sent.
+// ────────────────────────────────────────────────────────────────────────────
+
+describe('mergeMentionCandidates', () => {
+  const team = [
+    { id: 'u1', name: 'Asha T.', email: 'a@x', role: 'SALES_EXEC' },
+    { id: 'u2', name: 'Ravi Kumar', email: 'r@x', role: 'MANAGER' },
+  ];
+
+  it("appends the extras after the actor's own teammates", () => {
+    const merged = mergeMentionCandidates(team, [
+      { id: 'own-1', name: 'Meera Iyer', role: 'Lead owner' },
+    ]);
+    expect(merged.map((m) => m.id)).toEqual(['u1', 'u2', 'own-1']);
+    expect(merged[2]).toEqual({
+      id: 'own-1',
+      name: 'Meera Iyer',
+      email: '',
+      role: 'Lead owner',
+    });
+  });
+
+  it('dedupes by id - the owner is usually a teammate already', () => {
+    const merged = mergeMentionCandidates(team, [
+      { id: 'u2', name: 'Ravi Kumar', role: 'Lead owner' },
+    ]);
+    expect(merged.map((m) => m.id)).toEqual(['u1', 'u2']);
+    // The teammate row wins: it carries the real email and role.
+    expect(merged[1]!.email).toBe('r@x');
+  });
+
+  it('drops an extra with no name (a deleted user leaves a bare id)', () => {
+    const merged = mergeMentionCandidates(team, [{ id: 'gone-1', name: '   ' }]);
+    expect(merged.map((m) => m.id)).toEqual(['u1', 'u2']);
+  });
+
+  it('returns the teammates untouched when there are no extras', () => {
+    expect(mergeMentionCandidates(team, undefined).map((m) => m.id)).toEqual(['u1', 'u2']);
+    expect(mergeMentionCandidates(team, []).map((m) => m.id)).toEqual(['u1', 'u2']);
+  });
+
+  it('keeps the email field total, so the name/email filter cannot throw', () => {
+    const merged = mergeMentionCandidates([], [{ id: 'own-1', name: 'Meera Iyer' }]);
+    expect(merged[0]!.email).toBe('');
+    expect(typeof merged[0]!.email.toLowerCase()).toBe('string');
   });
 });

@@ -66,10 +66,12 @@ export default function LeadDetailPage() {
   // Fill from where the panel starts to 16px above the fold, re-measured on
   // scroll and on any screen change. An empty chat gets the same height as a
   // busy one: the box fits the viewport, it is not sized to its content
-  // (owner, 2026-12-04). The 22rem floor keeps it a chat panel on a short
-  // window, where the fit alone left a 200px slot (owner, 2026-12-08); when the
-  // floor wins the hook also unpins the aside, so the composer stays reachable.
-  useFitViewportHeight(panelRef, { gap: 16, minHeight: 352 });
+  // (owner, 2026-12-04). The floor keeps it a chat panel on a short window,
+  // where the fit alone left a 200px slot; when the floor wins the hook also
+  // unpins the aside, so the composer stays reachable (owner, 2026-12-08).
+  // 28rem (448px) on EVERY screen - the same number the card carries below lg,
+  // so the panel never changes size between phone and desktop for the same fit.
+  useFitViewportHeight(panelRef, { gap: 16, minHeight: 448 });
 
   // Delete lives here as well as in the list (2026-11-23): you decide a lead is
   // junk while READING it, and sending the operator back to the queue to hunt
@@ -97,9 +99,29 @@ export default function LeadDetailPage() {
 
   const lead = leadQuery.data;
   const leadName = typeof lead?.name === 'string' ? lead.name : 'Detail';
+  // The two people the lead belongs to, in the mention picker even when they
+  // sit outside this actor's team (2026-12-08). Empty names are dropped: a
+  // deleted user leaves an id with nothing to type after the `@`.
+  const mentionOwners = useMemo(() => {
+    if (lead === undefined) return [];
+    const entries = [
+      { id: lead.ownerId, name: lead.ownerName, role: 'Lead owner' },
+      { id: lead.coOwnerId, name: lead.coOwnerName, role: 'Co-owner' },
+    ];
+    return entries.filter(
+      (entry): entry is { id: string; name: string; role: string } =>
+        typeof entry.id === 'string' && typeof entry.name === 'string',
+    );
+  }, [lead]);
 
   return (
     <div className="space-y-4">
+      {/* `actionLayout="inline"` (owner, 2026-12-09): on a phone this header is
+          "Lead" plus Edit and Delete - about 170px of buttons beside a title
+          that is one word. Stacking them (the default, right for the three-wide
+          Site Visits header) spent a whole extra row on a 320px screen and
+          pushed the lead itself further down, so the row stays one line at
+          every width here. */}
       <PageHeader
         title="Lead"
         breadcrumb={[
@@ -107,6 +129,7 @@ export default function LeadDetailPage() {
           { label: 'Leads', href: projectHref(orgSlug, projectSlug, '/leads') },
           { label: leadName },
         ]}
+        actionLayout="inline"
         action={
           lead !== undefined && lead !== null ? (
             <div className="flex items-center gap-2">
@@ -234,6 +257,7 @@ export default function LeadDetailPage() {
               leadId={leadId}
               leadName={lead.name}
               whatsapp={lead.whatsapp}
+              mentionExtras={mentionOwners}
               onRecheckWhatsApp={() => {
                 // Re-reads the lead, which is where the verdict comes from.
                 void leadQuery.refetch();

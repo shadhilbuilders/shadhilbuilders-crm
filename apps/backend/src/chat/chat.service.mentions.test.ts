@@ -321,6 +321,37 @@ describe.skipIf(!HAS_DB)('ChatService targeted @mentions (T-MENTION-TARGET)', ()
     expect(notified).not.toContain(OUTSIDER_ID);
   });
 
+  it("DOES address the lead's co-owner across team scope (2026-12-08)", async () => {
+    // Owner: "make sure telecaller can do both telecaller and sales_exec work"
+    // plus the follow-up that the lead's two accountable people must always be
+    // reachable. The co-owner here sits on a third, unmanaged team - exactly the
+    // case the bound used to refuse - and is still addressable, because they can
+    // already read the lead. A forged id that is NEITHER owner nor co-owner is
+    // still refused (the test above).
+    notified = [];
+    const service = makeService();
+    await adminSeed(async (db) => {
+      await db.lead.update({ where: { id: LEAD_ID }, data: { coOwnerId: OUTSIDER_ID } });
+    });
+    try {
+      const sent = await service.send(managerActor, {
+        leadId: LEAD_ID,
+        body: 'Looping in the co-owner @Zara Khan.',
+        channel: 'IN_APP',
+        kind: 'INTERNAL',
+        mentionedUserIds: [OUTSIDER_ID],
+      } as never);
+
+      const grants = await grantsSeenBy(OUTSIDER_ID, 'TELECALLER', sent.id);
+      expect(grants.map((g) => g.userId)).toEqual([OUTSIDER_ID]);
+      expect(notified.map((n) => n.userId)).toContain(OUTSIDER_ID);
+    } finally {
+      await adminSeed(async (db) => {
+        await db.lead.update({ where: { id: LEAD_ID }, data: { coOwnerId: null } });
+      });
+    }
+  });
+
   it('never addresses the actor themselves', async () => {
     // A self-mention would grant nothing (the sender already sees the lead) and
     // the RLS INSERT policy refuses it, so the service must not attempt it.

@@ -359,14 +359,54 @@ export function withDateSeparators(
 
 // ────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The mention picker's list: the actor's teammates plus anyone passed as an
+ * extra (the lead's owner and co-owner, 2026-12-08).
+ *
+ * Deduped by id - the owner is usually a teammate already - and an extra with
+ * no name is dropped: a deleted user leaves an id with nothing to type after
+ * the `@`. Extras carry an empty email so the name/email filter stays total.
+ */
+export function mergeMentionCandidates(
+  base: ReadonlyArray<{ id: string; name: string; email?: string; role?: string }>,
+  extras: ReadonlyArray<{ id: string; name: string; email?: string; role?: string }> | undefined,
+): Array<{ id: string; name: string; email: string; role: string }> {
+  const normalized = base.map((m) => ({
+    id: m.id,
+    name: m.name,
+    email: m.email ?? '',
+    role: m.role ?? '',
+  }));
+  if (extras === undefined || extras.length === 0) return normalized;
+  const seen = new Set(normalized.map((m) => m.id));
+  const added = extras
+    .filter((extra) => extra.name.trim().length > 0 && !seen.has(extra.id))
+    .map((extra) => ({
+      id: extra.id,
+      name: extra.name,
+      email: extra.email ?? '',
+      role: extra.role ?? '',
+    }));
+  return [...normalized, ...added];
+}
+
 export function LeadChatPane({
   leadId,
   leadName,
   whatsapp,
   onRecheckWhatsApp,
+  mentionExtras,
 }: {
   leadId: string | null;
   leadName?: string | null;
+  /**
+   * People the mention picker must offer even though they are outside the
+   * actor's team (2026-12-08): the lead's owner and co-owner. The backend
+   * accepts exactly these two from any team, so offering them here is what
+   * makes the widening reachable - the composer cannot send an id it never
+   * showed.
+   */
+  mentionExtras?: ReadonlyArray<{ id: string; name: string; role?: string }>;
   /**
    * Whether this lead can receive WhatsApp at all, as the server knows it.
    * The Cloud API has no pre-flight lookup, so this is evidence: an inbound
@@ -628,7 +668,11 @@ export function LeadChatPane({
   // lands, and the API refuses the write regardless - the flag is UX, RLS is
   // the enforcer.
   const canWriteThread = threadStateQuery.data?.canWriteThread ?? true;
-  const teamMembers = Array.isArray(teamQuery.data) ? teamQuery.data : [];
+  const teamMembers = useMemo(
+    () =>
+      mergeMentionCandidates(Array.isArray(teamQuery.data) ? teamQuery.data : [], mentionExtras),
+    [teamQuery.data, mentionExtras],
+  );
   // Filter team members by the active mention query. Empty query shows all.
   const filteredTeamMembers = useMemo(() => {
     if (mentionQuery === null || mentionQuery.length === 0) return teamMembers;
@@ -646,7 +690,7 @@ export function LeadChatPane({
       // min-h-0 on desktop so the measured height wins exactly; a floor below
       // lg, where the panel sits in flow under the lead details and an empty
       // thread should still look like a panel rather than a collapsed box.
-      className="border-border flex h-full min-h-[22rem] flex-col gap-0 overflow-hidden border pt-0 lg:min-h-0"
+      className="border-border flex h-full min-h-[28rem] flex-col gap-0 overflow-hidden border pt-0 lg:min-h-0"
       data-qa="lead-chat-card"
     >
       {/* Conversation header - who you're talking to + thread toggle */}
@@ -680,7 +724,13 @@ export function LeadChatPane({
       </div>
 
       <CardContent className="min-h-0 flex-1 p-0">
-        <div className="bg-muted/20 h-full overflow-hidden" data-qa="chat-messages">
+        {/* flex, not block: the empty state below has to be able to fill this
+            box and centre itself in it, and `h-full` inside a plain block
+            only works while the card has a resolved height (2026-12-08). */}
+        <div
+          className="bg-muted/20 flex h-full min-h-0 flex-col overflow-hidden"
+          data-qa="chat-messages"
+        >
           {messagesQuery.isLoading ? (
             <p className="text-muted-foreground p-4 text-center text-xs">Loading messages...</p>
           ) : messagesQuery.error !== null && messagesQuery.error !== undefined ? (
@@ -690,7 +740,10 @@ export function LeadChatPane({
           ) : rows.length === 0 ? (
             // Empty state - rendered OUTSIDE the MessageScroller so there's
             // no scroll container when there are no messages.
-            <div className="flex h-full items-center justify-center">
+            // Centred both ways in whatever height the panel has: the whole
+            // block (icon, title, description, Welcome button) sits in the
+            // middle, not at the top of a tall empty box (owner, 2026-12-08).
+            <div className="flex h-full w-full flex-1 items-center justify-center">
               <Empty
                 className="p-6"
                 media={

@@ -536,7 +536,17 @@ export class ChatService {
       // the BFF gets a clear 404 rather than a 500.
       const lead = await (tx as unknown as PrismaClient).lead.findUnique({
         where: { id: dto.leadId },
-        select: { id: true, name: true, phoneE164: true, phone: true },
+        // ownerId/coOwnerId are selected for the mention fan-out below: the
+        // lead's two accountable people are addressable from any team
+        // (2026-12-08).
+        select: {
+          id: true,
+          name: true,
+          phoneE164: true,
+          phone: true,
+          ownerId: true,
+          coOwnerId: true,
+        },
       });
       if (lead === null) {
         throw new NotFoundException(`Lead ${dto.leadId} not found`);
@@ -653,7 +663,15 @@ export class ChatService {
         // actor's team scope and emit a chat.mention notification for
         // each. The NotificationsService is @Optional() - if it's not
         // wired (unit tests), mentions are silently skipped.
-        await this.emitMentions(tx, actor, dto, created.id);
+        //
+        // 2026-12-08: the lead's own owner and co-owner are addressable even
+        // when they sit in another team. They are the two people accountable
+        // for this lead, and a note that cannot reach them is a note that dies
+        // in the thread. `lead` is already loaded above, so this costs no query.
+        await this.emitMentions(tx, actor, dto, created.id, {
+          ownerId: lead.ownerId,
+          coOwnerId: lead.coOwnerId,
+        });
       } else if (
         created.channel === 'WHATSAPP' ||
         (created.channel === 'IN_APP' && lead.phoneE164 !== null)
@@ -1302,6 +1320,7 @@ export class ChatService {
     actor: JwtPayload,
     dto: SendMessageDto,
     messageId: string,
+    lead: { ownerId: string; coOwnerId: string | null },
   ): Promise<void> {
     const requested = dto.mentionedUserIds ?? [];
     if (requested.length === 0) return;
@@ -1325,11 +1344,21 @@ export class ChatService {
     // someone the actor could have picked in the composer. Checked against
     // UsersService.teamMembers - the picker's own source - so the server and
     // the UI cannot disagree about who is addressable.
+    //
+    // 2026-12-08 (owner: "make sure telecaller can do both telecaller and
+    // sales_exec work"): the lead's owner and co-owner are the EXCEPTION. A
+    // telecaller in one team must be able to loop the manager who owns the lead
+    // in another, and the note must reach them. Nothing is widened otherwise:
+    // a teammate who is neither owner nor co-owner still has to share the
+    // actor's scope, and the grant row below is the same one as before.
+    const accountable = new Set<string>(
+      [lead.ownerId, lead.coOwnerId].filter((id): id is string => typeof id === 'string'),
+    );
     let allowed = recipients;
     if (this.users !== undefined) {
       const team = await this.users.teamMembers(actor);
       const allowedIds = new Set(team.map((u) => u.id));
-      allowed = recipients.filter((r) => allowedIds.has(r.id));
+      allowed = recipients.filter((r) => allowedIds.has(r.id) || accountable.has(r.id));
       if (allowed.length === 0) return;
     }
 
