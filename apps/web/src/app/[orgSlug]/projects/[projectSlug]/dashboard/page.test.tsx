@@ -56,7 +56,12 @@ vi.mock('@/lib/session', () => ({
   // record a token but can never approve.
   canInitiateBookings: vi.fn(
     (role: string) =>
-      role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER' || role === 'SALES_EXEC',
+      role === 'ADMIN' ||
+      role === 'OWNER' ||
+      role === 'MANAGER' ||
+      role === 'SALES_EXEC' ||
+      // 2026-12-08: telecallers initiate bookings too (owner: they do exec work).
+      role === 'TELECALLER',
   ),
 }));
 
@@ -325,6 +330,41 @@ describe('Work dashboard - one page, every action in place', () => {
     expect(out.indexOf('Overdue')).toBeLessThan(out.indexOf('Fresh'));
   });
 
+  it('filters the queue to leads created since midnight when New today is pressed', async () => {
+    // Owner, 2026-12-08: "add filter support in 'new today' kpi-card". The card
+    // and the list it produces are one predicate (isNewToday), so the count can
+    // never sit above a list that disagrees with it.
+    LEADS.current = [
+      lead({
+        id: 'l-today',
+        name: 'Today Lead',
+        status: 'NEW',
+        createdAt: new Date().toISOString(),
+      }),
+      lead({
+        id: 'l-yesterday',
+        name: 'Yesterday Lead',
+        status: 'NEW',
+        createdAt: new Date(Date.now() - 30 * 60 * 60_000).toISOString(),
+      }),
+    ];
+    await mount();
+
+    const card = Array.from(container?.querySelectorAll('[data-qa^="kpi-"]') ?? []).find((c) =>
+      c.textContent?.includes('New today'),
+    );
+    expect(card).toBeDefined();
+    await act(async () => {
+      (card as HTMLElement).click();
+    });
+
+    const out = html();
+    expect(out).toContain('Today Lead');
+    expect(out).not.toContain('Yesterday Lead');
+    // The section renames itself, so the list says what it is showing.
+    expect(out).toContain('New today');
+  });
+
   it('expands a row in place rather than navigating', async () => {
     LEADS.current = [lead({})];
     await mount();
@@ -497,16 +537,17 @@ describe('Work dashboard - one page, every action in place', () => {
       expect(card.className).toContain('rounded-lg');
       expect(card.className).toContain('border');
     }
-    // Exactly two are buttons, and each carries the visible affordance text.
+    // Three are buttons now (overdue, New today, today's visits), and each
+    // carries the visible affordance text.
     const clickable = cards.filter((c) => c.tagName === 'BUTTON');
-    expect(clickable).toHaveLength(2);
+    expect(clickable).toHaveLength(3);
     for (const card of clickable) {
       expect(card.className).toContain('cursor-pointer');
       expect(card.textContent).toMatch(/Tap to filter|Showing only this/);
     }
     // The static ones must NOT claim to be interactive.
     const staticCards = cards.filter((c) => c.getAttribute('data-qa') === 'kpi-card-static');
-    expect(staticCards).toHaveLength(2);
+    expect(staticCards).toHaveLength(1);
     for (const card of staticCards) {
       expect(card.textContent).not.toMatch(/Tap to filter|Showing only this/);
     }
@@ -679,14 +720,19 @@ describe('Token-payment card - HOLD bookings have somewhere to go', () => {
     expect(markup).not.toContain('Awaiting approval');
   });
 
-  it('hides it from a TELECALLER, whom the server would 403', async () => {
+  it('shows it to a TELECALLER too, now that they may initiate (2026-12-08)', async () => {
+    // Owner: "make sure telecaller can do both telecaller and sales_exec work".
+    // The server gate widened in the same change (BookingsService.create and
+    // HOLD -> TOKEN), so hiding the card would bring back the dead-end where the
+    // API accepts work the UI never offers. Approving is still not theirs.
     ROLE.current = 'TELECALLER';
     BOOKINGS.current = { HOLD: [holdRow] };
     await mount();
 
     const markup = html();
-    expect(markup).not.toContain('Needs token payment');
-    expect(markup).not.toContain('Record token');
+    expect(markup).toContain('Needs token payment');
+    expect(markup).toContain('Record token');
+    expect(markup).not.toContain('Awaiting approval');
   });
 
   it('keeps the two queues separate - the token card shows only HOLD rows', async () => {

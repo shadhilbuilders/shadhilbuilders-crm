@@ -90,7 +90,7 @@ import {
   useSessionUser,
 } from '@/lib/session';
 import { QUEUE_STATES_BY_ROLE, queueActionsFor } from '@/lib/queue-actions';
-import { isOverdue } from '@shadhil/api-types';
+import { isNewToday, isOverdue } from '@shadhil/api-types';
 import { useOrgSlug, useProjectId, useProjectSlug } from '@/lib/tenant-context';
 import { orderQueue } from '@/lib/work-queue';
 
@@ -303,7 +303,7 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   // id, and the row's Schedule-visit action set only the id, so the dialog never
   // opened and the button looked dead. One value cannot drift from itself.
   const [scheduleLeadId, setScheduleLeadId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'overdue' | 'visits'>('all');
+  const [filter, setFilter] = useState<'all' | 'overdue' | 'new' | 'visits'>('all');
 
   const rows = Array.isArray(leadsQuery.data) ? leadsQuery.data : [];
   const ordered = useMemo(() => orderQueue(rows as LeadListRow[]), [rows]);
@@ -358,7 +358,12 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   const queueShown =
     filter === 'overdue'
       ? ordered.filter((row) => isOverdue(row as { status?: string; createdAt?: string }))
-      : ordered;
+      : filter === 'new'
+        ? // The card's own definition, imported from @shadhil/api-types: NEW and
+          // created since local midnight. Anything else here would put a list
+          // under a count that disagrees with it (owner, 2026-12-08).
+          ordered.filter((row) => isNewToday(row as { status?: string; createdAt?: string }))
+        : ordered;
 
   return (
     // T-DASH-MOBILE: 16px between sections on phones, 24px from 30rem up. The
@@ -416,6 +421,11 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
               // query used midnight and ignored state, so the caption and the
               // number disagreed on every card.
               sub: 'still new, since midnight',
+              // Filterable like the two cards beside it (owner, 2026-12-08):
+              // the count and the list under it are the same predicate, so
+              // clicking it can never show a list that disagrees.
+              onClick: () => setFilter((f) => (f === 'new' ? 'all' : 'new')),
+              active: filter === 'new',
               tone: 'new',
               Icon: LuUserPlus,
             },
@@ -491,7 +501,9 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
       {/* THE QUEUE. Sorted by lib/work-queue.ts, which is the one file the
  observation run is expected to tune. */}
       {filter !== 'visits' ? (
-        <SectionCard title={isTelecaller ? 'Call these now' : 'Queue'}>
+        <SectionCard
+          title={filter === 'new' ? 'New today' : isTelecaller ? 'Call these now' : 'Queue'}
+        >
           {leadsQuery.isLoading ? (
             <Skeleton variant="table" />
           ) : leadsQuery.error !== null && leadsQuery.error !== undefined ? (
@@ -506,7 +518,9 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
             </div>
           ) : queueShown.length === 0 ? (
             <p className="text-muted-foreground py-6 text-center text-sm">
-              Nothing needs a call right now.
+              {filter === 'new'
+                ? 'No leads have come in since midnight.'
+                : 'Nothing needs a call right now.'}
             </p>
           ) : (
             <ul role="list" className="space-y-2" data-qa="work-queue">
