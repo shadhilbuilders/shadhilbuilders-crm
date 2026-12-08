@@ -118,6 +118,10 @@ async function audit(page: Page) {
     const row = document.querySelector('[data-qa="page-header-row"]');
     const edit = document.querySelector('[data-qa="lead-edit-button"]');
     const del = document.querySelector('[data-qa="lead-delete-button"]');
+    // A squeezed button clips its own label before it changes height, so the
+    // clip flag is the direct signal; height and width are the corroboration.
+    const clippedBox = (el: Element | null) =>
+      el ? { ...rect(el), clipped: el.scrollWidth > el.clientWidth + 1 } : null;
 
     return {
       vw,
@@ -134,8 +138,8 @@ async function audit(page: Page) {
         : null,
       row: box(row),
       action: box(action),
-      edit: box(edit),
-      delete: box(del),
+      edit: clippedBox(edit),
+      delete: clippedBox(del),
     };
   });
 }
@@ -207,19 +211,27 @@ for (const phone of VIEWPORTS) {
 
     test('keeps both actions at their full button size, not squeezed', async ({ page }) => {
       const m = await audit(page);
-      // These are `size="sm"` buttons - 32px tall in @paalstack/react-ui. The
-      // assertion is that sharing a row with the title did NOT compress them:
-      // a `flex-1` or a missing `shrink-0` would show up as a shorter/wider box
-      // here. A 44px target is a separate concern (and a real gap in the design
-      // system, not something this header chooses) - the visits audit pins 32
-      // for the same reason.
+      // The assertion is that sharing a row with the title did NOT compress
+      // them: a `flex-1` or a missing `shrink-0` shrinks the button, and the
+      // first thing to give is the label - it clips (scrollWidth past
+      // clientWidth) or wraps, which changes the height. So this checks the
+      // clip flag, the intrinsic height, and equal heights between the pair.
+      //
+      // The height is 28px because these are `size="sm"` buttons and `sm` is
+      // `h-7` in @paalstack/react-ui 1.7.2 - measured, not assumed: CI reported
+      // 28 against an earlier version of this test that guessed 32. A 44px
+      // touch target is a separate concern, and a real gap in the design
+      // system, not something this header chooses to fix.
       for (const [name, box] of [
         ['Edit', m.edit],
         ['Delete', m.delete],
       ] as const) {
         expect(box, `${name} must render`).not.toBeNull();
-        expect(box!.height, `${name} is ${box!.height}px tall`).toBeGreaterThanOrEqual(32);
-        expect(box!.width, `${name} is ${box!.width}px wide`).toBeGreaterThanOrEqual(44);
+        expect(box!.clipped, `${name} is clipping its own label`).toBe(false);
+        expect(box!.height, `${name} is ${box!.height}px tall`).toBeGreaterThanOrEqual(28);
+        // WCAG 2.2 AA (2.5.8) target size is 24x24 CSS px; under that the header
+        // is a phone-only usability bug rather than a style preference.
+        expect(box!.width, `${name} is ${box!.width}px wide`).toBeGreaterThanOrEqual(24);
       }
       // Equal heights: a button that wrapped its label would grow taller than
       // its neighbour and break the single-line row.
