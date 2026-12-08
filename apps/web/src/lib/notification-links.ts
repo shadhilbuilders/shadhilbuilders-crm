@@ -28,6 +28,20 @@ const ORG_LEVEL_HREF: Record<string, string> = {
   'feedback.created': '/feedback',
 };
 
+/**
+ * Org-level types whose destination lives UNDER a project (2026-12-08).
+ *
+ * `chat.unknown-contact` belongs to no project - the sender is not a lead yet -
+ * but the only surface that can read or convert that thread is the WhatsApp
+ * inbox, and that inbox is `/{orgSlug}/projects/{projectSlug}/whatsapp-chat`.
+ * So the row is visible everywhere (org-level) but links wherever the reader is
+ * standing. A reader with no project in context gets no link rather than a dead
+ * one: the row still names the number and the message.
+ */
+const PROJECT_ANCHORED_ORG_LEVEL_HREF: Record<string, string> = {
+  'chat.unknown-contact': '/whatsapp-chat',
+};
+
 export interface NotificationLinkInput {
   readonly type?: string | null;
   readonly leadId?: string | null;
@@ -46,6 +60,10 @@ export function notificationHref(
   // project slug is irrelevant (and often simply absent - the reader may be on
   // an admin page, which has no project in context).
   if (isOrgLevelNotificationType(row.type)) {
+    const projectTemplate = PROJECT_ANCHORED_ORG_LEVEL_HREF[row.type as string];
+    if (projectTemplate !== undefined) {
+      return projectSlug !== null ? projectHref(orgSlug, projectSlug, projectTemplate) : null;
+    }
     const template = ORG_LEVEL_HREF[row.type as string];
     return template !== undefined ? orgHref(orgSlug, template) : null;
   }

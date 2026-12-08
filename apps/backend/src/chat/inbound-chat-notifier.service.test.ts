@@ -12,8 +12,14 @@ import { NotificationsService } from '../notifications/notifications.service';
 const TX = {
   current: {
     notification: {
-      findFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
+      // Typed arguments on purpose: `vi.fn(async () => null)` infers a
+      // zero-parameter mock, and then `.mock.calls[0][0]` does not typecheck -
+      // which is what the assertions below read.
+      findFirst: vi.fn(async (_args?: unknown): Promise<{ id: string } | null> => null),
       update: vi.fn(async (args: unknown) => args),
+    },
+    user: {
+      findMany: vi.fn(async (): Promise<Array<{ id: string }>> => []),
     },
   },
 };
@@ -32,7 +38,7 @@ import {
 } from './inbound-chat-notifier.service';
 
 function makeService() {
-  const emit = vi.fn(async () => ({ id: 'n1' }));
+  const emit = vi.fn(async (_sub: string, _payload: Record<string, unknown>) => ({ id: 'n1' }));
   const svc = new InboundChatNotifierService(
     { $client: {} } as never,
     {
@@ -54,8 +60,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   TX.current = {
     notification: {
-      findFirst: vi.fn(async () => null),
+      findFirst: vi.fn(async (_args?: unknown): Promise<{ id: string } | null> => null),
       update: vi.fn(async (args: unknown) => args),
+    },
+    user: {
+      findMany: vi.fn(async () => []),
     },
   };
 });
@@ -196,5 +205,115 @@ describe('inboundPreview', () => {
 
   it('still says something when there is neither text nor media', () => {
     expect(inboundPreview({ body: '' })).toBe('Sent a message');
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// Unknown numbers (2026-12-08, owner: "for Unknown-contact inbound notify both
+// admins and owner"). There is no lead, so the recipients cannot be derived
+// from one - they are read from the org, and the row must stay reachable
+// without a project anchor.
+// ────────────────────────────────────────────────────────────────────────────
+
+function unknownService(recipientIds: string[]) {
+  TX.current.user.findMany.mockResolvedValue(recipientIds.map((id) => ({ id })));
+  return makeService();
+}
+
+describe('InboundChatNotifierService.notifyUnknownContact', () => {
+  it('notifies every admin and the owner, and anchors nothing to a lead', async () => {
+    const { svc, emit } = unknownService(['admin-1', 'admin-2', 'owner-1']);
+
+    await svc.notifyUnknownContact({
+      organizationId: 'org-1',
+      phoneE164: '+919876543210',
+      body: 'Do you have 3BHK?',
+    });
+
+    expect(emit).toHaveBeenCalledTimes(3);
+    for (const sub of ['admin-1', 'admin-2', 'owner-1']) {
+      expect(emit).toHaveBeenCalledWith(
+        sub,
+        expect.objectContaining({
+          type: 'chat.unknown-contact',
+          title: 'New WhatsApp enquiry from +919876543210',
+          body: 'Do you have 3BHK?',
+          organizationId: 'org-1',
+        }),
+      );
+    }
+    // No lead, no project: the row is org-level by design.
+    const payload = emit.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(payload['leadId']).toBeUndefined();
+    expect(payload['projectId']).toBeUndefined();
+  });
+
+  it('queries only ADMIN and OWNER - a telecaller cannot open that thread', async () => {
+    const { svc } = unknownService([]);
+    await svc.notifyUnknownContact({ organizationId: 'org-1', phoneE164: '+9190', body: 'hi' });
+    expect(TX.current.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { organizationId: 'org-1', role: { in: ['ADMIN', 'OWNER'] } },
+      }),
+    );
+  });
+
+  it('refreshes one unread row per number instead of stacking a burst', async () => {
+    const { svc, emit } = unknownService(['admin-1']);
+    TX.current.notification.findFirst.mockResolvedValue({ id: 'n-existing' });
+
+    await svc.notifyUnknownContact({
+      organizationId: 'org-1',
+      phoneE164: '+919876543210',
+      body: 'second message',
+    });
+
+    expect(emit).not.toHaveBeenCalled();
+    expect(TX.current.notification.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'n-existing' },
+        data: expect.objectContaining({ body: 'second message' }),
+      }),
+    );
+  });
+
+  it('keys the unread lookup on the number, so two numbers stay two rows', async () => {
+    const { svc, emit } = unknownService(['admin-1']);
+    await svc.notifyUnknownContact({
+      organizationId: 'org-1',
+      phoneE164: '+911111111111',
+      body: 'a',
+    });
+    await svc.notifyUnknownContact({
+      organizationId: 'org-1',
+      phoneE164: '+912222222222',
+      body: 'b',
+    });
+
+    expect(emit).toHaveBeenCalledTimes(2);
+    const titles = TX.current.notification.findFirst.mock.calls.map(
+      (call) => (call[0] as { where: { title: string } }).where.title,
+    );
+    expect(titles).toEqual([
+      'New WhatsApp enquiry from +911111111111',
+      'New WhatsApp enquiry from +912222222222',
+    ]);
+  });
+
+  it('describes a photo instead of sending an empty notification', async () => {
+    const { svc, emit } = unknownService(['owner-1']);
+    await svc.notifyUnknownContact({
+      organizationId: 'org-1',
+      phoneE164: '+9190',
+      body: '',
+      mediaKind: 'image',
+    });
+    expect(emit).toHaveBeenCalledWith('owner-1', expect.objectContaining({ body: 'Sent a photo' }));
+  });
+
+  it('notifies nobody when the org has no admins and no owner', async () => {
+    const { svc, emit } = unknownService([]);
+    await svc.notifyUnknownContact({ organizationId: 'org-1', phoneE164: '+9190', body: 'hi' });
+    expect(emit).not.toHaveBeenCalled();
   });
 });

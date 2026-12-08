@@ -53,13 +53,21 @@ describe('notificationHref', () => {
     expect(notificationHref(null, 'metro', { type: 'feedback.created' })).toBeNull();
   });
 
-  it('protects= every org-level type has a destination AND a friendly label', () => {
+  it('protects= every org-level type is routable somewhere AND has a friendly label', () => {
     // Source of truth: @shadhil/api-types lists the types the backend exempts
-    // from the active-project filter. Each one must also be routable here and
-    // labelled in the inbox - otherwise a real notification renders as either a
-    // dead link or a raw `feedback.created` string, and nothing errors.
+    // from the active-project filter. Each one must be routable and labelled in
+    // the inbox - otherwise a real notification renders as either a dead link or
+    // a raw type string, and nothing errors.
+    //
+    // Two shapes are legitimate: an ORG-scoped page (feedback triage, reachable
+    // from anywhere) and a page that exists only UNDER a project (the WhatsApp
+    // inbox). The second is why this asserts "routable with a project present"
+    // and separately "routable with no project". A type that is neither would
+    // pass the old assertion and still leave the reader stranded.
     for (const type of ORG_LEVEL_NOTIFICATION_TYPES) {
-      expect(notificationHref('shadhil', null, { type }), `${type} has no route`).not.toBeNull();
+      const orgScoped = notificationHref('shadhil', null, { type });
+      const projectScoped = notificationHref('shadhil', 'metro', { type });
+      expect(orgScoped ?? projectScoped, `${type} has no route anywhere`).not.toBeNull();
       expect(notificationTypeLabel(type), `${type} has no friendly label`).not.toBe(type);
     }
   });

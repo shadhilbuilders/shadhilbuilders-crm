@@ -4,6 +4,7 @@
 // stub whose $client has the methods we exercise stubbed per-test.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TRIAGE_ONLY_NOTIFICATION_TYPES } from '@shadhil/api-types';
 import type { JwtPayload } from '@shadhil/auth';
 
 import { NotificationsService } from './notifications.service';
@@ -164,7 +165,7 @@ describe('list - ENGINEER inbox is clamped to site updates', () => {
     expect(countWheres).toContainEqual({
       read: false,
       ...scope,
-      NOT: { type: { in: ['feedback.created'] } },
+      NOT: { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
     });
   });
 
@@ -182,7 +183,7 @@ describe('list - ENGINEER inbox is clamped to site updates', () => {
     const countWheres = client.notification.count.mock.calls.map((c) => c[0].where);
     expect(countWheres).toContainEqual({
       read: false,
-      NOT: { type: { in: ['feedback.created'] } },
+      NOT: { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
     });
     // No progress.* clamp for a telecaller.
     expect(countWheres).not.toContainEqual(expect.objectContaining({ type: expect.anything() }));
@@ -240,7 +241,7 @@ describe('list - active-project narrowing (2026-11-08)', () => {
         { projectId: 'proj-1' },
         { leadId: { in: ['l-1'] } },
         { unitId: { in: ['unit-1'] } },
-        { type: { in: ['feedback.created'] } },
+        { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
       ],
     });
     // Nothing else in the where is a top-level OR, so the arms cannot clobber.
@@ -276,9 +277,9 @@ describe('list - active-project narrowing (2026-11-08)', () => {
         { projectId: 'proj-1' },
         { leadId: { in: ['l-1'] } },
         { unitId: { in: ['unit-1'] } },
-        { type: { in: ['feedback.created'] } },
+        { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
       ],
-      NOT: { type: { in: ['feedback.created'] } },
+      NOT: { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
     });
   });
 
@@ -303,7 +304,7 @@ describe('list - active-project narrowing (2026-11-08)', () => {
     // The org-level arm is present even when the project has no leads or units -
     // that is exactly the state a fresh project (or an admin-only org) is in.
     const arms = (where as { OR: Array<Record<string, unknown>> }).OR;
-    expect(arms).toContainEqual({ type: { in: ['feedback.created'] } });
+    expect(arms).toContainEqual({ type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } });
   });
 
   it('does not resolve units when no project filter is active', async () => {

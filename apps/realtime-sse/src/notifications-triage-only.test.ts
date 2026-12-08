@@ -10,6 +10,8 @@
 //
 // Same helper (`notificationTypesHiddenFrom`) as the REST list and badge count,
 // so the three read paths cannot drift apart.
+import { TRIAGE_ONLY_NOTIFICATION_TYPES } from '@shadhil/api-types';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { START_OF_STREAM, type StreamCursor } from './cursor.js';
@@ -45,7 +47,7 @@ describe('notificationsFetcher - triage-only exclusion', () => {
       const { client, findMany } = fakePrisma();
       await notificationsFetcher(client, user(role))(CURSOR);
       expect(whereOf(findMany), `${role} must not stream triage-only rows`).toMatchObject({
-        NOT: { type: { in: ['feedback.created'] } },
+        NOT: { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } },
       });
     }
   });
@@ -68,7 +70,7 @@ describe('notificationsFetcher - triage-only exclusion', () => {
 
     const where = whereOf(findMany);
     expect(where.userId).toBe('user-1');
-    expect(where.NOT).toEqual({ type: { in: ['feedback.created'] } });
+    expect(where.NOT).toEqual({ type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } });
     expect(where.OR).toEqual([
       { createdAt: { gt: CURSOR.createdAt } },
       { createdAt: CURSOR.createdAt, id: { gt: CURSOR.id } },
@@ -84,7 +86,7 @@ describe('notificationsFetcher - triage-only exclusion', () => {
 
     const where = whereOf(findMany);
     expect(where.userId).toBe('user-1');
-    expect(where.NOT).toEqual({ type: { in: ['feedback.created'] } });
+    expect(where.NOT).toEqual({ type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } });
     expect(where.OR).toEqual([
       { createdAt: { gt: START_OF_STREAM.createdAt } },
       { createdAt: START_OF_STREAM.createdAt, id: { gt: START_OF_STREAM.id } },

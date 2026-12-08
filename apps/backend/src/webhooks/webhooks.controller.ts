@@ -590,6 +590,10 @@ export class WebhooksController {
     // notification must describe a row that actually exists, and an emit for a
     // rolled-back insert would be a lie the recipient cannot check.
     let stored: { body: string; mediaType: string | null; filename: string | null } | null = null;
+    // Same rule for the unknown-number branch, kept separately because it has
+    // no lead to anchor the notification to (2026-12-08).
+    let unknownStored: { body: string; mediaType: string | null; filename: string | null } | null =
+      null;
     // T-WA-VISIT-REPLY (2026-11-28): the customer may be answering the visit
     // reminder. Text only, known leads only: a photo caption is a photo, and an
     // unknown number was never asked the question.
@@ -739,6 +743,11 @@ export class WebhooksController {
         // A stored history row IS a created message. The old contract counted
         // it 0 because the message was thrown away; keeping that number would
         // under-report every inbound from a new number.
+        unknownStored = {
+          body,
+          mediaType: contactMediaType,
+          filename: contactMediaFilename,
+        };
         return 'unknown-contact-message';
       },
     );
@@ -779,16 +788,38 @@ export class WebhooksController {
     //    transaction, and Prisma refuses a nested one on the same client. A
     //    failure here must not fail the webhook either - Meta would retry the
     //    message for days over a notification problem.
+    // 4b) An unknown number wrote in (2026-12-08). Nobody owns this thread yet,
+    //     so the admins and the owner are told - they are the people who can
+    //     convert it, and the only roles the WhatsApp inbox admits.
+    // TS cannot see the assignment made inside the callback, same as `captured`
+    // above; the cast states the type without inventing a value.
+    const unknownCaptured = unknownStored as {
+      body: string;
+      mediaType: string | null;
+      filename: string | null;
+    } | null;
+    if (outcome === 'unknown-contact-message' && unknownCaptured !== null) {
+      await this.chatNotifier
+        ?.notifyUnknownContact({
+          organizationId: owningOrgId,
+          phoneE164,
+          body: unknownCaptured.body,
+          mediaKind: mediaInfo?.type ?? null,
+          mimeType: unknownCaptured.mediaType,
+          filename: unknownCaptured.filename,
+        })
+        .catch(() => undefined);
+    }
+
     if (outcome === 'message' && lead !== null && replyIntent !== null) {
-      const target = lead;
       await this.handleVisitReply({
         organizationId: owningOrgId,
-        leadId: target.id,
-        leadName: target.name,
+        leadId: lead.id,
+        leadName: lead.name,
         intent: replyIntent,
       }).catch((error: unknown) => {
         this.logger.error(
-          `[whatsapp] visit reply (${replyIntent}) failed for lead ${target.id}: ${
+          `[whatsapp] visit reply (${replyIntent}) failed for lead ${lead?.id}: ${
             error instanceof Error ? error.message : String(error)
           }`,
         );

@@ -27,6 +27,9 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   // Org-level (2026-11-21): a public feedback submission, triaged from the
   // admin feedback inbox.
   'feedback.created': 'New feedback',
+  // Org-level (2026-12-08): an inbound WhatsApp from a number that is not a lead
+  // yet. Nothing to attach it to, so the phrase has to carry the meaning.
+  'chat.unknown-contact': 'Unknown number enquiry',
 };
 
 export function notificationTypeLabel(type: string): string {

@@ -26,6 +26,16 @@ import { PrismaService } from '../prisma/prisma.module';
 /** Notification type. Not a `chat.mention` - that one is staff-to-staff. */
 export const INBOUND_CHAT_NOTIFICATION_TYPE = 'chat.message';
 
+/**
+ * An inbound from a number that is not a lead yet (2026-12-08, owner: "for
+ * Unknown-contact inbound notify both admins and owner").
+ *
+ * A separate type because the destination is different: `chat.message` anchors
+ * to a lead, and there is no lead here. Org-level (see
+ * ORG_LEVEL_NOTIFICATION_TYPES) because the contact has no project either.
+ */
+export const UNKNOWN_CONTACT_NOTIFICATION_TYPE = 'chat.unknown-contact';
+
 /** Preview length in the bell and on the lock screen. */
 export const INBOUND_PREVIEW_MAX = 120;
 
@@ -141,6 +151,77 @@ export class InboundChatNotifierService {
     }
   }
 
+  /**
+   * An enquiry from a number nobody has converted yet.
+   *
+   * WHO GETS IT (owner instruction, 2026-12-08): every ADMIN plus the OWNER, and
+   * nobody else. This thread has no lead, so there is no owner to derive from
+   * it; the people who can turn it into a lead are the people to wake. Those are
+   * also exactly the roles the WhatsApp inbox admits, which matters because the
+   * row is a dead end for anyone else.
+   *
+   * THROTTLED PER NUMBER, not per recipient. Every one of these rows carries an
+   * empty leadId, so keying the unread lookup on the lead alone would fold a
+   * second unknown number into the first number's row and lose it. The phone
+   * number is the key, and it lives in the title because Notification has no
+   * contact column (adding one would be a migration for a string that is already
+   * here).
+   */
+  async notifyUnknownContact(params: {
+    organizationId: string;
+    /** E.164 as Meta sent it, used in the title so the reader can act on it. */
+    phoneE164: string;
+    body: string;
+    mediaKind?: string | null;
+    mimeType?: string | null;
+    filename?: string | null;
+  }): Promise<void> {
+    if (this.notifications === undefined) return;
+
+    const recipients = await withRlsContext(
+      this.prismaService.$client,
+      // CRON_SERVICE: this runs on the webhook, which has no actor. The User
+      // policies admit the service role, and the role filter below is the gate.
+      { userId: 'CRON_SERVICE', role: 'CRON_SERVICE', organizationId: params.organizationId },
+      (tx) =>
+        tx.user.findMany({
+          where: {
+            organizationId: params.organizationId,
+            role: { in: ['ADMIN', 'OWNER'] },
+          },
+          select: { id: true },
+        }),
+    ).catch(() => [] as Array<{ id: string }>);
+    if (recipients.length === 0) return;
+
+    const title = `New WhatsApp enquiry from ${params.phoneE164}`;
+    const body = inboundPreview({
+      body: params.body,
+      mediaKind: params.mediaKind ?? null,
+      mimeType: params.mimeType ?? null,
+      filename: params.filename ?? null,
+    });
+
+    for (const recipient of recipients) {
+      try {
+        const existing = await this.unreadUnknownRowId(recipient.id, params.organizationId, title);
+        if (existing === null) {
+          await this.notifications.emit(recipient.id, {
+            type: UNKNOWN_CONTACT_NOTIFICATION_TYPE,
+            title,
+            body,
+            organizationId: params.organizationId,
+          });
+          continue;
+        }
+        await this.refresh(existing, recipient.id, params.organizationId, title, body);
+      } catch {
+        // Best-effort, same as notifyInbound: a notification failure must never
+        // turn a delivered message into a webhook error Meta retries forever.
+      }
+    }
+  }
+
   /** The unread row this recipient already has for this lead, if any. */
   private async unreadRowId(
     recipientSub: string,
@@ -158,6 +239,33 @@ export class InboundChatNotifierService {
             userId: recipientSub,
             type: INBOUND_CHAT_NOTIFICATION_TYPE,
             leadId,
+            read: false,
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        }),
+    );
+    return row?.id ?? null;
+  }
+
+  /**
+   * The unread unknown-contact row for this recipient and this NUMBER, if any.
+   * Keyed on the title because it is the only place the number is stored.
+   */
+  private async unreadUnknownRowId(
+    recipientSub: string,
+    organizationId: string,
+    title: string,
+  ): Promise<string | null> {
+    const row = await withRlsContext(
+      this.prismaService.$client,
+      { userId: recipientSub, role: 'TELECALLER', organizationId },
+      (tx) =>
+        tx.notification.findFirst({
+          where: {
+            userId: recipientSub,
+            type: UNKNOWN_CONTACT_NOTIFICATION_TYPE,
+            title,
             read: false,
           },
           orderBy: { createdAt: 'desc' },

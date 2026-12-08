@@ -12,11 +12,15 @@
 //           is correct but a Notification row is keyed by userId and outlives the
 //           role that earned it - roles change, rows do not.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TRIAGE_ONLY_NOTIFICATION_TYPES } from '@shadhil/api-types';
 import type { JwtPayload } from '@shadhil/auth';
 
 import { NotificationsService } from './notifications.service';
 
-const TRIAGE_ONLY = { type: { in: ['feedback.created'] } };
+// Derived from the shared constant, never typed out: this list is the gate on all
+// three read paths and it grew on 2026-12-08 (chat.unknown-contact). A hand-copied
+// array here would pass while the product quietly served the wrong rows.
+const TRIAGE_ONLY = { type: { in: [...TRIAGE_ONLY_NOTIFICATION_TYPES] } };
 
 function makeActor(role: JwtPayload['role']): JwtPayload {
   return {

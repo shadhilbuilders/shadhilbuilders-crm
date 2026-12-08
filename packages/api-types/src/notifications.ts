@@ -53,7 +53,14 @@ export type NotificationFilterDto = z.infer<typeof NotificationFilterDtoSchema>;
  * `feedback.created`: a public feedback submission. `progress.*` types are
  * project-scoped (site staff only) and must NOT be added here.
  */
-export const ORG_LEVEL_NOTIFICATION_TYPES = ['feedback.created'] as const;
+export const ORG_LEVEL_NOTIFICATION_TYPES = [
+  'feedback.created',
+  // 2026-12-08: an inbound from a number that is not a lead yet has no lead and
+  // no project to hang off (WhatsappUnknownContact.organizationId is the only
+  // tenant column). Without this arm the row would be written and then hidden
+  // by the active-project filter the inbox always sends.
+  'chat.unknown-contact',
+] as const;
 
 export type OrgLevelNotificationType = (typeof ORG_LEVEL_NOTIFICATION_TYPES)[number];
 
@@ -85,7 +92,14 @@ export type OrgLevelNotificationType = (typeof ORG_LEVEL_NOTIFICATION_TYPES)[num
  * cannot open. The role gate therefore has to be applied on every READ path as
  * well, which is what this list is for.
  */
-export const TRIAGE_ONLY_NOTIFICATION_TYPES = ['feedback.created'] as const;
+export const TRIAGE_ONLY_NOTIFICATION_TYPES = [
+  'feedback.created',
+  // Same audience, same reason: only the roles that can open the WhatsApp inbox
+  // (MANAGER, ADMIN, OWNER - `canUseWhatsappInbox`) may be served a row that
+  // names an unknown number. A demoted user keeps their old rows, so the gate
+  // has to be applied on every read path, not just at emit time.
+  'chat.unknown-contact',
+] as const;
 
 export type TriageOnlyNotificationType = (typeof TRIAGE_ONLY_NOTIFICATION_TYPES)[number];
 
