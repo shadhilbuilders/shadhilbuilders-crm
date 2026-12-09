@@ -295,6 +295,7 @@ function LeadInboxPageInner() {
             ? 'Your assigned leads, next action first.'
             : 'Team lead queue with overdue-first sorting.'
         }
+        actionLayout="inline"
         action={
           <Button
             leftIcon={<LuPlus className="size-4" />}
@@ -708,6 +709,13 @@ function LeadTable({
                     }
                     title={deletable ? undefined : 'WON leads cannot be deleted'}
                     data-qa="leads-select-row"
+                    // Stop the row's click from firing, but do NOT toggle here:
+                    // Base UI dispatches a click on its hidden input, so
+                    // onCheckedChange is the one and only toggle path. Calling
+                    // onToggleRow from both flipped the Set twice and left the
+                    // checkbox visibly dead. The row handler also bails on
+                    // `button`, so this is belt-and-braces, not the mechanism.
+                    onClick={(event) => event.stopPropagation()}
                   />
                 );
               },

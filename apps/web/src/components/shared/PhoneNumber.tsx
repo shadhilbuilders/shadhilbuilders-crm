@@ -88,7 +88,7 @@ export function PhoneNumber({
         // laptop with a touchscreen too. A negative margin keeps the enlarged
         // hit area from changing the row's layout box.
         largeTapTarget &&
-          'text-link -my-3 min-h-11 min-w-11 justify-center px-2.5 pointer-fine:my-0 pointer-fine:min-h-0 pointer-fine:min-w-0 pointer-fine:px-0',
+          'text-link -my-3 min-h-11 min-w-11 justify-center pointer-fine:my-0 pointer-fine:min-h-0 pointer-fine:min-w-0 pointer-fine:px-0',
         className,
       )}
       aria-label={label}

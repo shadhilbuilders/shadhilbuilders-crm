@@ -684,12 +684,12 @@ export function LeadChatPane({
 
   return (
     <CardRoot
-      // min-h-0, not min-h-80: the pane lives under a max-height cap on the
-      // lead page, and a 320px floor inside a shorter box is what pushed the
-      // composer out of view (2026-12-04). The floor belongs to the aside.
-      // min-h-0 on desktop so the measured height wins exactly; a floor below
-      // lg, where the panel sits in flow under the lead details and an empty
-      // thread should still look like a panel rather than a collapsed box.
+      // The floor is 28rem at EVERY width - "set min-height 28rem for lead chat
+      // for both small and large screen" (owner, 2026-12-08). It was a
+      // `lg:min-h-0` exception so the measured height won exactly on desktop,
+      // and that is precisely where an empty or short thread then collapsed the
+      // panel under the floor. `min-h-112` is the scale token for 28rem, and the
+      // measuring hook's 448px floor agrees with it, so the two cannot drift.
       className="border-border flex h-full min-h-112 flex-col gap-0 overflow-hidden border pt-0"
       data-qa="lead-chat-card"
     >

@@ -118,7 +118,7 @@ export default function VisitsPage() {
                   onClick={() => openSchedule(new Date())}
                   data-qa="schedule-visit-button"
                   leftIcon={<LuPlus className="size-4 max-sm:hidden" />}
-                  className="flex-1 sm:flex-none"
+                  className="flex-2 sm:flex-none"
                 >
                   <span className="sm:hidden">Schedule</span>
                   <span className="hidden sm:inline">Schedule visit</span>
