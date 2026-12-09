@@ -690,7 +690,7 @@ export function LeadChatPane({
       // min-h-0 on desktop so the measured height wins exactly; a floor below
       // lg, where the panel sits in flow under the lead details and an empty
       // thread should still look like a panel rather than a collapsed box.
-      className="border-border flex h-full min-h-[28rem] flex-col gap-0 overflow-hidden border pt-0 lg:min-h-0"
+      className="border-border flex h-full min-h-112 flex-col gap-0 overflow-hidden border pt-0"
       data-qa="lead-chat-card"
     >
       {/* Conversation header - who you're talking to + thread toggle */}
