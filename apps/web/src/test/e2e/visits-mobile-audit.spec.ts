@@ -59,6 +59,8 @@ async function audit(page: Page) {
         right: Math.round(r.right),
         width: Math.round(r.width),
         height: Math.round(r.height),
+        // A squeezed button clips its own label before it changes shape.
+        clipped: el.scrollWidth > el.clientWidth + 1,
       };
     };
 
@@ -163,7 +165,7 @@ for (const phone of PHONES) {
       expect(m.title?.clipped, 'the title is being truncated').toBe(false);
     });
 
-    test('puts Prev, Next and Schedule on one row, in equal thirds', async ({ page }) => {
+    test('puts Prev, Next and Schedule on one row, primary action widest', async ({ page }) => {
       const m = await audit(page);
       expect(m.prev, 'previous-week arrow must be present').not.toBeNull();
       expect(m.next, 'next-week arrow must be present').not.toBeNull();
@@ -175,14 +177,32 @@ for (const phone of PHONES) {
       expect(Math.abs(m.next!.top - top), 'Next fell off the row').toBeLessThanOrEqual(1);
       expect(Math.abs(m.schedule!.top - top), 'Schedule fell off the row').toBeLessThanOrEqual(1);
 
-      // EQUAL THIRDS. `flex-1` is `flex: 1 1 0%`; if a control keeps its
-      // intrinsic width the widths diverge and this catches it. 2px covers
-      // sub-pixel rounding on the last item.
-      const widths = [m.prev!.width, m.next!.width, m.schedule!.width];
+      // THE SHARE: `flex-2` on Schedule against `flex-1` on each arrow
+      // (owner, 2026-12-09). Two things are worth asserting. The arrows stay
+      // equal to each other, which is what `flex-1` on both buys; and the
+      // primary is meaningfully wider than an arrow rather than merely
+      // different. The gap is 20px, not a ratio: a flex item never shrinks
+      // below its own min-content, so on the narrowest phone the primary is
+      // bounded by the word "Schedule" plus its padding (measured 121px at
+      // 320px wide) rather than by an exact 2:1 share, and asserting 2:1 there
+      // would fail against a correct layout.
       expect(
-        Math.max(...widths) - Math.min(...widths),
-        `widths are ${widths.join('/')}, not equal`,
+        Math.abs(m.prev!.width - m.next!.width),
+        `arrows are ${m.prev!.width}/${m.next!.width}, they must match`,
       ).toBeLessThanOrEqual(2);
+      expect(
+        m.schedule!.width - Math.max(m.prev!.width, m.next!.width),
+        `schedule is ${m.schedule!.width}, arrows ${m.prev!.width}/${m.next!.width}: the primary is not wider`,
+      ).toBeGreaterThanOrEqual(20);
+      // Nothing is being squeezed to make that width: a compressed button
+      // clips its label (scrollWidth past clientWidth) before it changes shape.
+      for (const [name, control] of [
+        ['Prev', m.prev!],
+        ['Next', m.next!],
+        ['Schedule', m.schedule!],
+      ] as const) {
+        expect(control.clipped, `${name} is clipping its own label`).toBe(false);
+      }
 
       // The schedule label must still fit on one line inside its third. A
       // wrapped label would make that button taller than its neighbours, so

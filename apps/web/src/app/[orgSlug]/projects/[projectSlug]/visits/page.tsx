@@ -87,12 +87,15 @@ export default function VisitsPage() {
         breadcrumb={[{ label: 'Work' }, { label: 'Visits' }]}
         subtitle={<>Week of {dateIntl.format(startOfWeek(anchorDate), 'd MMM yyyy')}</>}
         action={
-          // Phones: one row, three equal thirds. `flex-1` is `flex: 1 1 0%`, so
-          // the two arrows and the primary action each take exactly a third of
-          // the width instead of the action hogging the row. The plus icon and
-          // the word "visit" only appear from `sm` up, where all three sit in
-          // their natural widths again, because "Schedule visit" plus a 16px
-          // icon needs ~132px and a third of a 320px screen is 90px.
+          // Phones: one row, with the primary action twice the share of each
+          // arrow (owner, 2026-12-09: "i want flex-2"). `flex-2` is
+          // `flex: 2 1 0%` against `flex-1`, so Schedule takes two parts of the
+          // free space to one part per arrow. The arrows stay equal to each
+          // other; the primary is the one a thumb reaches for, and the wider
+          // box is worth more there than symmetry. The plus icon and the word
+          // "visit" only appear from `sm` up, where all three fall back to
+          // their natural widths, because "Schedule visit" plus a 16px icon
+          // needs ~132px and two parts of a 320px row is ~136px.
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <Button
               variant="outline"
@@ -118,7 +121,7 @@ export default function VisitsPage() {
                   onClick={() => openSchedule(new Date())}
                   data-qa="schedule-visit-button"
                   leftIcon={<LuPlus className="size-4 max-sm:hidden" />}
-                  className="flex-1 sm:flex-none"
+                  className="flex-2 sm:flex-none"
                 >
                   <span className="sm:hidden">Schedule</span>
                   <span className="hidden sm:inline">Schedule visit</span>
