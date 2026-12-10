@@ -18,6 +18,7 @@
 //   - ProgressPhoto.key      (site progress photos, slice 1/2)
 //   - Message.mediaKey       (chat attachments)
 //   - User.avatarKey         (profile photos, 2026-11-24)
+//   - Call.recordingKey      (archived call recordings, 2026-12-11)
 // OutboundMessage.mediaKey is a MIRROR of Message.mediaKey (the chat service
 // writes the same value to both), not a third owner, so it is not consulted.
 //
@@ -32,7 +33,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { keyBelongsToOrg } from './media-key-scope';
 
 /** What a key belongs to, for logging. Not used in the response. */
-export type MediaOwner = 'ProgressPhoto' | 'Message' | 'User' | null;
+export type MediaOwner = 'ProgressPhoto' | 'Message' | 'User' | 'Call' | null;
 
 @Injectable()
 export class MediaAccessService {
@@ -89,6 +90,16 @@ export class MediaAccessService {
         select: { id: true },
       });
       if (avatarOwner !== null) return 'User';
+
+      // Call recording (2026-12-11). The archive job stores
+      // `{organizationId}/...mp3` and Call.recordingKey holds it. Without this
+      // arm every recording 404s through /api/media while the player happily
+      // renders a play button - a shipped feature that looks broken.
+      const recordingOwner = await tx.call.findFirst({
+        where: { recordingKey: key, organizationId: actor.organizationId },
+        select: { id: true },
+      });
+      if (recordingOwner !== null) return 'Call';
 
       return null;
     });

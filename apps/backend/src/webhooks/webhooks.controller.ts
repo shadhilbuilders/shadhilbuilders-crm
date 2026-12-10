@@ -58,7 +58,10 @@ import { formatVisitWhen, recordSystemActivity } from '../leads/lead-activity';
 import { resolveVisitStakeholders } from '../visits/visit-recipients';
 import { type JwtPayload } from '@shadhil/auth';
 
-import { WhatsappSignatureGuard } from './whatsapp-signature.guard';
+import { FrejunSignatureGuard } from './frejun-signature.guard';
+import { SkipWaSignatureCheck, WhatsappSignatureGuard } from './whatsapp-signature.guard';
+import { CallEventsService } from '../telephony/call-events.service';
+import { TELEPHONY_PROVIDER, type TelephonyProvider } from '../telephony/telephony.provider';
 import { MetaLeadgenService } from './meta-leadgen.service';
 import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
 
@@ -228,6 +231,16 @@ export class WebhooksController {
     @Optional()
     @Inject(WhatsAppInboundLeadService)
     private readonly inboundLeads?: WhatsAppInboundLeadService,
+    // 2026-12-11: FreJun telephony. @Optional() for the same reason as every
+    // other dependency here - the older tests construct this controller with no
+    // arguments, and the handler degrades to 503 rather than pretending to
+    // accept a delivery it cannot process.
+    @Optional()
+    @Inject(CallEventsService)
+    private readonly callEvents?: CallEventsService,
+    @Optional()
+    @Inject(TELEPHONY_PROVIDER)
+    private readonly telephony?: TelephonyProvider,
   ) {}
 
   // ── GET handshake ─────────────────────────────────────────────────
@@ -1242,10 +1255,87 @@ export class WebhooksController {
     return summary;
   }
 
+  // FreJun signs with its own scheme (base64 HMAC over method + the registered
+  // callback URL + the raw body), not Meta's X-Hub-Signature-256, so this route
+  // opts out of the class-level WhatsApp guard and takes FrejunSignatureGuard
+  // instead. Without the opt-out every FreJun delivery was rejected 401 before
+  // the handler ran.
+  //
+  // Ingest order matters: the WebhookEvent row is written BEFORE the Call is
+  // touched, keyed on `{call_id}:{event}:{status}`, so a re-delivery returns 200
+  // without a second state transition. An unrecognised payload, or one whose
+  // virtual number matches no organisation, is accepted and logged rather than
+  // rejected - FreJun retries a non-2xx forever, and a retry storm looks like an
+  // outage while telling us nothing new.
   @Public()
+  @SkipWaSignatureCheck()
+  @UseGuards(FrejunSignatureGuard)
   @Post('frejun')
-  frejunInbound(): { message: string; phase: number } {
-    return { message: 'FreJun inbound handler lands in Week 8', phase: 1 };
+  async frejunInbound(@Body() body: unknown): Promise<{ ok: true; duplicate?: true }> {
+    if (this.callEvents === undefined || this.telephony === undefined) {
+      throw new ServiceUnavailableException('Telephony is not wired in this process');
+    }
+
+    const parsed = this.telephony.parseEvent(body);
+    if (parsed === null) {
+      this.logger.warn('FreJun webhook: unrecognised payload accepted and ignored');
+      return { ok: true };
+    }
+
+    const organizationId = await this.resolveTelephonyOrg(parsed.virtualNumber);
+    if (organizationId === null) {
+      this.logger.warn(
+        `FreJun webhook for an unknown virtual number (${parsed.eventName}); ignored`,
+      );
+      return { ok: true };
+    }
+
+    const externalId = [
+      parsed.providerCallId ?? parsed.transactionId ?? 'unknown-call',
+      parsed.eventName,
+      parsed.rawStatus ?? '',
+    ].join(':');
+
+    const seen = await barePrisma.webhookEvent.findUnique({
+      where: { externalId },
+      select: { id: true },
+    });
+    if (seen !== null) return { ok: true, duplicate: true };
+
+    await barePrisma.webhookEvent.create({
+      data: {
+        source: 'FREJUN',
+        organizationId,
+        externalId,
+        payload: body as object,
+      },
+    });
+
+    await this.callEvents.apply(organizationId, parsed);
+    return { ok: true };
+  }
+
+  /**
+   * Which organisation owns the DID this delivery names. The webhook arrives with
+   * no tenant context, so the number is the only link we trust; a payload that
+   * matches zero or several organisations is not applied to any of them.
+   */
+  private async resolveTelephonyOrg(virtualNumber: string | null): Promise<string | null> {
+    if (virtualNumber === null) return null;
+    const matches = await barePrisma.organization.findMany({
+      where: { telephonyDid: virtualNumber },
+      select: { id: true },
+      take: 2,
+    });
+    if (matches.length !== 1) {
+      if (matches.length > 1) {
+        this.logger.error(
+          `DID ${virtualNumber} is configured on more than one organisation; refusing to guess`,
+        );
+      }
+      return null;
+    }
+    return matches[0]?.id ?? null;
   }
 }
 
