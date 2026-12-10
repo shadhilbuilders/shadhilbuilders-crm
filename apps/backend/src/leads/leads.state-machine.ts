@@ -285,6 +285,36 @@ export function allowedNextStates(from: LeadState, role: Role): readonly LeadSta
  *     (managers run team pipelines end-to-end; admin + owner
  *     own everything by definition).
  */
+/**
+ * T-WORKLOAD (2026-12-10, owner): the states in which a telecaller still owes
+ * the next action, and therefore the only ones that count against their capacity.
+ *
+ * The owner's rule, verbatim: "they stay on the lead after the visit happens, yes
+ * but they can do negotiate not create a booking, booking will create by
+ * manager/admin/owner".
+ *
+ * So the visit does NOT end their involvement - they negotiate - and the booking
+ * gate is where it ends: `bookings.service` refuses a TELECALLER at creation, so
+ * from BOOKING_INITIATED the ball is in a manager's, an exec's or the owner's
+ * court. Terminal states are done.
+ *
+ * Why this set exists at all: capacity used to be "everything not WON/LOST/RNR",
+ * which kept a telecaller looking permanently full while a lead sat waiting for
+ * somebody else to write the booking, and made `maxOpenLeads` cap people out on
+ * work that was not theirs. One definition, here, so the pool and the ceiling
+ * cannot drift apart.
+ */
+export const TELECALLER_WORKLOAD_STATES: readonly LeadState[] = [
+  'NEW',
+  'CONTACTED',
+  'VISIT_REQUESTED',
+  'VISIT_SCHEDULED',
+  'VISITED',
+  'NEGOTIATION',
+  'RESCHEDULED',
+  'NO_SHOW',
+];
+
 export function canRoleOwnState(state: LeadState, role: Role): boolean {
   if (role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER') {
     return true;

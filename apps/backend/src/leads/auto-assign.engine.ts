@@ -38,13 +38,19 @@
 //
 // ## Weight & availability
 //
-//   score(member) = openLeads(member) / weight(member)
+//   order: lastAssignedAt ASC (never-assigned first)
+//          -> openLeads / weight ASC
+//          -> openLeads ASC
+//          -> userId ASC
 //
-// The engine assigns to the LOWEST score. A weight-2 telecaller with 4 open
-// leads (score 2.0) is preferred over a weight-1 with 3 open leads (3.0) -
-// i.e. weight biases toward an experienced member while still respecting load.
-// Ties (equal score) break to the member with FEWER open leads, then
-// lexicographically by userId for determinism.
+// T-PERSON-CURSOR (2026-12-10): the cursor decides, the score breaks ties. The
+// cursor is derived, never stored: MAX(Lead.createdAt) for that owner in that
+// project. Score-first selection starved anyone whose backlog grew, because
+// they were never the least-loaded and so were never picked.
+//
+// Consequence to keep in mind: weight now only breaks an instant-tie, so it no
+// longer stretches a member's share over time. Weighted share needs a deficit
+// round-robin, not a comparator tweak.
 //
 // ## Hard cap (T-MAXOPENLEADS, 2026-09-28)
 //
@@ -127,6 +133,17 @@ export interface AutoAssignCandidate {
    * available. `null`/`undefined` = no cap.
    */
   maxOpenLeads?: number | null;
+  /**
+   * T-PERSON-CURSOR (2026-12-10, owner): when this person last received a lead
+   * in this project, epoch ms. `null`/`undefined` = never received one, which
+   * sorts FIRST - a newcomer is the most overdue, not the least.
+   *
+   * This is the primary order. The openLeads/weight score becomes the tie-break,
+   * so rotation is starvation-proof: someone sitting on forty old leads still
+   * gets their turn, where the score alone would have starved them until they
+   * cleared the backlog.
+   */
+  lastAssignedAt?: number | null;
 }
 
 /**
@@ -194,6 +211,7 @@ function strictestCap(a: number | null, b: number | null): number | null {
 export function poolAcrossTeams(
   memberships: readonly PoolMembership[],
   openLeadsByUser: ReadonlyMap<string, number>,
+  lastAssignedByUser?: ReadonlyMap<string, number | null>,
 ): PooledCandidate[] {
   const byUser = new Map<string, PooledCandidate>();
   for (const m of memberships) {
@@ -206,6 +224,7 @@ export function poolAcrossTeams(
         openLeads: openLeadsByUser.get(m.userId) ?? 0,
         weight: m.weight,
         maxOpenLeads: cap,
+        lastAssignedAt: lastAssignedByUser?.get(m.userId) ?? null,
       });
       continue;
     }
@@ -228,26 +247,64 @@ export function poolAcrossTeams(
  *          is also what an all-capped pool returns, and the caller treats it as
  *          "hand the lead to the team's manager" (T-MAXOPENLEADS).
  */
+/**
+ * Pick the next telecaller. Order, in full:
+ *
+ *   1. ELIGIBILITY - inside the cap, weight > 0. A cap hit is a skipped turn,
+ *      the only thing that may skip one.
+ *   2. CURSOR - whoever waited longest for a lead. `null` (never received one)
+ *      is the most overdue, so a newcomer goes first.
+ *   3. SCORE - openLeads / weight, lower wins: only reached when two people are
+ *      due at the same instant (the usual case being two first-timers), where
+ *      the lighter-loaded or heavier-weighted of them should get it.
+ *   4. openLeads - fewer wins, so an equal ratio still favours the clearer desk.
+ *   5. userId - determinism, so the same input always yields the same pick.
+ *
+ * Steps 2-4 replaced "lowest score wins" as the whole rule (T-PERSON-CURSOR,
+ * 2026-12-10, owner: "leads needs to spread across all team telecaller
+ * equally"). Score-first rotation starved anyone whose backlog grew: they were
+ * never the least-loaded, so they were never picked, so the backlog never
+ * cleared. Waiting-time rotation cannot starve anybody, and with equal weights
+ * it is an exact share each.
+ *
+ * The cost, stated plainly: because the cursor decides before the score does,
+ * weight no longer stretches somebody's share over time - it only breaks an
+ * instant-tie. A weight-3 telecaller gets the same number of turns as a
+ * weight-1 one. If weights are meant to buy a bigger share, the fix is a
+ * weighted deficit round-robin (credit = weight x rounds - leads received), not
+ * a tweak to this comparator.
+ */
 export function pickAutoAssignCandidate(
   candidates: readonly AutoAssignCandidate[],
 ): AutoAssignResult {
   const eligible = candidates.filter((c) => c.weight > 0 && c.openLeads >= 0 && withinCap(c));
   if (eligible.length === 0) return { kind: 'no-eligible' };
 
+  // null/undefined = never assigned -> -Infinity, so it sorts first.
+  const cursor = (c: AutoAssignCandidate): number =>
+    c.lastAssignedAt === null || c.lastAssignedAt === undefined
+      ? Number.NEGATIVE_INFINITY
+      : c.lastAssignedAt;
+
   let best: AutoAssignCandidate = eligible[0]!;
+  let bestCursor = cursor(best);
   let bestScore = best.openLeads / best.weight;
 
   for (const c of eligible.slice(1)) {
+    const cCursor = cursor(c);
     const score = c.openLeads / c.weight;
     const better =
-      score < bestScore ||
-      (score === bestScore && c.openLeads < best.openLeads) ||
-      // Fully deterministic tie-break so the same input always picks the same
-      // person (stable across calls / tests).
-      (score === bestScore && c.openLeads === best.openLeads && c.userId < best.userId);
+      cCursor < bestCursor ||
+      (cCursor === bestCursor && score < bestScore) ||
+      (cCursor === bestCursor && score === bestScore && c.openLeads < best.openLeads) ||
+      (cCursor === bestCursor &&
+        score === bestScore &&
+        c.openLeads === best.openLeads &&
+        c.userId < best.userId);
     if (better) {
       best = c;
-      bestScore = c.openLeads / c.weight;
+      bestCursor = cCursor;
+      bestScore = score;
     }
   }
 

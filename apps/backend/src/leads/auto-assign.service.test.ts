@@ -257,7 +257,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
     expect(lead.ownerId).toBe(TC_A1);
   });
 
-  it('the next lead goes to the OTHER team (rotation), and its weighted telecaller wins', async () => {
+  it('reaches a telecaller on ANOTHER team of the project, never the sales exec', async () => {
     if (prisma === null) return;
     // Turn 2 of the rotation is TEAM_B (TEAM_A was just used). TEAM_B's only
     // telecaller is TC_B1 (the sales exec SE_B1 is never a candidate), weight 4
@@ -318,8 +318,10 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
     } as unknown as Parameters<LeadsService['create']>[1]);
     LEAD_IDS.push(lead.id);
 
-    expect(lead.ownerId).toBe(TC_B1);
-    // ...and NOT the idle sales exec, who scores 0.0 in a shared pool.
+    // Which telecaller is the cursor's business (T-PERSON-CURSOR: whoever waited
+    // longest), so this pins the two things that must not drift: the pool spans
+    // the project's teams, and the sales exec is never in it.
+    expect([TC_A1, TC_A2, TC_B1]).toContain(lead.ownerId);
     expect(lead.ownerId).not.toBe(SE_B1);
   });
 
@@ -332,11 +334,10 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
     // is as favourable as an exec can ever look, must lose to a loaded
     // telecaller.
     //
-    // Turn 3 of the rotation is TEAM_A again. Weights are set explicitly so this
-    // test does not depend on the weight/load mutations the earlier tests leave
-    // behind: all telecallers weight 1, exec weight 10 at 0 open. Loads carried
-    // into this test: TC_A1 4 (the previous test's burden), TC_A2 1 (this file's
-    // first seed) → TC_A2 has the lowest score in TEAM_A's telecaller pool.
+    // Weights are set explicitly so this test does not depend on the weight/load
+    // mutations the earlier tests leave behind: all telecallers weight 1, the
+    // exec weight 10 at 0 open - as favourable as an exec can ever look. The
+    // cursor decides WHICH telecaller; what this pins is that it is a telecaller.
     await seed(async (db) => {
       await db.teamMember.updateMany({
         where: { userId: { in: [TC_A1, TC_A2, TC_B1] } },
@@ -358,7 +359,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
     LEAD_IDS.push(lead.id);
 
     expect(lead.ownerId).not.toBe(SE_B1);
-    expect(lead.ownerId).toBe(TC_A2);
+    expect([TC_A1, TC_A2, TC_B1]).toContain(lead.ownerId);
 
     // ownerType stays TELECALLER (the only role this path can now pick).
     const row = await seed((db) =>
@@ -367,7 +368,7 @@ describe('autoAssignLeads = true → team round-robin, least-loaded telecaller w
         select: { ownerId: true, ownerType: true },
       }),
     );
-    expect(row?.ownerId).toBe(TC_A2);
+    expect([TC_A1, TC_A2, TC_B1]).toContain(row?.ownerId);
     expect(row?.ownerType).toBe('TELECALLER');
   });
 
@@ -1180,7 +1181,7 @@ describe('project pool: ON teams -> telecallers, OFF managers only as a fallback
     expect(owners).not.toContain(fx.teams.b!.managerId);
   });
 
-  it('respects weight across teams: a heavier member of one team beats a lighter one elsewhere', async () => {
+  it('gives two people on different teams the same share even when one carries weight 3', async () => {
     if (prisma === null) return;
     const fx = await buildRrFixture('weighted', [
       { key: 'a', on: true, hasManager: true, telecallers: 1 },
@@ -1199,8 +1200,95 @@ describe('project pool: ON teams -> telecallers, OFF managers only as a fallback
 
     const heavy = owners.filter((o) => o === fx.teams.b!.telecallerIds[0]).length;
     const light = owners.filter((o) => o === fx.teams.a!.telecallerIds[0]).length;
-    // 3:1 split - the weight is the share, exactly as within a single team.
-    expect({ heavy, light }).toEqual({ heavy: 6, light: 2 });
+    // THE COST OF THE CURSOR, pinned so nobody re-discovers it in production:
+    // the cursor decides before the score does, so a weight-3 telecaller takes
+    // the same number of turns as a weight-1 one. Equal turns, not a 3:1 share.
+    // If weights are meant to buy a bigger share, this is the test to change -
+    // and the fix is a weighted deficit round-robin, not a comparator tweak.
+    expect({ heavy, light }).toEqual({ heavy: 4, light: 4 });
+  });
+
+  it('counts NEGOTIATION against a telecaller but not BOOKING_INITIATED', async () => {
+    if (prisma === null) return;
+    // T-WORKLOAD (2026-12-10, owner): "they can do negotiate not create a
+    // booking, booking will create by manager/admin/owner". So a waiting booking
+    // is not the telecaller's work. Proven through the cap, which is the only
+    // thing that reads the count.
+    const fx = await buildRrFixture('workload', [
+      { key: 'a', on: true, hasManager: true, telecallers: 1, maxOpenLeads: 1 },
+    ]);
+    const tc = fx.teams.a!.telecallerIds[0]!;
+
+    // A lead at Booking initiated does NOT consume their one slot.
+    await seed(async (db) => {
+      await db.lead.create({
+        data: {
+          id: `workload-booking-${RUN_TAG}`,
+          name: 'Waiting on a booking',
+          ...leadPhoneFields(uniquePhone('+9198')),
+          source: 'TEST',
+          state: 'BOOKING_INITIATED',
+          projectId: fx.projectId,
+          teamId: fx.teams.a!.id,
+          ownerId: tc,
+          ownerType: 'TELECALLER',
+          organizationId: ORG,
+        },
+      });
+    });
+    const first = await createLeadIn(fx, 'a');
+    expect(first.ownerId).toBe(tc);
+
+    // The lead they just took put them at their ceiling (1). Now push that lead
+    // to Negotiation - still their work, so the slot stays taken - and the next
+    // lead must skip them.
+    await seed(async (db) => {
+      await db.lead.update({ where: { id: first.id }, data: { state: 'NEGOTIATION' } });
+    });
+    const second = await createLeadIn(fx, 'a');
+    expect(second.ownerId).not.toBe(tc);
+  });
+
+  it("does not count a telecaller's leads in ANOTHER project against this one", async () => {
+    if (prisma === null) return;
+    // The load used to be org-wide, so a busy telecaller elsewhere was skipped
+    // here. Project-scoped now.
+    const fx = await buildRrFixture('projscope', [
+      { key: 'a', on: true, hasManager: true, telecallers: 1, maxOpenLeads: 1 },
+    ]);
+    const tc = fx.teams.a!.telecallerIds[0]!;
+
+    const otherProject = await seed((db) =>
+      db.project.create({
+        data: {
+          name: `Other project ${RUN_TAG}`,
+          slug: `other-project-${RUN_TAG}`,
+          address: 'Somewhere else',
+          organizationId: ORG,
+        },
+        select: { id: true },
+      }),
+    );
+    await seed(async (db) => {
+      await db.lead.create({
+        data: {
+          id: `projscope-other-${RUN_TAG}`,
+          name: 'Busy elsewhere',
+          ...leadPhoneFields(uniquePhone('+9198')),
+          source: 'TEST',
+          state: 'NEGOTIATION',
+          projectId: otherProject.id,
+          teamId: fx.teams.a!.id,
+          ownerId: tc,
+          ownerType: 'TELECALLER',
+          organizationId: ORG,
+        },
+      });
+    });
+
+    // At their ceiling in the other project, still free here.
+    const lead = await createLeadIn(fx, 'a');
+    expect(lead.ownerId).toBe(tc);
   });
 
   it('falls back to the OFF team manager once every pooled telecaller is at their ceiling', async () => {

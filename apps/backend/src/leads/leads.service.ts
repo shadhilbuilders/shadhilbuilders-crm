@@ -82,7 +82,7 @@ import {
   recordLeadActivity,
   withDetail,
 } from './lead-activity';
-import { canRoleOwnState, canTransition } from './leads.state-machine';
+import { canRoleOwnState, canTransition, TELECALLER_WORKLOAD_STATES } from './leads.state-machine';
 import {
   canUserBeAssignedTo,
   type AssignmentMode,
@@ -2806,11 +2806,19 @@ export class LeadsService {
     const telecallerIds = new Set(memberUsers.map((u) => u.id));
     const telecallerMembers = members.filter((m) => telecallerIds.has(m.userId));
 
+    // T-WORKLOAD (2026-12-10, owner): capacity is the leads this person still
+    // owes the next action, not "everything not yet closed". A telecaller keeps
+    // negotiating after the visit, so VISITED and NEGOTIATION count; the booking
+    // is written by a manager/exec/owner, so BOOKING_INITIATED does not.
+    //
+    // Project-scoped for the same reason: a busy telecaller in one project must
+    // not be skipped in another. The old query had no project filter at all.
     const openCounts = await client.lead.groupBy({
       by: ['ownerId'],
       where: {
         ownerId: { in: [...telecallerIds] },
-        state: { notIn: ['WON', 'LOST', 'RNR'] },
+        projectId: dto.projectId,
+        state: { in: [...TELECALLER_WORKLOAD_STATES] },
       },
       _count: { _all: true },
     });
@@ -2837,7 +2845,29 @@ export class LeadsService {
     const poolTeamIds = new Set(poolTeams.map((pt) => pt.teamId));
     const poolMembers = telecallerMembers.filter((m) => poolTeamIds.has(m.teamId));
 
-    const pooled = poolAcrossTeams(poolMembers, openByOwner);
+    // T-PERSON-CURSOR (2026-12-10): who waited longest? Derived, not stored -
+    // MAX(Lead.createdAt) per owner in this project. A column would be one more
+    // thing to keep in sync on every assignment, reassignment and import; the
+    // lead rows are already the truth, and `@@index([ownerId])` makes this cheap.
+    const lastAssignedRows =
+      poolMembers.length === 0
+        ? []
+        : await client.lead.groupBy({
+            by: ['ownerId'],
+            where: {
+              projectId: dto.projectId,
+              ownerId: { in: poolMembers.map((m) => m.userId) },
+            },
+            _max: { createdAt: true },
+          });
+    const lastAssignedByUser = new Map<string, number | null>(
+      lastAssignedRows.map((row) => {
+        const last = row._max?.createdAt ?? null;
+        return [row.ownerId, last === null ? null : last.getTime()];
+      }),
+    );
+
+    const pooled = poolAcrossTeams(poolMembers, openByOwner, lastAssignedByUser);
     const poolPick = pickAutoAssignCandidate(pooled);
     if (poolPick.kind === 'picked') {
       const winner = pooled.find((c) => c.userId === poolPick.userId)!;

@@ -78,7 +78,7 @@ describe('pickAutoAssignCandidate', () => {
     expect(result.score).toBe(2);
   });
 
-  it('weight biases toward an experienced member even when they carry more load', () => {
+  it('breaks a score tie toward the member carrying less load', () => {
     const pool: AutoAssignCandidate[] = [
       { userId: 'tc-novice', openLeads: 3, weight: 1 }, // score 3.0
       { userId: 'tc-expert', openLeads: 6, weight: 2 }, // score 3.0 -> tie, fewer open leads wins
@@ -87,11 +87,71 @@ describe('pickAutoAssignCandidate', () => {
     const result = pickAutoAssignCandidate(pool);
     expect(result.kind).toBe('picked');
     if (result.kind !== 'picked') return;
-    // experts 3.0 and novices 3.0 tie -> fewer open leads (novice) wins.
+    // Equal scores -> fewer open leads (novice) wins.
     expect(result.userId).toBe('tc-novice');
   });
 
-  it('a heavier but higher-loaded member can beat a lighter one when the ratio favors it', () => {
+  it('sends the next lead to whoever waited longest, however loaded they are', () => {
+    // T-PERSON-CURSOR: the whole point. tc-busy is drowning, tc-light is idle,
+    // but tc-busy has not had a lead since Monday and tc-light got one an hour
+    // ago - so tc-busy takes this one. Score-first selection would have starved
+    // tc-busy until they cleared the backlog.
+    const pool: AutoAssignCandidate[] = [
+      {
+        userId: 'tc-busy',
+        openLeads: 40,
+        weight: 1,
+        lastAssignedAt: Date.parse('2026-12-07T09:00:00Z'),
+      },
+      {
+        userId: 'tc-light',
+        openLeads: 0,
+        weight: 1,
+        lastAssignedAt: Date.parse('2026-12-10T09:00:00Z'),
+      },
+    ];
+    const result = pickAutoAssignCandidate(pool);
+    if (result.kind !== 'picked') throw new Error('expected a pick');
+    expect(result.userId).toBe('tc-busy');
+  });
+
+  it('treats "never received a lead" as the most overdue, not the least', () => {
+    const pool: AutoAssignCandidate[] = [
+      {
+        userId: 'tc-veteran',
+        openLeads: 0,
+        weight: 1,
+        lastAssignedAt: Date.parse('2026-12-01T00:00:00Z'),
+      },
+      { userId: 'tc-new', openLeads: 9, weight: 1, lastAssignedAt: null },
+    ];
+    const result = pickAutoAssignCandidate(pool);
+    if (result.kind !== 'picked') throw new Error('expected a pick');
+    expect(result.userId).toBe('tc-new');
+  });
+
+  it('the cap still outranks the cursor: an overdue member at their ceiling is skipped', () => {
+    const pool: AutoAssignCandidate[] = [
+      {
+        userId: 'tc-capped',
+        openLeads: 3,
+        weight: 1,
+        maxOpenLeads: 3,
+        lastAssignedAt: Date.parse('2026-12-01T00:00:00Z'),
+      },
+      {
+        userId: 'tc-free',
+        openLeads: 1,
+        weight: 1,
+        lastAssignedAt: Date.parse('2026-12-09T00:00:00Z'),
+      },
+    ];
+    const result = pickAutoAssignCandidate(pool);
+    if (result.kind !== 'picked') throw new Error('expected a pick');
+    expect(result.userId).toBe('tc-free');
+  });
+
+  it('still prefers the better ratio when two people became due at the same instant', () => {
     const pool: AutoAssignCandidate[] = [
       { userId: 'tc-a', openLeads: 4, weight: 1 }, // 4 / 1 = 4.0
       { userId: 'tc-b', openLeads: 6, weight: 2 }, // 6 / 2 = 3.0 -> wins

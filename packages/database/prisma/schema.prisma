@@ -578,14 +578,19 @@ model TeamMember {
   // T-AUTOASSIGN (2026-09-17): relative routing weight for auto-assignment.
   // Higher = gets MORE leads when the team spreads new work. Default 1 for
   // everyone; an admin can bias toward an experienced telecaller (e.g. 2 =
-  // twice the share of a weight-1 member). Availability = open-lead count;
-  // the engine assigns to the member with the lowest openLeads / weight.
+  // twice the share of a weight-1 member). Availability = the workload count
+  // above; the engine now orders by longest-waiting cursor first and uses
+  // openLeads / weight only to break an instant tie (T-PERSON-CURSOR).
   // Only TELECALLER membership rows are routed (2026-09-28): sales execs are
   // outside the auto-assign pool, so their weight is stored but inert.
   weight         Int      @default(1)
-  // T-MAXOPENLEADS (2026-09-28): hard ceiling on how many OPEN leads (non-
-  // terminal states) this member may hold before auto-assign stops routing to
-  // them. A different axis from `weight`: weight decides the SHARE among
+  // T-MAXOPENLEADS (2026-09-28): hard ceiling on how many leads this member
+  // still OWES the next action (TELECALLER_WORKLOAD_STATES in
+  // leads.state-machine.ts) before auto-assign stops routing to them. Since
+  // T-WORKLOAD (2026-12-10) that is not "every non-terminal lead": a telecaller
+  // negotiates after the visit, so VISITED and NEGOTIATION count, while
+  // BOOKING_INITIATED does not - the booking is written by a manager, exec or
+  // owner, so the lead is no longer holding the telecaller's capacity. A different axis from `weight`: weight decides the SHARE among
   // eligible members, this decides ELIGIBILITY. Once openLeads >= maxOpenLeads
   // the member is skipped entirely, and if every telecaller in the project is
   // capped the lead goes to the creating team's manager (pending handoff) -

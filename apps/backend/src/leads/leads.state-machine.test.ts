@@ -20,6 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   LEAD_STATES,
+  TELECALLER_WORKLOAD_STATES,
   allowedNextStates,
   canTransition,
   type LeadState,
@@ -318,5 +319,46 @@ describe('allowedNextStates - UI helper', () => {
   it('MANAGER on terminal WON sees no re-open', () => {
     const next = allowedNextStates('WON', 'MANAGER');
     expect(next).toEqual([]);
+  });
+});
+
+// T-WORKLOAD (2026-12-10, owner): "they can do negotiate not create a booking,
+// booking will create by manager/admin/owner". The workload set is the routing
+// definition of capacity, so it gets the same treatment as the edges: named and
+// pinned, not implied.
+describe('TELECALLER_WORKLOAD_STATES', () => {
+  it("counts the states where the next action is the telecaller's", () => {
+    for (const state of [
+      'NEW',
+      'CONTACTED',
+      'VISIT_REQUESTED',
+      'VISIT_SCHEDULED',
+      'VISITED',
+      'NEGOTIATION',
+      'RESCHEDULED',
+      'NO_SHOW',
+    ] as const) {
+      expect(TELECALLER_WORKLOAD_STATES).toContain(state);
+    }
+  });
+
+  it("frees the telecaller once the booking is somebody else's to write", () => {
+    // bookings.service refuses a TELECALLER at creation, so this lead is no
+    // longer holding their capacity.
+    expect(TELECALLER_WORKLOAD_STATES).not.toContain('BOOKING_INITIATED');
+  });
+
+  it('frees the telecaller on every terminal state', () => {
+    for (const state of ['WON', 'LOST', 'RNR'] as const) {
+      expect(TELECALLER_WORKLOAD_STATES).not.toContain(state);
+    }
+  });
+
+  it('covers every state exactly once - no state is silently unclassified', () => {
+    // If a state is added to LeadState and forgotten here, this fails: the
+    // choice is deliberate, not by omission.
+    expect([...TELECALLER_WORKLOAD_STATES].sort()).toEqual(
+      LEAD_STATES.filter((s) => !['BOOKING_INITIATED', 'WON', 'LOST', 'RNR'].includes(s)).sort(),
+    );
   });
 });
