@@ -3032,6 +3032,9 @@ CREATE POLICY project_storage_usage_cron_service ON "ProjectStorageUsage"
     AND current_setting('app.user_id', true) = 'cron-service'
   );
 ALTER TABLE "Call" ENABLE ROW LEVEL SECURITY;
+-- FORCE, not just ENABLE: test/rls-force.test.ts fails any table that enables
+-- RLS without forcing it, because the owner would otherwise bypass policies.
+ALTER TABLE "Call" FORCE ROW LEVEL SECURITY;
 -- ── Call (telephony, slice 1) ─────────────────────────────────────────────
 
 

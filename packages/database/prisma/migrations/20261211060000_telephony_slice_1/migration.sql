@@ -77,6 +77,9 @@ CREATE UNIQUE INDEX "Call_one_active_per_agent"
   WHERE "status" IN ('INITIATING', 'RINGING', 'ANSWERED');
 
 ALTER TABLE "Call" ENABLE ROW LEVEL SECURITY;
+-- FORCE, not just ENABLE: test/rls-force.test.ts fails any table that enables
+-- RLS without forcing it, because the owner would otherwise bypass policies.
+ALTER TABLE "Call" FORCE ROW LEVEL SECURITY;
 
 -- Visible through the parent Lead, exactly like Activity.
 CREATE POLICY call_select_team ON "Call"
