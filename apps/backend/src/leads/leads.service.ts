@@ -93,6 +93,7 @@ import {
   type Team,
 } from './manager-assignment.engine';
 import {
+  FAIRNESS_WINDOW_DAYS,
   orderTeamsForRotation,
   pickAutoAssignCandidate,
   poolAcrossTeams,
@@ -2849,25 +2850,41 @@ export class LeadsService {
     // MAX(Lead.createdAt) per owner in this project. A column would be one more
     // thing to keep in sync on every assignment, reassignment and import; the
     // lead rows are already the truth, and `@@index([ownerId])` makes this cheap.
-    const lastAssignedRows =
-      poolMembers.length === 0
-        ? []
-        : await client.lead.groupBy({
-            by: ['ownerId'],
-            where: {
-              projectId: dto.projectId,
-              ownerId: { in: poolMembers.map((m) => m.userId) },
-            },
-            _max: { createdAt: true },
-          });
+    const poolUserIds = poolMembers.map((m) => m.userId);
+    const [lastAssignedRows, receivedRows] =
+      poolUserIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+            // The cursor: last lead this person received here, ever.
+            client.lead.groupBy({
+              by: ['ownerId'],
+              where: { projectId: dto.projectId, ownerId: { in: poolUserIds } },
+              _max: { createdAt: true },
+            }),
+            // The share they are owed: leads received inside the fairness window.
+            // Windowed so a lifetime total cannot lock someone out; see
+            // FAIRNESS_WINDOW_DAYS in the engine.
+            client.lead.groupBy({
+              by: ['ownerId'],
+              where: {
+                projectId: dto.projectId,
+                ownerId: { in: poolUserIds },
+                createdAt: { gte: new Date(Date.now() - FAIRNESS_WINDOW_DAYS * 86_400_000) },
+              },
+              _count: { _all: true },
+            }),
+          ]);
     const lastAssignedByUser = new Map<string, number | null>(
       lastAssignedRows.map((row) => {
         const last = row._max?.createdAt ?? null;
         return [row.ownerId, last === null ? null : last.getTime()];
       }),
     );
+    const receivedByUser = new Map<string, number>(
+      receivedRows.map((row) => [row.ownerId, row._count?._all ?? 0]),
+    );
 
-    const pooled = poolAcrossTeams(poolMembers, openByOwner, lastAssignedByUser);
+    const pooled = poolAcrossTeams(poolMembers, openByOwner, lastAssignedByUser, receivedByUser);
     const poolPick = pickAutoAssignCandidate(pooled);
     if (poolPick.kind === 'picked') {
       const winner = pooled.find((c) => c.userId === poolPick.userId)!;

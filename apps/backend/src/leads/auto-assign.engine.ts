@@ -38,19 +38,25 @@
 //
 // ## Weight & availability
 //
-//   order: lastAssignedAt ASC (never-assigned first)
-//          -> openLeads / weight ASC
+//   order: received / weight ASC
+//          -> weight DESC (cold start only)
+//          -> lastAssignedAt ASC (never-assigned first)
 //          -> openLeads ASC
 //          -> userId ASC
 //
-// T-PERSON-CURSOR (2026-12-10): the cursor decides, the score breaks ties. The
-// cursor is derived, never stored: MAX(Lead.createdAt) for that owner in that
-// project. Score-first selection starved anyone whose backlog grew, because
-// they were never the least-loaded and so were never picked.
+// T-WEIGHTED-CURSOR (2026-12-10, owner): share is proportional to weight, and
+// the rotation is by who is furthest behind that share. Both inputs are derived,
+// never stored: `received` is a windowed count of the leads that owner took in
+// that project, `lastAssignedAt` is MAX(Lead.createdAt) for them there.
 //
-// Consequence to keep in mind: weight now only breaks an instant-tie, so it no
-// longer stretches a member's share over time. Weighted share needs a deficit
-// round-robin, not a comparator tweak.
+// Two rules this replaced, and why neither survived on its own:
+//   - lowest openLeads/weight starved anyone whose backlog grew: never the
+//     least-loaded, never picked, backlog never cleared.
+//   - longest-wait-first alone spread leads equally but ignored weight entirely,
+//     so a configured weight was inert.
+// Deficit alone would starve a newcomer's colleagues forever if it counted a
+// lifetime, hence the window: memory is bounded, and nobody waits longer than
+// one window of history.
 //
 // ## Hard cap (T-MAXOPENLEADS, 2026-09-28)
 //
@@ -134,6 +140,19 @@ export interface AutoAssignCandidate {
    */
   maxOpenLeads?: number | null;
   /**
+   * T-WEIGHTED-CURSOR (2026-12-10, owner): how many leads this person received in
+   * this project inside the fairness window. The share they are owed is
+   * proportional to `weight`, so what gets compared is `received / weight`, not
+   * `received`: a weight-3 telecaller is "behind" until they have three times
+   * what a weight-1 has taken.
+   *
+   * Windowed on purpose. A lifetime count never forgets, so a long-tenured
+   * telecaller stays permanently "behind" a recent joiner and the whole team
+   * waits while they catch up. A window bounds both the memory and the worst
+   * case: nobody waits longer than one window's worth of history.
+   */
+  received?: number;
+  /**
    * T-PERSON-CURSOR (2026-12-10, owner): when this person last received a lead
    * in this project, epoch ms. `null`/`undefined` = never received one, which
    * sorts FIRST - a newcomer is the most overdue, not the least.
@@ -184,6 +203,9 @@ export interface PoolMembership {
 /** A pooled candidate, plus the team that seat belongs to (for the audit). */
 export type PooledCandidate = AutoAssignCandidate & { teamId: string };
 
+/** T-WEIGHTED-CURSOR: how far back the fairness count looks. */
+export const FAIRNESS_WINDOW_DAYS = 30;
+
 /** The stricter of two ceilings; `null` means uncapped, so it loses to any cap. */
 function strictestCap(a: number | null, b: number | null): number | null {
   if (a === null) return b;
@@ -212,6 +234,7 @@ export function poolAcrossTeams(
   memberships: readonly PoolMembership[],
   openLeadsByUser: ReadonlyMap<string, number>,
   lastAssignedByUser?: ReadonlyMap<string, number | null>,
+  receivedByUser?: ReadonlyMap<string, number>,
 ): PooledCandidate[] {
   const byUser = new Map<string, PooledCandidate>();
   for (const m of memberships) {
@@ -225,6 +248,7 @@ export function poolAcrossTeams(
         weight: m.weight,
         maxOpenLeads: cap,
         lastAssignedAt: lastAssignedByUser?.get(m.userId) ?? null,
+        received: receivedByUser?.get(m.userId) ?? 0,
       });
       continue;
     }
@@ -252,13 +276,18 @@ export function poolAcrossTeams(
  *
  *   1. ELIGIBILITY - inside the cap, weight > 0. A cap hit is a skipped turn,
  *      the only thing that may skip one.
- *   2. CURSOR - whoever waited longest for a lead. `null` (never received one)
- *      is the most overdue, so a newcomer goes first.
- *   3. SCORE - openLeads / weight, lower wins: only reached when two people are
- *      due at the same instant (the usual case being two first-timers), where
- *      the lighter-loaded or heavier-weighted of them should get it.
- *   4. openLeads - fewer wins, so an equal ratio still favours the clearer desk.
- *   5. userId - determinism, so the same input always yields the same pick.
+ *   2. DEFICIT - received / weight, lower wins. Whoever has taken the fewest
+ *      leads per unit of weight is the most owed the next one, so the share
+ *      settles at weight-proportional and a weight-3 telecaller takes three for
+ *      every one a weight-1 takes. `received` is windowed (see below).
+ *   3. WEIGHT - on an equal deficit with no history, the heavier member starts:
+ *      they are owed more per round. This is the cold-start case, and without it
+ *      the first lead of a 1:3 pair fell to whoever sorted first by userId.
+ *   4. CURSOR - longest wait first, `null` (never received one) before all. This
+ *      is what turns equal deficits into an exact rotation rather than a run of
+ *      leads at one desk.
+ *   5. openLeads - fewer wins, so an equal deficit still favours the clearer desk.
+ *   6. userId - determinism, so the same input always yields the same pick.
  *
  * Steps 2-4 replaced "lowest score wins" as the whole rule (T-PERSON-CURSOR,
  * 2026-12-10, owner: "leads needs to spread across all team telecaller
@@ -286,25 +315,38 @@ export function pickAutoAssignCandidate(
       ? Number.NEGATIVE_INFINITY
       : c.lastAssignedAt;
 
+  const received = (c: AutoAssignCandidate): number => c.received ?? 0;
+  // "Behind on your share": leads taken per unit of weight. Lower = more owed.
+  const deficit = (c: AutoAssignCandidate): number => received(c) / c.weight;
+
   let best: AutoAssignCandidate = eligible[0]!;
+  let bestDeficit = deficit(best);
   let bestCursor = cursor(best);
-  let bestScore = best.openLeads / best.weight;
 
   for (const c of eligible.slice(1)) {
+    const cDeficit = deficit(c);
     const cCursor = cursor(c);
-    const score = c.openLeads / c.weight;
     const better =
-      cCursor < bestCursor ||
-      (cCursor === bestCursor && score < bestScore) ||
-      (cCursor === bestCursor && score === bestScore && c.openLeads < best.openLeads) ||
-      (cCursor === bestCursor &&
-        score === bestScore &&
+      cDeficit < bestDeficit ||
+      // Equal deficit with no history at all is the cold-start case: both are
+      // equally owed, so the person owed MORE per round starts (smooth
+      // weighted round-robin does the same). Without this, the tie fell to a
+      // userId comparison and a 1:3 pair opened with the light member.
+      (cDeficit === bestDeficit && c.weight > best.weight) ||
+      (cDeficit === bestDeficit && c.weight === best.weight && cCursor < bestCursor) ||
+      (cDeficit === bestDeficit &&
+        c.weight === best.weight &&
+        cCursor === bestCursor &&
+        c.openLeads < best.openLeads) ||
+      (cDeficit === bestDeficit &&
+        c.weight === best.weight &&
+        cCursor === bestCursor &&
         c.openLeads === best.openLeads &&
         c.userId < best.userId);
     if (better) {
       best = c;
+      bestDeficit = cDeficit;
       bestCursor = cCursor;
-      bestScore = score;
     }
   }
 
@@ -313,6 +355,6 @@ export function pickAutoAssignCandidate(
     userId: best.userId,
     openLeads: best.openLeads,
     weight: best.weight,
-    score: bestScore,
+    score: best.openLeads / best.weight,
   };
 }

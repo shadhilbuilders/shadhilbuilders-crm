@@ -78,16 +78,18 @@ describe('pickAutoAssignCandidate', () => {
     expect(result.score).toBe(2);
   });
 
-  it('breaks a score tie toward the member carrying less load', () => {
+  it('breaks an equal deficit toward the member carrying less load', () => {
+    // Equal weight and equal history, so the only thing left to separate them is
+    // how much sits on the desk.
     const pool: AutoAssignCandidate[] = [
-      { userId: 'tc-novice', openLeads: 3, weight: 1 }, // score 3.0
-      { userId: 'tc-expert', openLeads: 6, weight: 2 }, // score 3.0 -> tie, fewer open leads wins
-      { userId: 'tc-lead', openLeads: 4, weight: 1 }, // score 4.0
+      { userId: 'tc-novice', openLeads: 3, weight: 1, received: 2 },
+      { userId: 'tc-expert', openLeads: 6, weight: 1, received: 2 },
+      { userId: 'tc-lead', openLeads: 4, weight: 1, received: 5 },
     ];
     const result = pickAutoAssignCandidate(pool);
     expect(result.kind).toBe('picked');
     if (result.kind !== 'picked') return;
-    // Equal scores -> fewer open leads (novice) wins.
+    // Equal share taken -> fewer open leads (novice) wins.
     expect(result.userId).toBe('tc-novice');
   });
 
@@ -151,14 +153,30 @@ describe('pickAutoAssignCandidate', () => {
     expect(result.userId).toBe('tc-free');
   });
 
-  it('still prefers the better ratio when two people became due at the same instant', () => {
+  it('breaks an equal deficit toward the clearer desk', () => {
+    // Same weight, nothing taken in the window, no cursor, so the tie falls
+    // through to open leads: the lighter desk wins.
     const pool: AutoAssignCandidate[] = [
-      { userId: 'tc-a', openLeads: 4, weight: 1 }, // 4 / 1 = 4.0
-      { userId: 'tc-b', openLeads: 6, weight: 2 }, // 6 / 2 = 3.0 -> wins
+      { userId: 'tc-a', openLeads: 4, weight: 1, received: 0 },
+      { userId: 'tc-b', openLeads: 6, weight: 1, received: 0 },
     ];
     const result = pickAutoAssignCandidate(pool);
     if (result.kind !== 'picked') throw new Error('expected a pick');
-    expect(result.userId).toBe('tc-b');
+    expect(result.userId).toBe('tc-a');
+  });
+
+  it('a heavier member who is behind on their share takes it despite more open leads', () => {
+    // The point of weighting the cursor: expert has taken MORE (5 vs 3) but is
+    // owed twice the share, so 5/2 = 2.5 is behind the novice's 3/1 = 3.0. Raw
+    // counts would have handed this to the novice; share-per-weight hands it to
+    // the expert, and their heavier desk does not veto it.
+    const pool: AutoAssignCandidate[] = [
+      { userId: 'tc-novice', openLeads: 3, weight: 1, received: 3 },
+      { userId: 'tc-expert', openLeads: 8, weight: 2, received: 5 },
+    ];
+    const result = pickAutoAssignCandidate(pool);
+    if (result.kind !== 'picked') throw new Error('expected a pick');
+    expect(result.userId).toBe('tc-expert');
   });
 
   it('breaks true ties deterministically by userId, not by array order', () => {
@@ -195,7 +213,8 @@ describe('T-MAXOPENLEADS: the cap is an eligibility gate, not a score penalty', 
     openLeads: number,
     maxOpenLeads: number | null,
     weight = 1,
-  ): AutoAssignCandidate => ({ userId, openLeads, weight, maxOpenLeads });
+    received = 0,
+  ): AutoAssignCandidate => ({ userId, openLeads, weight, maxOpenLeads, received });
 
   it('excludes a member at or over their ceiling, even when they score lowest', () => {
     // The capped member would win on score (0.0) but is full, so the lead must
@@ -258,14 +277,15 @@ describe('T-MAXOPENLEADS: the cap is an eligibility gate, not a score penalty', 
     });
   });
 
-  it('the cap and weight compose: eligibility first, then the weighted ratio', () => {
-    // Among the eligible, weight still decides the share. tc-expert is heavier
-    // (score 4/2 = 2.0) and beats tc-novice (3/1 = 3.0); tc-capped is excluded
-    // despite carrying the best raw score (1/1 = 1.0).
+  it('the cap and weight compose: eligibility first, then the weighted share', () => {
+    // Among the eligible, weight decides the share. Both have received 4, so the
+    // weight-2 expert is half as far behind their 2:1 share (4/2 = 2.0) as the
+    // weight-1 novice (4/1 = 4.0) - the expert takes it. tc-capped is excluded
+    // outright despite being the furthest ahead of anyone's share.
     const pool: AutoAssignCandidate[] = [
-      TC('tc-capped', 1, 1, 1),
-      TC('tc-novice', 3, 10, 1),
-      TC('tc-expert', 4, 10, 2),
+      TC('tc-capped', 1, 1, 1, 0),
+      TC('tc-novice', 3, 10, 1, 4),
+      TC('tc-expert', 4, 10, 2, 4),
     ];
     expect(pickAutoAssignCandidate(pool)).toMatchObject({
       kind: 'picked',

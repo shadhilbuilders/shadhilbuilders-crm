@@ -2,9 +2,10 @@
 
 // TeamWeightDialog - T-AUTOASSIGN (2026-09-17): one-screen management of the
 // per-member routing WEIGHT - a share, not a cap. A telecaller is not closed
-// after N leads: the engine scores openLeads / weight and always routes to the
-// lowest score, so "Weight 5" means five times someone else's share of the same
-// incoming leads, not "five leads then stop".
+// after N leads: the engine routes to whoever is furthest behind their weighted
+// share (received / weight over a 30-day window, T-WEIGHTED-CURSOR), so
+// "Weight 5" means five times someone else's share of the same incoming leads,
+// not "five leads then stop".
 // ADMIN/OWNER only (the teams list itself is admin/owner-gated).
 //
 // Reuses the same weight-commit logic + inline input as the team roster
@@ -111,12 +112,13 @@ function WeightHelpTooltip() {
           <Box as="ul" className="list-disc space-y-1.5 pl-4 text-xs" data-qa="team-weight-help">
             <Box as="li">
               Weight is a share of new leads (2 means roughly twice the share of 1) and never a
-              limit.
+              limit. New leads go to whoever is furthest behind their share.
             </Box>
             <Box as="li">
-              Max open is a hard ceiling: once a telecaller holds that many open leads they stop
-              receiving new ones. If everyone is at their cap, the lead goes to the team manager.
-              Leave Max open blank for no limit.
+              Max open is a hard ceiling on the leads a telecaller still owes a next action on.
+              Negotiating counts; a lead waiting on a manager to write the booking does not. At the
+              cap they stop receiving new ones, and if everyone is capped the lead goes to the team
+              manager. Leave it blank for no limit.
             </Box>
             <Box as="li">Managers and sales execs are never auto-assigned new leads.</Box>
           </Box>

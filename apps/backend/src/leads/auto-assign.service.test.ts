@@ -1181,7 +1181,7 @@ describe('project pool: ON teams -> telecallers, OFF managers only as a fallback
     expect(owners).not.toContain(fx.teams.b!.managerId);
   });
 
-  it('gives two people on different teams the same share even when one carries weight 3', async () => {
+  it('gives a weight-3 person three leads for every one a weight-1 person takes, across teams', async () => {
     if (prisma === null) return;
     const fx = await buildRrFixture('weighted', [
       { key: 'a', on: true, hasManager: true, telecallers: 1 },
@@ -1200,12 +1200,53 @@ describe('project pool: ON teams -> telecallers, OFF managers only as a fallback
 
     const heavy = owners.filter((o) => o === fx.teams.b!.telecallerIds[0]).length;
     const light = owners.filter((o) => o === fx.teams.a!.telecallerIds[0]).length;
-    // THE COST OF THE CURSOR, pinned so nobody re-discovers it in production:
-    // the cursor decides before the score does, so a weight-3 telecaller takes
-    // the same number of turns as a weight-1 one. Equal turns, not a 3:1 share.
-    // If weights are meant to buy a bigger share, this is the test to change -
-    // and the fix is a weighted deficit round-robin, not a comparator tweak.
-    expect({ heavy, light }).toEqual({ heavy: 4, light: 4 });
+    // T-WEIGHTED-CURSOR: the weight is the share again - three for the heavy
+    // one for every light - and because the share is tracked as a deficit rather
+    // than a running total, the light person's two arrive early and late instead
+    // of the heavy member taking six in a row.
+    expect({ heavy, light }).toEqual({ heavy: 6, light: 2 });
+    expect(owners[0]).toBe(fx.teams.b!.telecallerIds[0]);
+    expect(new Set(owners.slice(0, 4)).size).toBe(2);
+  });
+
+  it('does not hold a fair-share debt forever: leads older than the window stop counting', async () => {
+    if (prisma === null) return;
+    // T-WEIGHTED-CURSOR, the window half. A veteran who took ten leads two months
+    // ago would be permanently "ahead" on a lifetime count, so the newcomer would
+    // take everything until the totals met. The count is windowed, so the veteran
+    // is simply due again.
+    const fx = await buildRrFixture('window', [
+      { key: 'a', on: true, hasManager: true, telecallers: 2 },
+    ]);
+    const [veteran, rookie] = fx.teams.a!.telecallerIds as [string, string];
+    const twoMonthsAgo = new Date(Date.now() - 60 * 86_400_000);
+    await seed(async (db) => {
+      for (let i = 0; i < 10; i++) {
+        await db.lead.create({
+          data: {
+            id: `window-old-${i}-${RUN_TAG}`,
+            name: `Old lead ${i}`,
+            ...leadPhoneFields(uniquePhone('+9197')),
+            source: 'TEST',
+            state: 'LOST', // closed: not workload, only fair-share history
+            projectId: fx.projectId,
+            teamId: fx.teams.a!.id,
+            ownerId: veteran,
+            ownerType: 'TELECALLER',
+            organizationId: ORG,
+            createdAt: twoMonthsAgo,
+          },
+        });
+      }
+    });
+
+    const owners: string[] = [];
+    for (let i = 0; i < 4; i++) owners.push((await createLeadIn(fx, 'a')).ownerId);
+
+    // Ten leads, none of them counting now: the two share the next four rather
+    // than the rookie taking all of them to "catch up".
+    expect(owners.filter((o) => o === veteran).length).toBeGreaterThanOrEqual(1);
+    expect(owners.filter((o) => o === rookie).length).toBeGreaterThanOrEqual(1);
   });
 
   it('counts NEGOTIATION against a telecaller but not BOOKING_INITIATED', async () => {
