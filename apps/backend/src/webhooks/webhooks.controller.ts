@@ -265,9 +265,16 @@ export class WebhooksController {
     // Flatten the nested envelope. The handler iterates each
     // (message, status) event and processes it independently - a
     // failure in one event must not block the others.
+    //
+    // Which of our numbers the event came from rides only in the payload. It is
+    // captured here so the summary line below can name it: with more than one
+    // sender live, "an event arrived" and "an event arrived for the number the
+    // customer actually wrote to" are different facts.
+    let phoneNumberId: string | undefined;
     for (const entry of body.entry) {
       for (const change of entry.changes ?? []) {
         if (change.field !== 'messages' || !change.value) continue;
+        phoneNumberId = change.value.metadata?.phone_number_id ?? phoneNumberId;
 
         // Status updates first - they're cheap and independent of
         // any DB lookup.
@@ -305,10 +312,20 @@ export class WebhooksController {
       }
     }
 
+    // One line per POST, ALWAYS - not only when something failed. "Did Meta call
+    // us at all" is the first question in every inbound investigation, and the
+    // success path used to be silent: on 2026-12-10 the only way to tell a
+    // dropped delivery from a rejected one was to query the database and take
+    // the absence of rows as evidence. Signature mismatches log their own line
+    // in the guard; this one covers everything that got past it.
+    const summary =
+      `phone_number_id=${phoneNumberId ?? '?'} msg=${result.messagesCreated} ` +
+      `status=${result.statusesUpdated} unknown=${result.unknownContactsUpserted} ` +
+      `ignored=${result.ignored} deduped=${result.deduped} errors=${result.errors.length}`;
     if (result.errors.length > 0) {
-      this.logger.warn(
-        `WhatsApp inbound: ${result.messagesCreated} msg, ${result.statusesUpdated} status, ${result.unknownContactsUpserted} unknown, ${result.errors.length} errors`,
-      );
+      this.logger.warn(`WhatsApp inbound: ${summary}`);
+    } else {
+      this.logger.log(`WhatsApp inbound: ${summary}`);
     }
     return result;
   }
@@ -359,20 +376,24 @@ export class WebhooksController {
    * Never touches a row that has not been accepted yet. A delivery that is still
    * PENDING belongs to the send path (which is mid-retry), and one that is
    * SKIPPED_* has no wamid at all - the join simply matches nothing.
+   *
+   * SENT is deliberately not a receipt this can receive: Meta's "sent" callback
+   * says nothing the worker has not already written, so the caller skips it. It
+   * used to be modelled here as a from-state of `d.status = 'NEVER'`, a value
+   * that is not in the enum - so Postgres rejected the statement (22P02), the
+   * whole receipt transaction rolled back, and every send in production logged
+   * an ERROR. The type below is what stops that from coming back.
    */
   private async reportToDelivery(
     tx: { $executeRawUnsafe: (query: string, ...values: unknown[]) => Promise<number> },
     wamid: string,
-    receipt: 'SENT' | 'DELIVERED' | 'READ' | 'FAILED',
+    receipt: 'DELIVERED' | 'READ' | 'FAILED',
     receivedAt: Date,
   ): Promise<void> {
     // From-states per receipt. A lookup table, not string building: every value
     // is a literal in this file, so nothing here can be influenced by the
     // webhook payload.
     const from: Record<typeof receipt, string> = {
-      // Meta does not send "sent" back to us as a delivery state worth acting
-      // on, and if it did the row is already SENT: no transition.
-      SENT: "d.status = 'NEVER'",
       DELIVERED: "d.status = 'SENT'",
       READ: "d.status IN ('SENT', 'DELIVERED')",
       // Accepted, then refused by Meta (undeliverable, re-engagement window,
@@ -386,7 +407,6 @@ export class WebhooksController {
     // drained the webhook. The from-state guard still applies, so the first
     // delivery stands and a replayed receipt cannot move either time.
     const stamps: Record<typeof receipt, { set: string; bindsStamp: boolean }> = {
-      SENT: { set: '', bindsStamp: false },
       DELIVERED: { set: `, "deliveredAt" = $3::timestamptz`, bindsStamp: true },
       // A read proves delivery. When the delivered receipt never arrived, the
       // read time is the only evidence we have, and it understates the wait
@@ -470,7 +490,13 @@ export class WebhooksController {
             ...(failureText === null ? [] : [failureText]),
           );
           if (outboxUpdated === 0) return 0;
-          await this.reportToDelivery(tx, wamid, ourStatus, receiptAt);
+          // "sent" is the worker's own word for accepted, and it is already on
+          // the row. There is nothing for the delivery row to move forward to,
+          // so the receipt stops here instead of running a statement that can
+          // only fail.
+          if (ourStatus !== 'SENT') {
+            await this.reportToDelivery(tx, wamid, ourStatus, receiptAt);
+          }
           return outboxUpdated;
         },
       );

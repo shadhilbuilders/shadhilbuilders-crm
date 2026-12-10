@@ -655,6 +655,17 @@ describe.skipIf(!HAS_DB)('WhatsApp inbound webhook - T-E2b', () => {
     const delivered = async () => (await deliveryRow())?.status;
 
     try {
+      // Meta precedes "delivered" with "sent" on every message. That receipt has
+      // nothing to stamp - the worker already wrote SENT - and it used to run
+      // `d.status = 'NEVER'`, a value the enum does not have. Postgres rejected
+      // the statement (22P02), the whole receipt transaction rolled back and
+      // production logged an ERROR for every send. It must be a quiet no-op.
+      const sentReceipt = await controller.whatsappInbound(receipt('sent'));
+      expect(sentReceipt.errors).toEqual([]);
+      expect(sentReceipt.statusesUpdated).toBe(1);
+      expect(await delivered()).toBe('SENT');
+      expect((await deliveryRow())?.deliveredAt).toBeNull();
+
       await controller.whatsappInbound(receipt('delivered'));
       expect(await delivered()).toBe('DELIVERED');
       // Delivered is not read: the delivery stamp appears alone.
