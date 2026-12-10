@@ -107,13 +107,14 @@ export function canApproveBookings(role: Role | undefined): boolean {
 
 /**
  * T-BOOK-ROLES (2026-09-15): "Initiate booking" - SuperAdmin / Admin / Manager
- * / Sales Exec, plus TELECALLER from 2026-12-08 (owner: they do exec work too).
- * Mirrors the service gate in BookingsService.create() and .transition(→ TOKEN),
- * so the UI never offers an action the API answers 403 for. Approving a booking
- * stays admin/owner (`canApproveBookings`).
+ * / Sales Exec. TELECALLER was added on 2026-12-08 and removed again on
+ * 2026-12-10 (owner): a booking takes the unit off the market, and the
+ * telecaller's lane ends at the visit. Mirrors the service gate in
+ * BookingsService.create(), so the UI never offers an action the API answers
+ * 403 for. Approving a booking stays admin/owner (`canApproveBookings`).
  */
 export function canInitiateBookings(role: Role | undefined): boolean {
-  return isAdminLike(role) || role === 'MANAGER' || role === 'SALES_EXEC' || role === 'TELECALLER';
+  return isAdminLike(role) || role === 'MANAGER' || role === 'SALES_EXEC';
 }
 
 /** Audit log: admin + owner read (DESIGN.md §4). */

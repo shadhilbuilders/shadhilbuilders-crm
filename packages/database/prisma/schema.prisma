@@ -105,6 +105,16 @@ enum LeadBudgetBand {
   NOT_DECIDED
 }
 
+/// The flag a rep sets on a lead's notes (T-LEAD-NOTE-COLOR, 2026-12-10).
+/// Three colours, no semantics baked into the database: red, yellow and green
+/// are the words the rep uses out loud, and NONE means "not flagged".
+enum LeadNoteColor {
+  NONE
+  RED
+  YELLOW
+  GREEN
+}
+
 // T-LEAD-FACTS (2026-11-05): the lead fact ledger. See
 // docs/designs/lead-fact-ledger.md.
 //
@@ -1117,6 +1127,15 @@ model Lead {
   // report filters on.
   budget              LeadBudgetBand?
   source              String?
+  // T-LEAD-NOTE-COLOR (2026-12-10, owner): "red, yellow, green buttons beside
+  // notes, clicking one changes the background". A flag a rep sets at a glance -
+  // not a workflow state, which is what `state` is for, and not a tag, which
+  // would be many-to-many. One colour per lead, because the question the rep is
+  // answering is "how urgent is this lead", and that has one answer right now.
+  //
+  // NONE is the default so existing rows need no backfill and a rep can clear
+  // the flag without inventing a fourth colour.
+  noteColor           LeadNoteColor   @default(NONE)
   state               LeadState       @default(NEW)
   ownerId             String
   ownerType           LeadOwnerType

@@ -27,6 +27,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -40,6 +41,7 @@ import {
 import type { JwtPayload } from '@shadhil/auth';
 
 import { PROJECT_ACTIVE, LEAD_IN_ACTIVE_PROJECT } from '../common/soft-delete-filters';
+import { resolveLeadAudience } from '../common/lead-audience';
 import { deriveWhatsAppReachability } from './whatsapp-reachability';
 import { newestMarketingConsentRow } from '../customer-progress/site-update-consent';
 import type {
@@ -49,6 +51,7 @@ import type {
   LeadBudgetBand,
   LeadDetail,
   LeadFilterDto,
+  LeadNoteColor,
   LeadStateTransitionDto,
   ReassignLeadDto,
   SetLeadCoOwnerDto,
@@ -150,6 +153,10 @@ export interface LeadRow {
   // future budget filter. Optional for the same reason as `email`: only the LIST
   // projection carries it today.
   budget?: LeadBudgetBand | null;
+  // T-LEAD-NOTE-COLOR (2026-12-10): the flag on the notes. Optional for the same
+  // reason as `email` - the inbox list shows it as a dot, the transition and
+  // reassign paths have no use for it.
+  noteColor?: LeadNoteColor;
   status: string;
   source: string | null;
   ownerName: string | null;
@@ -230,6 +237,8 @@ export class LeadsService {
     private readonly notifications?: NotificationsService,
   ) {}
 
+  private readonly logger = new Logger(LeadsService.name);
+
   // T-TEAM-AUTHORITATIVE (2026-09-13): stateless helper, no DI needed -
   // instantiating directly avoids touching every existing test's
   // `new LeadsService(...)` constructor call.
@@ -252,6 +261,28 @@ export class LeadsService {
   private async managerTeamIds(tx: PrismaClient, actor: JwtPayload): Promise<string[]> {
     if (actor.role !== 'MANAGER') return [];
     return this.teamAccess.getManagedTeamIds(tx as never, actor.sub, actor.organizationId);
+  }
+
+  /**
+   * Everything a MANAGER's read lane needs, resolved once: the teams they lead
+   * and the user ids of those teams' ordinary members (2026-12-10).
+   *
+   * Kept in one place because three builders use it - the Prisma `where`, the
+   * raw-SQL `WHERE`, and the dashboard's own `leadWhere` - and a manager whose
+   * queue is wider in one of them reads as a broken screen in the other.
+   */
+  private async managerScope(
+    tx: PrismaClient,
+    actor: JwtPayload,
+  ): Promise<{ teamIds: string[]; memberIds: string[] }> {
+    const teamIds = await this.managerTeamIds(tx, actor);
+    const memberIds = await this.teamAccess.getTeamMemberIds(
+      tx as never,
+      teamIds,
+      actor.organizationId,
+      actor.sub,
+    );
+    return { teamIds, memberIds };
   }
 
   /**
@@ -355,18 +386,26 @@ export class LeadsService {
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       where['ownerId'] = actor.sub;
     } else if (actor.role === 'MANAGER') {
-      const teamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-      // A manager's queue is the teams they lead AND anything they own.
-      // Ownership is independent of the team column, and the team column can
-      // legitimately disagree with the owner (a lead reassigned before
-      // T-OWNER-TEAM kept the old team). The RLS select policies already admit
-      // MANAGER by ownerId/coOwnerId (`lead_select_telecaller`), so this
-      // mirrors the database instead of hiding rows the database would return.
+      const { teamIds, memberIds } = await this.managerScope(tx as unknown as PrismaClient, actor);
+      // A manager's queue is everything their team WORKS, not just what files
+      // under their team (2026-12-10, owner):
+      //   - leads held by the team (teamId in my teams),
+      //   - leads owned or co-owned by one of my team's ordinary members, whatever
+      //     team the row files under. The team column can legitimately disagree
+      //     with the owner (a lead reassigned before T-OWNER-TEAM kept the old
+      //     team, and a telecaller can create into another team), and in both
+      //     cases the work belongs to somebody I manage,
+      //   - anything I own or co-own myself.
+      // The RLS select policy (lead_select_manager) carries the same limbs, so
+      // this mirrors the database instead of hiding rows it would return.
       // `AND` (not `OR`) so the search/linkedUser predicates above survive.
       where['AND'] = [
         {
           OR: [
             ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            ...(memberIds.length > 0
+              ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
+              : []),
             { ownerId: actor.sub },
             { coOwnerId: actor.sub },
           ],
@@ -450,15 +489,27 @@ export class LeadsService {
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       conditions.push(Prisma.sql`"ownerId" = ${actor.sub}`);
     } else if (actor.role === 'MANAGER') {
-      const teamIds = await this.managerTeamIds(tx as unknown as PrismaClient, actor);
-      // Same lane as listWhere: the teams they lead PLUS what they own/co-own.
-      // Keep the two builders in step - `list()` reads THIS one, so a manager
-      // whose leads sit on another team's row would otherwise see an empty
-      // queue with a non-zero KPI, or the reverse.
+      const { teamIds, memberIds } = await this.managerScope(tx as unknown as PrismaClient, actor);
+      // Same lane as listWhere (2026-12-10): the teams they lead, the leads
+      // their team MEMBERS own or co-own whatever team the row files under, and
+      // what the manager owns themselves. Keep the two builders in step -
+      // `list()` reads THIS one, so a manager whose team member owns a lead on
+      // another team's row would otherwise see an empty queue with a non-zero
+      // KPI, or the reverse.
+      const ownerArms = [
+        Prisma.sql`"ownerId" = ${actor.sub}`,
+        Prisma.sql`"coOwnerId" = ${actor.sub}`,
+      ];
+      if (memberIds.length > 0) {
+        ownerArms.push(
+          Prisma.sql`"ownerId" IN (${Prisma.join(memberIds)})`,
+          Prisma.sql`"coOwnerId" IN (${Prisma.join(memberIds)})`,
+        );
+      }
       conditions.push(
         teamIds.length > 0
-          ? Prisma.sql`("teamId" IN (${Prisma.join(teamIds)}) OR "ownerId" = ${actor.sub} OR "coOwnerId" = ${actor.sub})`
-          : Prisma.sql`("ownerId" = ${actor.sub} OR "coOwnerId" = ${actor.sub})`,
+          ? Prisma.sql`("teamId" IN (${Prisma.join(teamIds)}) OR ${Prisma.join(ownerArms, ' OR ')})`
+          : Prisma.sql`(${Prisma.join(ownerArms, ' OR ')})`,
       );
     }
 
@@ -638,6 +689,7 @@ export class LeadsService {
           notes: true,
           email: true,
           budget: true,
+          noteColor: true,
           source: true,
           state: true,
           ownerId: true,
@@ -665,6 +717,7 @@ export class LeadsService {
         email: row.email,
         notes: row.notes,
         budget: row.budget,
+        noteColor: row.noteColor,
         source: row.source,
         status: row.state,
         ownerId: row.ownerId,
@@ -779,12 +832,20 @@ export class LeadsService {
     const created = await withRlsContext(this.client, rlsContextFrom(actor), (tx) =>
       this._createWithClient(actor, dto, tx as unknown as PrismaClient),
     );
-    // Notify the assigned owner that a new lead landed in their queue.
+    // Notify the assigned owner that a new lead landed in their queue, and
+    // their managers that their team just got work (2026-12-10). A manager
+    // asked to "monitor everything their telecaller does" cannot see a new lead
+    // appear otherwise.
     this.emitBestEffort(created.ownerId, {
       type: 'lead.created',
       title: 'New lead assigned',
       body: `${created.name} was assigned to you.`,
       leadId: created.id,
+    });
+    void this.announceToSupervisors(actor, created.id, [created.ownerId], {
+      type: 'lead.created',
+      title: `New lead for your team: ${created.name}`,
+      body: `${created.name} was assigned and is waiting for first contact.`,
     });
     // Also notify the creator (when they're not the assigned owner) so the
     // acting user sees the result of their own create. Both get a bell row.
@@ -1693,6 +1754,26 @@ export class LeadsService {
         body: `${updated.name} was assigned to you.`,
         leadId: updated.id,
       });
+      // The rep who lost it used to learn this from the lead list quietly
+      // disappearing. Say it out loud (2026-12-10).
+      if (existing.ownerId !== target.id && existing.ownerId !== actor.sub) {
+        this.emitBestEffort(existing.ownerId, {
+          type: 'lead.reassigned',
+          title: 'Lead handed to someone else',
+          body: `${updated.name} was reassigned to ${target.name}.`,
+          leadId: updated.id,
+        });
+      }
+      void this.announceToSupervisors(
+        actor,
+        updated.id,
+        [target.id, existing.ownerId, clearsCoOwner ? null : existing.coOwnerId],
+        {
+          type: 'lead.reassigned',
+          title: `Lead reassigned: ${updated.name}`,
+          body: `${updated.name} moved from ${existing.owner?.name ?? 'nobody'} to ${target.name}.`,
+        },
+      );
 
       return {
         id: updated.id,
@@ -1871,7 +1952,10 @@ export class LeadsService {
    * always runs.
    */
   async update(actor: JwtPayload, leadId: string, dto: UpdateLeadDto): Promise<LeadRow> {
-    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+    // T-LEAD-AUDIENCE (2026-12-10): the write and the announcement are split so
+    // the notification fires AFTER the transaction commits. A bell row for an
+    // edit that rolled back is a worse lie than a missing one.
+    const result = await withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const existing = await tx.lead.findUnique({
         where: { id: leadId },
         select: {
@@ -1884,6 +1968,7 @@ export class LeadsService {
           phone: true,
           notes: true,
           budget: true,
+          noteColor: true,
           state: true,
           source: true,
           updatedAt: true,
@@ -1947,6 +2032,10 @@ export class LeadsService {
           // T-LEAD-BUDGET (2026-11-27): same convention - `null` clears a band
           // that turned out to be wrong, `undefined` leaves it.
           ...(dto.budget !== undefined ? { budget: dto.budget } : {}),
+          // T-LEAD-NOTE-COLOR (2026-12-10): a colour button sends only this
+          // field, and the edit dialog never sends it - `undefined` leaves the
+          // flag alone, so saving text does not wipe it.
+          ...(dto.noteColor !== undefined ? { noteColor: dto.noteColor } : {}),
         },
         select: {
           id: true,
@@ -1954,6 +2043,7 @@ export class LeadsService {
           phone: true,
           notes: true,
           budget: true,
+          noteColor: true,
           state: true,
           source: true,
           ownerId: true,
@@ -1977,6 +2067,7 @@ export class LeadsService {
             phone: existing.phone,
             notes: existing.notes,
             budget: existing.budget,
+            noteColor: existing.noteColor,
           },
           after: {
             name: updated.name,
@@ -1986,28 +2077,99 @@ export class LeadsService {
             // so the audit row keeps both sides of it (T-NOTES).
             notes: updated.notes,
             budget: updated.budget,
+            noteColor: updated.noteColor,
           },
           reason: `lead.update by ${actor.email} (${actor.role})`,
         },
       });
 
+      // What actually moved, in the operator's words. The diff is computed from
+      // the row we read and the row we wrote, so a save with no changes sends
+      // nothing and a colour tap reports one field, not six.
+      const changed: string[] = [];
+      if (existing.name !== updated.name) changed.push('name');
+      if (dto.email !== undefined && existing.email !== dto.email) changed.push('email');
+      if (existing.phone !== updated.phone) changed.push('phone');
+      if (existing.notes !== updated.notes) changed.push('notes');
+      if (existing.budget !== updated.budget) changed.push('budget');
+      if (existing.noteColor !== updated.noteColor) changed.push('note colour');
+
       return {
-        id: updated.id,
-        name: updated.name,
-        phone: updated.phone,
-        notes: updated.notes,
-        budget: updated.budget,
-        status: updated.state,
-        source: updated.source,
-        ownerId: updated.ownerId,
-        ownerName: updated.owner?.name ?? null,
-        projectId: updated.project?.id ?? null,
-        projectName: updated.project?.name ?? null,
-        projectSlug: updated.project?.slug ?? null,
-        createdAt: updated.createdAt.toISOString(),
-        updatedAt: updated.updatedAt.toISOString(),
+        row: {
+          id: updated.id,
+          name: updated.name,
+          phone: updated.phone,
+          notes: updated.notes,
+          budget: updated.budget,
+          noteColor: updated.noteColor,
+          status: updated.state,
+          source: updated.source,
+          ownerId: updated.ownerId,
+          ownerName: updated.owner?.name ?? null,
+          projectId: updated.project?.id ?? null,
+          projectName: updated.project?.name ?? null,
+          projectSlug: updated.project?.slug ?? null,
+          createdAt: updated.createdAt.toISOString(),
+          updatedAt: updated.updatedAt.toISOString(),
+        },
+        audience: {
+          id: updated.id,
+          name: updated.name,
+          ownerId: updated.ownerId,
+          coOwnerId: existing.coOwnerId,
+        },
+        changed,
       };
     });
+
+    if (result.changed.length > 0) {
+      await this.announceLeadEdit(actor, result.audience, result.changed);
+    }
+    return result.row;
+  }
+
+  /**
+   * Tell the people around a lead that somebody edited it (2026-12-10).
+   *
+   * The holders (owner, co-owner) get the change in the second person, because
+   * they are being told about their own lead. A manager gets it in the third,
+   * because they are watching somebody else's work - which is the exact
+   * behaviour the owner asked for: "manager should monitor everything their
+   * telecaller/sales_exec does".
+   */
+  private async announceLeadEdit(
+    actor: JwtPayload,
+    lead: { id: string; name: string; ownerId: string; coOwnerId: string | null },
+    changed: readonly string[],
+  ): Promise<void> {
+    if (this.notifications === undefined) return;
+    const what = changed.join(', ');
+    const holders = new Set<string>([lead.ownerId, lead.coOwnerId ?? '']);
+    holders.delete(actor.sub);
+
+    // leadAudience never throws (it answers [] instead), so the holders keep
+    // their notice even when the audience cannot be resolved.
+    const audience = await this.leadAudience(actor, lead.id);
+
+    for (const recipient of audience) {
+      // Holders get their own wording below, and the actor never gets told about
+      // their own click - both would be a second bell row for one action.
+      if (holders.has(recipient) || recipient === actor.sub) continue;
+      await this.emitNow(recipient, {
+        type: 'lead.updated',
+        title: `Lead updated: ${lead.name}`,
+        body: `${actor.email} changed ${what}.`,
+        leadId: lead.id,
+      });
+    }
+    for (const holder of holders) {
+      await this.emitNow(holder, {
+        type: 'lead.updated',
+        title: 'Your lead was updated',
+        body: `${lead.name}: ${actor.email} changed ${what}.`,
+        leadId: lead.id,
+      });
+    }
   }
 
   /**
@@ -2078,6 +2240,9 @@ export class LeadsService {
       select: {
         id: true,
         ownerId: true,
+        // T-LEAD-AUDIENCE (2026-12-10): the co-owner is a recipient of the
+        // status-change notice, so the transition needs the id in hand.
+        coOwnerId: true,
         teamId: true,
         state: true,
         name: true,
@@ -2211,17 +2376,36 @@ export class LeadsService {
       await syncVisitsToLeadState(tx as unknown as PrismaClient, actor, updated.id, updated.state);
     }
 
-    // Notify the lead's owner that its state changed (e.g. a visit was
-    // booked, a deal moved to negotiation). Skip when the actor IS the
-    // owner (they already know - they made the change).
+    // Notify the people around the lead that its state changed (e.g. a visit was
+    // booked, a deal moved to negotiation).
+    //
+    // 2026-12-10: this used to notify the owner only, and only when the actor
+    // was somebody else - so a telecaller moving their OWN lead told nobody,
+    // which is the one case a manager most wants to see. Now the holders
+    // (owner and co-owner) are told unless they made the change, and the
+    // managers are told regardless, because watching their team is their job.
+    const movedTo = leadStateLabel(updated.state);
     if (existing.ownerId !== actor.sub) {
       this.emitBestEffort(existing.ownerId, {
         type: 'lead.transition',
         title: 'Lead status changed',
-        body: `${updated.name} moved to ${updated.state}.`,
+        body: `${updated.name} moved to ${movedTo}.`,
         leadId: updated.id,
       });
     }
+    if (existing.coOwnerId !== null && existing.coOwnerId !== actor.sub) {
+      this.emitBestEffort(existing.coOwnerId, {
+        type: 'lead.transition',
+        title: 'Lead status changed',
+        body: `${updated.name} moved to ${movedTo}.`,
+        leadId: updated.id,
+      });
+    }
+    void this.announceToSupervisors(actor, updated.id, [existing.ownerId, existing.coOwnerId], {
+      type: 'lead.transition',
+      title: `Lead moved: ${updated.name}`,
+      body: `${updated.name} moved to ${movedTo}.`,
+    });
 
     return {
       id: updated.id,
@@ -2804,6 +2988,75 @@ export class LeadsService {
   }
 
   /**
+   * Everyone who should hear about a change to this lead (2026-12-10): the
+   * owner, the co-owner, the manager of the team the lead sits in, and the
+   * managers of the teams the owner belongs to.
+   *
+   * Resolved in SQL rather than with four Prisma reads because a telecaller
+   * cannot read other users' `TeamMember` rows under RLS: from inside their
+   * transaction the "managers of the owner's teams" query returns zero rows and
+   * the manager is silently dropped. `lead_notification_audience` is SECURITY
+   * DEFINER and scoped to `app.user_org_id`, so it answers for any lead in the
+   * caller's org and for nothing outside it.
+   *
+   * Never throws: an audience lookup that fails costs a notification, not a
+   * lead write. Returns [] instead.
+   */
+  private async leadAudience(actor: JwtPayload, leadId: string): Promise<string[]> {
+    return resolveLeadAudience(this.client, rlsContextFrom(actor), leadId);
+  }
+
+  /**
+   * The manager half of a lead event (2026-12-10).
+   *
+   * `holders` are the people who already got a holder-specific message (owner,
+   * co-owner, new assignee); `except` is the acting user. Both are subtracted
+   * from the audience, so nobody gets the same event twice and a manager is
+   * never told about their own action - the owner's call: "yes to every change
+   * by their team members, no to a manager being notified of their own actions".
+   *
+   * Fire-and-forget by design: called with `void` from write paths that must not
+   * wait on the notification subsystem.
+   */
+  private async announceToSupervisors(
+    actor: JwtPayload,
+    leadId: string,
+    holders: ReadonlyArray<string | null | undefined>,
+    payload: { type: string; title: string; body: string },
+  ): Promise<void> {
+    if (this.notifications === undefined) return;
+    const skip = new Set<string>(
+      [...holders, actor.sub].filter((id): id is string => typeof id === 'string' && id.length > 0),
+    );
+    const audience = await this.leadAudience(actor, leadId);
+    for (const recipient of audience) {
+      if (skip.has(recipient)) continue;
+      this.emitBestEffort(recipient, { ...payload, leadId });
+    }
+  }
+
+  /**
+   * Awaitable emit for paths that want the bell row to exist by the time the
+   * call returns (the edit fan-out, 2026-12-10). Still never throws: a failed
+   * notification must not fail the lead write it describes.
+   */
+  private async emitNow(
+    recipientSub: string,
+    payload: { type: string; title: string; body: string; leadId?: string },
+  ): Promise<void> {
+    if (this.notifications === undefined) return;
+    try {
+      await this.notifications.emit(recipientSub, payload);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `lead notification "${payload.type}" to ${recipientSub} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
    * Best-effort notification emit (rule 7j). Never throws to the caller:
    * a notification failure must not break the lead write path. No-ops when
    * the notifications dep is absent (test harness) or emit throws.
@@ -2814,9 +3067,23 @@ export class LeadsService {
   ): void {
     if (this.notifications === undefined) return;
     try {
-      void this.notifications.emit(recipientSub, payload).catch(() => undefined);
-    } catch {
-      // swallow - best-effort
+      void this.notifications
+        .emit(recipientSub, payload)
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `lead notification "${payload.type}" to ${recipientSub} failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          ),
+        );
+    } catch (error: unknown) {
+      // Best-effort by design (rule 7j), but never silent: a swallowed failure
+      // is how "the manager was never notified" survives for months.
+      this.logger.warn(
+        `lead notification "${payload.type}" to ${recipientSub} threw: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 }

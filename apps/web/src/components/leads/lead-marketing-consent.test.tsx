@@ -35,6 +35,7 @@ function lead(overrides: Partial<LeadDetail> = {}): LeadDetail {
     email: 'ramesh@example.com',
     notes: null,
     budget: null,
+    noteColor: 'NONE',
     source: 'WEBSITE',
     status: 'NEW',
     ownerId: 'user-1',

@@ -132,6 +132,8 @@ export class PublicLeadsService {
         source: normalizeLeadSource(dto.source),
         projectId,
         notes: notes || undefined,
+        // 2026-12-10: the ad form's budget answer, carried as its own column.
+        budget: dto.budget ?? undefined,
         // Validated owner override threaded into the DTO. The lead service
         // bypasses the engine only when this is present (internal field).
         assignedOwnerId: forcedOwnerId ?? undefined,

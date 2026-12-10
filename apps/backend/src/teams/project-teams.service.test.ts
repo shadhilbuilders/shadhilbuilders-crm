@@ -48,7 +48,7 @@ const telecallerActor = actor({ sub: 'tc-1', role: 'TELECALLER' });
 
 type TxMock = {
   project: { findUnique: ReturnType<typeof vi.fn> };
-  team: { findUnique: ReturnType<typeof vi.fn> };
+  team: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
   projectTeam: {
     findMany: ReturnType<typeof vi.fn>;
     findUnique: ReturnType<typeof vi.fn>;
@@ -75,6 +75,15 @@ function makeTx(
         organizationId: string;
       } | null
     >;
+    /** Teams `findMany` may return (the access predicate's source of truth). */
+    teamRows: Array<{
+      id: string;
+      managerId: string | null;
+      deletedAt: Date | null;
+      organizationId: string;
+    }>;
+    /** Team ids the actor holds an ordinary TeamMember seat on. */
+    memberTeamIds: string[];
     projectTeamLinks: Array<{
       teamId: string;
       team: { name: string; manager: { id: string; name: string } | null };
@@ -99,6 +108,15 @@ function makeTx(
       ),
     },
     team: {
+      // TeamAccessService.getManagedTeamIds (managerId filter) and
+      // getAccessibleTeamIds' admin arm (no filter) both come through here.
+      findMany: vi.fn(async (args?: { where?: { managerId?: string } }) => {
+        const rows = overrides.teamRows ?? [];
+        const managerId = args?.where?.managerId;
+        return rows
+          .filter((row) => managerId === undefined || row.managerId === managerId)
+          .map((row) => ({ id: row.id }));
+      }),
       findUnique: vi.fn(async (args: { where: { id: string }; select?: unknown }) => {
         const t = teams[args.where.id];
         if (t === undefined) return null;
@@ -123,7 +141,14 @@ function makeTx(
       delete: vi.fn(async () => ({})),
     },
     teamMember: {
-      findMany: vi.fn(async () => overrides.teamMembers ?? []),
+      // Two shapes share this table: the access predicate asks for `teamId`
+      // only (where: { userId }), the roster asks for users (where: { teamId }).
+      findMany: vi.fn(async (args?: { select?: { teamId?: boolean } }) => {
+        if (args?.select?.teamId === true) {
+          return (overrides.memberTeamIds ?? []).map((teamId) => ({ teamId }));
+        }
+        return overrides.teamMembers ?? [];
+      }),
     },
     projectStaffRole: {
       findMany: vi.fn(async () => overrides.photoLeads ?? []),
@@ -243,10 +268,12 @@ describe('ProjectTeamsService.list', () => {
           id: 'team-a',
           name: 'Metro Sales',
           deletedAt: null,
-          managerId: null,
+          managerId: 'mgr-1',
           organizationId: ORG,
         },
       },
+      // The manager leads this team, so it is on their page at all (T-STAFF-SCOPE).
+      teamRows: [{ id: 'team-a', managerId: 'mgr-1', deletedAt: null, organizationId: ORG }],
       leadCount: 0,
     });
     const svc = new ProjectTeamsService({ $client: {} } as never);
@@ -273,6 +300,91 @@ describe('ProjectTeamsService.list', () => {
     const result = await svc.list(adminActor, 'proj-1');
     expect(result.teams[0]!.leadCount).toBe(3);
     expect(result.teams[0]!.canUnlink).toBe(false);
+  });
+});
+
+// T-STAFF-SCOPE (2026-12-10, owner): "only shows their team team members for
+// telecaller/sales_exec/manager, but show all teams and their team members for
+// admin and owner". The roster used to be org-wide for anyone who could open the
+// page.
+describe('ProjectTeamsService.list - who sees which teams', () => {
+  const twoTeams = {
+    projects: { 'proj-1': { id: 'proj-1', deletedAt: null, organizationId: ORG } },
+    projectTeamLinks: [
+      { teamId: 'team-a', team: { name: 'Alpha', manager: { id: 'mgr-1', name: 'Meera' } } },
+      { teamId: 'team-b', team: { name: 'Bravo', manager: { id: 'mgr-2', name: 'Ravi' } } },
+    ],
+    teams: {
+      'team-a': {
+        id: 'team-a',
+        name: 'Alpha',
+        deletedAt: null,
+        managerId: 'mgr-1',
+        organizationId: ORG,
+      },
+      'team-b': {
+        id: 'team-b',
+        name: 'Bravo',
+        deletedAt: null,
+        managerId: 'mgr-2',
+        organizationId: ORG,
+      },
+    },
+    teamRows: [
+      { id: 'team-a', managerId: 'mgr-1', deletedAt: null, organizationId: ORG },
+      { id: 'team-b', managerId: 'mgr-2', deletedAt: null, organizationId: ORG },
+    ],
+    teamMembers: [
+      {
+        userId: 'tc-1',
+        assignedAt: new Date('2026-01-01T00:00:00Z'),
+        user: { name: 'Priya', email: 'priya@x.in', role: 'TELECALLER' },
+      },
+    ],
+    managers: { 'mgr-1': { id: 'mgr-1', name: 'Meera' }, 'mgr-2': { id: 'mgr-2', name: 'Ravi' } },
+    leadCount: 0,
+  };
+
+  it('shows every linked team to an admin', async () => {
+    makeTx(twoTeams);
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(adminActor, 'proj-1');
+    expect(result.teams.map((t) => t.teamId)).toEqual(['team-a', 'team-b']);
+  });
+
+  it('shows every linked team to the owner', async () => {
+    makeTx(twoTeams);
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(ownerActor, 'proj-1');
+    expect(result.teams.map((t) => t.teamId)).toEqual(['team-a', 'team-b']);
+  });
+
+  it('shows a telecaller only the team they belong to', async () => {
+    makeTx({ ...twoTeams, memberTeamIds: ['team-b'] });
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(telecallerActor, 'proj-1');
+    expect(result.teams.map((t) => t.teamId)).toEqual(['team-b']);
+  });
+
+  it('shows a sales exec only the team they belong to', async () => {
+    makeTx({ ...twoTeams, memberTeamIds: ['team-a'] });
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(actor({ sub: 'se-1', role: 'SALES_EXEC' }), 'proj-1');
+    expect(result.teams.map((t) => t.teamId)).toEqual(['team-a']);
+  });
+
+  it('shows a manager the teams they lead and not the other one', async () => {
+    makeTx(twoTeams);
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(managerActor, 'proj-1');
+    expect(result.teams.map((t) => t.teamId)).toEqual(['team-a']);
+  });
+
+  it('shows a rep on no team an empty page rather than the whole org', async () => {
+    makeTx({ ...twoTeams, memberTeamIds: [] });
+    const svc = new ProjectTeamsService({ $client: {} } as never);
+    const result = await svc.list(telecallerActor, 'proj-1');
+    expect(result.teams).toEqual([]);
   });
 });
 

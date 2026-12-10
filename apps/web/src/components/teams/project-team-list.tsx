@@ -127,7 +127,7 @@ export function ProjectTeamList({
             </TypographyP>
           ) : (
             <TypographyP className="text-muted-foreground mt-1 text-sm">
-              Ask an admin to link a team to this project.
+              None of your teams is linked to this project yet. Ask an admin to link it.
             </TypographyP>
           )}
         </div>

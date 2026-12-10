@@ -64,14 +64,27 @@ const salesExec: Actor = {
 // TeamAccessService.getManagedTeamIds(), which calls tx.team.findMany
 // (not findFirst) - a manager may lead multiple teams. `managedTeams`
 // is the full array of teams Team.managerId returns for this actor.
-function makeService(managedTeams: Array<{ id: string }> = []): {
+function makeService(
+  managedTeams: Array<{ id: string }> = [],
+  members: Array<{ userId: string }> = [],
+): {
   service: LeadsService;
-  tx: { team: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> } };
+  tx: {
+    team: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
+    teamMember: { findMany: ReturnType<typeof vi.fn> };
+    lead: { findMany: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> };
+    $queryRaw: ReturnType<typeof vi.fn>;
+  };
 } {
   const teamFindFirst = vi.fn().mockResolvedValue(managedTeams[0] ?? null);
   const teamFindMany = vi.fn().mockResolvedValue(managedTeams);
+  const teamMemberFindMany = vi.fn().mockResolvedValue(members);
   const fakeClient = {
     team: { findFirst: teamFindFirst, findMany: teamFindMany },
+    // 2026-12-10: managerScope() also resolves the USER ids of those teams'
+    // ordinary members, so the manager lane can follow the people rather than
+    // the lead's team column.
+    teamMember: { findMany: teamMemberFindMany },
     // listWhere calls tx.team.findMany (via TeamAccessService) only.
     // list() also calls tx.lead.findMany / tx.lead.count - we don't
     // exercise list() here.
@@ -79,10 +92,19 @@ function makeService(managedTeams: Array<{ id: string }> = []): {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
     },
+    $queryRaw: vi.fn().mockResolvedValue([]),
   } as never;
   const prismaService = { $client: fakeClient } as never;
   const service = new LeadsService(prismaService);
-  return { service, tx: { team: { findFirst: teamFindFirst, findMany: teamFindMany } } };
+  return {
+    service,
+    tx: {
+      team: { findFirst: teamFindFirst, findMany: teamFindMany },
+      teamMember: { findMany: teamMemberFindMany },
+      lead: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    },
+  };
 }
 
 beforeEach(() => {
@@ -155,7 +177,7 @@ describe('listWhere - TELECALLER/SALES_EXEC scoped to own leads', () => {
 
 describe('listWhere - MANAGER scoped to own team(s) PLUS what they own', () => {
   it('MANAGER with one team: team lane is { in: [their team.id] } inside an AND group', async () => {
-    const { service, tx } = makeService([{ id: 'team-xyz' }]);
+    const { service, tx } = makeService([{ id: 'team-xyz' }], [{ userId: 'tc-9' }]);
     const where = await (
       service as unknown as {
         listWhere: (
@@ -165,13 +187,15 @@ describe('listWhere - MANAGER scoped to own team(s) PLUS what they own', () => {
         ) => Promise<Record<string, unknown>>;
       }
     ).listWhere(tx, manager, { limit: 50, offset: 0 });
-    // T-OWNER-TEAM (2026-12-04): a manager's lane is the teams they lead OR
-    // anything they own/co-own - the team column can legitimately disagree with
-    // the owner, and a lead owned by them must never be invisible to them.
+    // 2026-12-10: the manager lane follows the PEOPLE. Four limbs: the teams
+    // they lead, leads owned/co-owned by an ordinary member of those teams
+    // (whatever team the row files under), and what the manager owns.
     expect(where['AND']).toEqual([
       {
         OR: [
           { teamId: { in: ['team-xyz'] } },
+          { ownerId: { in: ['tc-9'] } },
+          { coOwnerId: { in: ['tc-9'] } },
           { ownerId: manager.sub },
           { coOwnerId: manager.sub },
         ],
@@ -189,7 +213,7 @@ describe('listWhere - MANAGER scoped to own team(s) PLUS what they own', () => {
   });
 
   it('MANAGER leading multiple teams: every managed team is in the OR group', async () => {
-    const { service, tx } = makeService([{ id: 'team-a' }, { id: 'team-b' }]);
+    const { service, tx } = makeService([{ id: 'team-a' }, { id: 'team-b' }], [{ userId: 'tc-9' }]);
     const where = await (
       service as unknown as {
         listWhere: (
@@ -203,9 +227,29 @@ describe('listWhere - MANAGER scoped to own team(s) PLUS what they own', () => {
       {
         OR: [
           { teamId: { in: ['team-a', 'team-b'] } },
+          { ownerId: { in: ['tc-9'] } },
+          { coOwnerId: { in: ['tc-9'] } },
           { ownerId: manager.sub },
           { coOwnerId: manager.sub },
         ],
+      },
+    ]);
+  });
+
+  it('MANAGER with a team but no members: only the team and own limbs', async () => {
+    const { service, tx } = makeService([{ id: 'team-a' }], []);
+    const where = await (
+      service as unknown as {
+        listWhere: (
+          tx: unknown,
+          actor: typeof manager,
+          dto: Record<string, unknown>,
+        ) => Promise<Record<string, unknown>>;
+      }
+    ).listWhere(tx, manager, { limit: 50, offset: 0 });
+    expect(where['AND']).toEqual([
+      {
+        OR: [{ teamId: { in: ['team-a'] } }, { ownerId: manager.sub }, { coOwnerId: manager.sub }],
       },
     ]);
   });

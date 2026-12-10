@@ -216,6 +216,49 @@ describe.skipIf(!HAS_DB)('LeadsService.findOne', () => {
     expect(typeof result.updatedAt).toBe('string');
   });
 
+  it('carries the note colour flag, and lead.update sets it without touching the note text', async () => {
+    // T-LEAD-NOTE-COLOR (2026-12-10): the three buttons beside the notes.
+    const leads = makeLeadsService();
+    const admin = actorFor({ sub: ADMIN_ID, role: 'ADMIN' });
+
+    await adminSeed(async (db) => {
+      await db.lead.update({
+        where: { id: LEAD_ID },
+        data: { notes: 'Wants the corner unit', noteColor: 'NONE' },
+      });
+    });
+
+    const updated = await leads.update(admin, LEAD_ID, { id: LEAD_ID, noteColor: 'RED' });
+    expect(updated.noteColor).toBe('RED');
+    // A flag click sends only the colour; the note text must survive it.
+    expect(updated.notes).toBe('Wants the corner unit');
+
+    const detail = await leads.findOne(admin, LEAD_ID);
+    expect(detail.noteColor).toBe('RED');
+    expect(detail.notes).toBe('Wants the corner unit');
+
+    // Clearing is a colour of its own, not a null.
+    const cleared = await leads.update(admin, LEAD_ID, { id: LEAD_ID, noteColor: 'NONE' });
+    expect(cleared.noteColor).toBe('NONE');
+  });
+
+  it('leaves the flag alone when the edit dialog saves only text', async () => {
+    const leads = makeLeadsService();
+    const admin = actorFor({ sub: ADMIN_ID, role: 'ADMIN' });
+
+    await adminSeed(async (db) => {
+      await db.lead.update({
+        where: { id: LEAD_ID },
+        data: { notes: 'Old note', noteColor: 'GREEN' },
+      });
+    });
+
+    const updated = await leads.update(admin, LEAD_ID, { id: LEAD_ID, notes: 'New note' });
+    expect(updated.notes).toBe('New note');
+    // The dialog has no colour control, so its save must not reset one.
+    expect(updated.noteColor).toBe('GREEN');
+  });
+
   it('404s for a missing lead', async () => {
     const leads = makeLeadsService();
     await expect(

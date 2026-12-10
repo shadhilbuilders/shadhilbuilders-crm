@@ -50,6 +50,7 @@ import type {
 
 import { PrismaService } from '../prisma/prisma.module';
 import { NotificationsService } from '../notifications/notifications.service';
+import { resolveLeadAudience } from '../common/lead-audience';
 import { TeamAccessService } from '../teams/team-access.service';
 import { isAdminClass } from '../users/roles';
 // T-VISIT-CLOSE (2026-09-28): a settled booking leaves no open visits behind.
@@ -365,21 +366,16 @@ export class BookingsService {
    * Lead's team/owner.
    */
   async create(actor: JwtPayload, dto: CreateBookingDto): Promise<BookingRow> {
-    // T-BOOK-ROLES (2026-09-15, widened 2026-12-08): creating a booking IS
-    // initiating one (it lands in HOLD), so it carries the same role gate as
-    // HOLD -> TOKEN. DESIGN.md used to exclude TELECALLER here; the owner
-    // overruled that on 2026-12-08 - "make sure telecaller can do both
-    // telecaller and sales_exec work" - because in a one-team project the
-    // telecaller is the person who carries the deal to a booking. Approving
-    // stays ADMIN/OWNER.
-    if (
-      actor.role !== 'MANAGER' &&
-      actor.role !== 'SALES_EXEC' &&
-      actor.role !== 'TELECALLER' &&
-      !isAdminClass(actor.role)
-    ) {
+    // T-BOOK-ROLES (2026-09-15; TELECALLER removed again 2026-12-10, owner).
+    // Booking a villa commits real inventory - it lands in HOLD and takes the
+    // unit off the market - so it stays with the roles that carry the deal to
+    // that point: MANAGER, SALES_EXEC and admin/owner. The telecaller works the
+    // first-touch conversation (NEW through VISIT_*), and 2026-12-08's widening
+    // to include them is reversed here on the owner's call. Approving stays
+    // ADMIN/OWNER.
+    if (actor.role !== 'MANAGER' && actor.role !== 'SALES_EXEC' && !isAdminClass(actor.role)) {
       throw new ForbiddenException(
-        `Only MANAGER/SALES_EXEC/TELECALLER/ADMIN/OWNER can create a booking (actor is ${actor.role})`,
+        `Only MANAGER/SALES_EXEC/ADMIN/OWNER can create a booking (actor is ${actor.role})`,
       );
     }
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
@@ -557,6 +553,26 @@ export class BookingsService {
         leadId: created.leadId,
         bookingId: created.id,
       });
+      // T-LEAD-AUDIENCE (2026-12-10): a unit leaving the market is exactly the
+      // kind of thing a manager must not discover by accident. The lead's other
+      // people (co-owner, team manager) hear it too.
+      void (async () => {
+        const audience = await resolveLeadAudience(
+          this.client,
+          rlsContextFrom(actor),
+          created.leadId,
+        );
+        for (const recipient of audience) {
+          if (recipient === created.userId || recipient === actor.sub) continue;
+          this.emitBestEffort(recipient, {
+            type: 'booking.created',
+            title: `Booking started: ${created.lead.name}`,
+            body: `A unit is on hold for ${created.lead.name} and needs approval.`,
+            leadId: created.leadId,
+            bookingId: created.id,
+          });
+        }
+      })();
 
       return {
         id: created.id,
@@ -826,6 +842,25 @@ export class BookingsService {
           bookingId: updated.id,
         });
       }
+      // T-LEAD-AUDIENCE (2026-12-10): the lead's co-owner and team manager hear
+      // the approval too, not just whoever raised the booking.
+      void (async () => {
+        const audience = await resolveLeadAudience(
+          this.client,
+          rlsContextFrom(actor),
+          updated.leadId,
+        );
+        for (const recipient of audience) {
+          if (recipient === updated.userId || recipient === actor.sub) continue;
+          this.emitBestEffort(recipient, {
+            type: 'booking.transition',
+            title: `Booking ${updated.status.toLowerCase()}: ${updated.lead.name}`,
+            body: `Booking for ${updated.lead.name} moved to ${updated.status}.`,
+            leadId: updated.leadId,
+            bookingId: updated.id,
+          });
+        }
+      })();
 
       return {
         id: updated.id,

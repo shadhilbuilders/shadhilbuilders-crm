@@ -466,6 +466,11 @@ function isNavItemVisible(item: Pick<NavItem, 'href' | 'group'>, role: Role | un
     if (siteOnly) return item.href === '/notifications';
     if (item.href === '/inventory') return false;
   }
+  // STAFF (2026-12-10, owner): every staff role keeps this item, manager
+  // included. The page used to refuse a manager outright; the owner's rule now
+  // is that everybody sees the staff page and the SERVER limits what is on it -
+  // admin/owner get every team linked to the project, a manager gets the teams
+  // they lead, a rep gets their own team. See ProjectTeamsService.list.
   // T-WA-INBOX: the chat system is manager-and-above. This must come BEFORE
   // the catch-all `group === 'work' => true` at the end of this function,
   // which would otherwise show it to every authenticated role.

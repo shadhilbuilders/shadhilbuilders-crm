@@ -110,6 +110,24 @@ export class DashboardService {
   }
 
   /**
+   * The manager's read lane, resolved once: their teams and the user ids of
+   * those teams' ordinary members (2026-12-10).
+   */
+  private async managerScope(
+    tx: PrismaClient,
+    actor: JwtPayload,
+  ): Promise<{ teamIds: string[]; memberIds: string[] }> {
+    const teamIds = await this.managerTeamIds(tx, actor);
+    const memberIds = await this.teamAccess.getTeamMemberIds(
+      tx as never,
+      teamIds,
+      actor.organizationId,
+      actor.sub,
+    );
+    return { teamIds, memberIds };
+  }
+
+  /**
    * Build the role-scoped `where` for leads. Mirrors leads.service.listWhere:
    * staff narrowed to own/team, admin/owner unrestricted (RLS is the wall).
    */
@@ -127,14 +145,18 @@ export class DashboardService {
     if (actor.role === 'TELECALLER' || actor.role === 'SALES_EXEC') {
       where['ownerId'] = actor.sub;
     } else if (actor.role === 'MANAGER') {
-      // Mirrors leads.service.listWhere: the teams they lead PLUS what they
-      // own/co-own. A count that disagrees with the list under it reads as a
-      // broken counter, so the two must move together (T-OWNER-TEAM).
-      const teamIds = await this.managerTeamIds(tx, actor);
+      const { teamIds, memberIds } = await this.managerScope(tx, actor);
+      // Mirrors leads.service: the teams they lead, the leads their team
+      // MEMBERS own or co-own whatever team the row files under, and what they
+      // own themselves. A count that disagrees with the list under it reads as a
+      // broken counter, so the two must move together (T-OWNER-TEAM, 2026-12-10).
       where['AND'] = [
         {
           OR: [
             ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            ...(memberIds.length > 0
+              ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
+              : []),
             { ownerId: actor.sub },
             { coOwnerId: actor.sub },
           ],

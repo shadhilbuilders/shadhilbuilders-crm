@@ -19,22 +19,11 @@ import { cookies } from 'next/headers';
 import { type NextRequest } from 'next/server';
 
 import { readSessionCookie } from '@/lib/session-cookie';
+import { isAllowedSseOrigin } from '@/lib/sse-origin';
 
 export const dynamic = 'force-dynamic';
 
 const SSE_BACKEND_URL = process.env.SSE_BACKEND_URL ?? 'http://localhost:8090';
-
-// T-PERF-2 #2: Origin allowlist. Defends against a foreign origin driving
-// the BFF into opening proxy connections. Default is the two dev origins
-// (web on :3000, Expo on :8081). In prod, set ALLOWED_SSE_ORIGINS to a
-// comma-separated list like
-// 'https://crm.shadhilbuilders.in,https://admin.crm.shadhilbuilders.in'.
-const ALLOWED_SSE_ORIGINS = (
-  process.env.ALLOWED_SSE_ORIGINS ?? 'http://localhost:3000,http://localhost:8081'
-)
-  .split(',')
-  .map((s) => s.trim())
-  .filter((s) => s.length > 0);
 
 /** Allow only known SSE paths - defends against an open-proxy abuse
  *  if the path is later broadened. */
@@ -51,18 +40,6 @@ function isAllowedPath(path: string): boolean {
   return false;
 }
 
-/** Reject the request if the Origin header is present and not in the
- *  allowlist. Absent Origin is allowed (curl, server-to-server).
- *  Returns null on pass, a Response on fail. */
-function checkOrigin(origin: string | null): Response | null {
-  if (origin === null) return null;
-  if (ALLOWED_SSE_ORIGINS.includes(origin)) return null;
-  return new Response(JSON.stringify({ message: 'Origin not allowed' }), {
-    status: 403,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
 export async function GET(
   request: NextRequest,
   ctx: { params: Promise<{ path: string[] }> },
@@ -76,11 +53,16 @@ export async function GET(
     });
   }
 
-  // T-PERF-2 #2: Origin allowlist check (BEFORE session check, so
-  // unauthenticated probes from foreign origins get 403 not 401 -
-  // we don't want to reveal whether a session exists at this origin).
-  const originRejection = checkOrigin(request.headers.get('origin'));
-  if (originRejection !== null) return originRejection;
+  // T-PERF-2 #2 + T-SSE-ORIGIN (2026-12-10): the origin gate runs BEFORE the
+  // session check, so an unauthenticated probe from a foreign origin gets 403
+  // and cannot learn whether a session exists here. The rules themselves live in
+  // lib/sse-origin.ts (testable, and a route file may not export helpers).
+  if (!isAllowedSseOrigin(request.headers)) {
+    return new Response(JSON.stringify({ message: 'Origin not allowed' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
   // Session check: the SSE service authenticates the ticket, not the
   // session, but the BFF still needs the user to be signed in (the

@@ -14,6 +14,10 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   'progress.unassigned': 'Villa reassigned',
   'lead.created': 'New lead',
   'lead.transition': 'Lead update',
+  // T-LEAD-AUDIENCE (2026-12-10): somebody edited the lead - notes, budget,
+  // phone. Separate from 'lead.transition' so the inbox can show a status move
+  // and a text edit as the different things they are.
+  'lead.updated': 'Lead edited',
   'lead.reassigned': 'Lead handed over',
   'booking.created': 'Booking started',
   'booking.transition': 'Booking update',

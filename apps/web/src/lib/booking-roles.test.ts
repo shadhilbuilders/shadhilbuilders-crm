@@ -20,10 +20,16 @@ import { canApproveBookings, canInitiateBookings } from '@/lib/session';
 const ALL_ROLES = ['OWNER', 'ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC'] as const;
 
 describe('canInitiateBookings (DESIGN.md §4 "Initiate booking")', () => {
-  it('allows SuperAdmin/Admin/Manager/SalesExec/Telecaller', () => {
-    for (const role of ['OWNER', 'ADMIN', 'MANAGER', 'SALES_EXEC', 'TELECALLER'] as const) {
+  it('allows SuperAdmin/Admin/Manager/SalesExec', () => {
+    for (const role of ['OWNER', 'ADMIN', 'MANAGER', 'SALES_EXEC'] as const) {
       expect(canInitiateBookings(role)).toBe(true);
     }
+  });
+
+  it('refuses TELECALLER (removed 2026-12-10, owner)', () => {
+    // Added 2026-12-08, taken back on 2026-12-10: a booking takes the unit off
+    // the market, and the telecaller's lane ends at the visit.
+    expect(canInitiateBookings('TELECALLER')).toBe(false);
   });
 
   it('refuses an absent/unknown role', () => {
@@ -32,7 +38,7 @@ describe('canInitiateBookings (DESIGN.md §4 "Initiate booking")', () => {
 
   it('covers every role in the enum (no accidental default-allow)', () => {
     const allowed = ALL_ROLES.filter((r) => canInitiateBookings(r));
-    expect([...allowed].sort()).toEqual(['ADMIN', 'MANAGER', 'OWNER', 'SALES_EXEC', 'TELECALLER']);
+    expect([...allowed].sort()).toEqual(['ADMIN', 'MANAGER', 'OWNER', 'SALES_EXEC']);
   });
 });
 

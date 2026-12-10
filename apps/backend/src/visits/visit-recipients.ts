@@ -5,6 +5,8 @@
 //
 //   - the assigned sales exec (conducts the visit)
 //   - the lead owner (the telecaller who booked it; Lead.ownerId)
+//   - the lead co-owner, when there is one (2026-12-10: a second rep working
+//     the deal was silently excluded from every visit notice)
 //   - the manager of the lead's team (Team.managerId)
 //   - the organization owner(s) (role OWNER)
 //
@@ -28,11 +30,12 @@ export async function collectVisitStakeholders(
 ): Promise<string[]> {
   const lead = await db.lead.findUnique({
     where: { id: input.leadId },
-    select: { ownerId: true, teamId: true },
+    select: { ownerId: true, coOwnerId: true, teamId: true },
   });
 
   const ids = new Set<string>([input.assigneeId]);
   if (lead?.ownerId) ids.add(lead.ownerId);
+  if (lead?.coOwnerId) ids.add(lead.coOwnerId);
 
   if (lead?.teamId) {
     const team = await db.team.findFirst({

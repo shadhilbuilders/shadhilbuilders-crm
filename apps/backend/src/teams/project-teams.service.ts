@@ -25,6 +25,7 @@ import type {
 } from '@shadhil/api-types';
 
 import { PrismaService } from '../prisma/prisma.module';
+import { TeamAccessService } from './team-access.service';
 import { isAdminClass } from '../users/roles';
 import {
   CodedBadRequestException,
@@ -42,6 +43,13 @@ export class ProjectTeamsService {
   private get client(): PrismaClient {
     return this.prismaService.$client;
   }
+
+  /**
+   * Stateless and dependency-free - every method takes the caller's `tx` - so
+   * there is nothing for the container to wire. Kept as a field rather than a
+   * constructor parameter so the service stays constructible in isolation.
+   */
+  private readonly teamAccess = new TeamAccessService();
 
   /**
    * GET /api/projects/:projectId/teams - every team linked via ProjectTeam,
@@ -66,8 +74,25 @@ export class ProjectTeamsService {
         orderBy: { assignedAt: 'asc' },
       });
 
+      // T-STAFF-SCOPE (2026-12-10, owner): "only shows their team team members
+      // for telecaller/sales_exec/manager, but show all teams and their team
+      // members for admin and owner".
+      //
+      // Before this, the roster was org-wide for anyone who could open the page:
+      // a telecaller saw every team on the project, including people they do not
+      // work with. The staff page is a directory of colleagues, and the only
+      // colleagues a rep has a reason to see are the ones on their own team.
+      //
+      // getAccessibleTeamIds is the same predicate the rest of the app uses
+      // (admin class -> every team in the org; manager -> teams they lead UNION
+      // teams they belong to; other staff -> teams they belong to), so this page
+      // cannot drift from the team model.
+      const visibleLinks = isAdminClass(actor.role)
+        ? links
+        : await this.linksVisibleTo(tx, actor, links);
+
       const rows: ProjectTeamRow[] = await Promise.all(
-        links.map(async (link) => {
+        visibleLinks.map(async (link) => {
           const [members, leadCount] = await Promise.all([
             // Project-scoped roster: members carry their photoLead state.
             this.buildMembership(tx, link.teamId, projectId),
@@ -233,6 +258,24 @@ export class ProjectTeamsService {
       });
       return { ok: true };
     });
+  }
+
+  /**
+   * The subset of a project's linked teams this actor may see (T-STAFF-SCOPE).
+   *
+   * The visible team ids come from the shared access predicate, so an actor who
+   * belongs to a team sees exactly that team and nothing else - and a manager
+   * sees the teams they lead plus any team they also hold an ordinary seat on,
+   * which is the same definition My Team uses.
+   */
+  private async linksVisibleTo<L extends { teamId: string }>(
+    tx: Tx,
+    actor: JwtPayload,
+    links: L[],
+  ): Promise<L[]> {
+    if (links.length === 0) return [];
+    const visibleTeamIds = new Set(await this.teamAccess.getAccessibleTeamIds(tx as never, actor));
+    return links.filter((link) => visibleTeamIds.has(link.teamId));
   }
 
   /**

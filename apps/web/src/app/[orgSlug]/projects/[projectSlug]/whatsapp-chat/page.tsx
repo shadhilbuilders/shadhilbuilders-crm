@@ -51,7 +51,7 @@ export default function WhatsappChatPage() {
 
   if (!mounted || sessionPending) {
     return (
-      <div className="mt-3 flex h-[calc(100vh-12rem)] min-h-96 gap-4">
+      <div className="mt-3 flex h-[calc(100dvh-12rem)] max-h-[calc(100dvh-12rem)] min-h-96 gap-4">
         <div className="hidden w-80 md:block lg:w-96">
           <Skeleton variant="list" count={1} />
         </div>
@@ -93,9 +93,17 @@ export default function WhatsappChatPage() {
       />
 
       {/* Two panes. The list is hidden on small screens once a thread is
-          open, so a phone shows one pane at a time (as WhatsApp Web does). */}
+          open, so a phone shows one pane at a time (as WhatsApp Web does).
+
+          Height: `dvh`, not `vh`. `100vh` on a phone is the height the page
+          would have with the browser chrome hidden, so the panel ran past the
+          bottom of the screen and the composer sat under the URL bar. `dvh`
+          follows the visible viewport. The `max-h` is the ceiling that keeps a
+          tall thread or a stretched flex parent from pushing the panel past the
+          screen: the panel scrolls inside instead (the message list already
+          carries `min-h-0 overflow-hidden`). */}
       <div
-        className="border-border mt-3 flex h-[calc(100vh-12rem)] min-h-96 overflow-hidden rounded-lg border"
+        className="border-border mt-3 flex h-[calc(100dvh-12rem)] max-h-[calc(100dvh-12rem)] min-h-96 overflow-hidden rounded-lg border"
         data-qa="whatsapp-chat-page"
       >
         <div

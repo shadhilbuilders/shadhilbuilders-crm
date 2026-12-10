@@ -19,10 +19,18 @@ export default function ProjectStaffPage() {
   const { data: projects } = useProjects();
   const project = projects?.find((p) => p.id === projectId) ?? null;
 
-  // Staff page is viewable by EVERYONE (any authenticated role sees the
-  // linked-team roster read-only). Only ADMIN/OWNER can link/unlink teams
-  // (design doc authorization matrix - stricter than the legacy per-user
-  // ProjectMember's MANAGER-inclusive capability).
+  // T-STAFF-SCOPE (2026-12-10, owner): "only shows their team team members for
+  // telecaller/sales_exec/manager, but show all teams and their team members for
+  // admin and owner".
+  //
+  // So everybody opens this page and the SERVER decides how much of it they see:
+  // admin and owner get every team linked to the project, everyone else gets the
+  // teams they belong to (a manager also gets the teams they lead). The roster
+  // rows below are already filtered, so this page never has to re-derive who
+  // counts as a colleague.
+  //
+  // Only ADMIN/OWNER can link or unlink a team - the design doc's authorization
+  // matrix, stricter than the legacy ProjectMember surface.
   const canManage = isAdminLike(user?.role);
 
   if (sessionPending || projectId === null) {
@@ -35,7 +43,11 @@ export default function ProjectStaffPage() {
         title="Staff"
         breadcrumb={[{ label: 'Work' }, { label: 'Staff' }]}
         subtitle={
-          project !== null ? `Teams linked to ${project.name}.` : 'Teams linked to this project.'
+          canManage
+            ? project !== null
+              ? `Teams linked to ${project.name}.`
+              : 'Teams linked to this project.'
+            : 'Your team on this project.'
         }
       />
       <div className="border-border rounded-lg border p-4">

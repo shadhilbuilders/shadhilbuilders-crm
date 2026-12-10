@@ -22,6 +22,7 @@
 // ────────────────────────────────────────────────────────────────────────────
 import { z } from 'zod';
 
+import { LeadBudgetBandSchema } from './lead-budget';
 import { tryParsePhone } from './phone';
 
 // ────────────────────────────────────────────────────────────────────────
@@ -106,6 +107,10 @@ export const PublicCreateLeadDtoSchema = z
       // The authoritative SHAPE rule still lives in PhoneSchema one layer down.
       .trim(),
     email: z.string().trim().toLowerCase().max(254).optional().or(z.literal('')),
+    // 2026-12-10: a Meta ad form asks the buyer their budget band, and the lead
+    // stores it as its own column so it filters and reports. Optional: the
+    // landing form does not ask.
+    budget: LeadBudgetBandSchema.optional(),
     requirement: z.string().trim().max(2000).optional().or(z.literal('')),
     message: z.string().trim().max(2000).optional().or(z.literal('')),
     contactMethod: z.string().trim().max(20).optional().or(z.literal('')),

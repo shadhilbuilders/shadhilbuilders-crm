@@ -57,6 +57,9 @@ type MockTx = {
   team: {
     findFirst: Mock<(args: MockArgs) => Promise<{ id: string } | null>>;
   };
+  teamMember: {
+    findMany: Mock<(args: MockArgs) => Promise<Array<{ userId: string }>>>;
+  };
   auditLog: {
     count: Mock<(args: MockArgs) => Promise<number>>;
     groupBy: Mock<(args: MockArgs) => Promise<GroupByRow[]>>;
@@ -71,6 +74,7 @@ function makeTx(overrides: {
   teamId?: string | null;
   deltaMin?: number | null;
   visitStatuses?: Array<{ status: string; scheduledFor: Date }>;
+  teamMembers?: Array<{ userId: string }>;
 }): MockTx {
   const now = new Date();
   return {
@@ -156,6 +160,12 @@ function makeTx(overrides: {
             : [{ id: overrides.teamId }],
       ),
     },
+    // 2026-12-10: a manager's lane also follows the PEOPLE. The dashboard and
+    // the leads page must resolve the same member set or one of them shows a
+    // number the other cannot explain.
+    teamMember: {
+      findMany: vi.fn(async () => overrides.teamMembers ?? []),
+    },
     auditLog: {
       count: vi.fn(async () => 3),
       groupBy: vi.fn(async () => [
@@ -202,6 +212,7 @@ const ownerActor: JwtPayload = {
 const adminActor: JwtPayload = { ...ownerActor, sub: 'admin-1', role: 'ADMIN' };
 const managerActor: JwtPayload = { ...ownerActor, sub: 'mgr-1', role: 'MANAGER' };
 const telecallerActor: JwtPayload = { ...ownerActor, sub: 'tc-1', role: 'TELECALLER' };
+const salesExecActor: JwtPayload = { ...ownerActor, sub: 'se-1', role: 'SALES_EXEC' };
 
 describe('DashboardService.getStats', () => {
   beforeEach(() => {
@@ -231,8 +242,10 @@ describe('DashboardService.getStats', () => {
     const tx = txCapture.current!;
     await svc.getStats(managerActor, {});
     const leadCountArgs = tx.lead.count.mock.calls[0]![0] as MockArgs;
-    // T-OWNER-TEAM (2026-12-04): the team lane is one arm of an OR - a manager
-    // also counts the leads they own/co-own, which may sit on another team's row.
+    // 2026-12-10: the lane follows the PEOPLE as well as the team column - a
+    // manager counts what their team members own, whatever team the row files
+    // under, plus their own leads. The fixture has no members, so this run pins
+    // the two-limb shape; the member limbs are pinned in the test below.
     expect(leadCountArgs.where).toMatchObject({
       AND: [
         {
@@ -240,6 +253,58 @@ describe('DashboardService.getStats', () => {
         },
       ],
     });
+  });
+
+  it('MANAGER counts leads owned by a team member on another team', async () => {
+    // The bug the owner reported: a lead owned by one of the manager's people
+    // but filed under a different team column was missing from the dashboard.
+    txCapture.current = makeTx({ teamMembers: [{ userId: 'tc-1' }, { userId: 'se-1' }] });
+    const svc = new DashboardService({ $client: {} } as never);
+    const tx = txCapture.current!;
+    await svc.getStats(managerActor, {});
+    // Select by shape, not position: the unassigned-leads count also calls
+    // lead.count and may run first (T-DASH-ORPHAN-EXPLAIN).
+    const scoped = tx.lead.count.mock.calls
+      .map((c) => (c[0] as MockArgs).where)
+      .find((w) => w !== undefined && Array.isArray(w['AND']));
+    expect(scoped).toMatchObject({
+      AND: [
+        {
+          OR: [
+            { teamId: { in: ['team-1'] } },
+            { ownerId: { in: ['tc-1', 'se-1'] } },
+            { coOwnerId: { in: ['tc-1', 'se-1'] } },
+            { ownerId: 'mgr-1' },
+            { coOwnerId: 'mgr-1' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('SALES_EXEC sees only their own leads, same lane as a telecaller', async () => {
+    // 2026-12-10: the owner asked for the numbers to be right for "telecaller
+    // and manager and sales_exec and owner and admin". The exec lane had no
+    // test of its own, so a change to the telecaller branch could have moved it
+    // silently.
+    const svc = new DashboardService({ $client: {} } as never);
+    const tx = txCapture.current!;
+    await svc.getStats(salesExecActor, {});
+    const leadCountArgs = tx.lead.count.mock.calls[0]![0] as MockArgs;
+    expect(leadCountArgs.where).toMatchObject({ ownerId: 'se-1' });
+  });
+
+  it('OWNER sees every lead in the organization, like an admin', async () => {
+    const svc = new DashboardService({ $client: {} } as never);
+    const tx = txCapture.current!;
+    await svc.getStats(ownerActor, {});
+    const leadCountArgs = tx.lead.count.mock.calls[0]![0] as MockArgs;
+    expect(leadCountArgs.where).not.toHaveProperty('ownerId');
+    expect(leadCountArgs.where).not.toHaveProperty('teamId');
+    // Same scope as the admin: no owner/team narrowing at all, and no AND
+    // wrapper - the org boundary is the RLS context, not a where clause.
+    expect(leadCountArgs.where).not.toHaveProperty('AND');
+    expect(leadCountArgs.where).toMatchObject({ project: { deletedAt: null } });
   });
 
   it('projectId filter is applied to the lead where clause', async () => {

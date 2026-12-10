@@ -110,7 +110,12 @@ describe('ProjectTeamList', () => {
       data: { projectId: 'proj-1', teams: [] },
     });
     await mount({ canManage: false });
-    expect(document.body.textContent).toContain('Ask an admin to link a team to this project.');
+    // 2026-12-10 (T-STAFF-SCOPE): a non-admin only ever sees their own teams,
+    // so an empty list means "none of YOUR teams is linked", not "this project
+    // has no teams".
+    expect(document.body.textContent).toContain(
+      'None of your teams is linked to this project yet. Ask an admin to link it.',
+    );
   });
 
   it('hides the Link team button for non-admin viewers', async () => {

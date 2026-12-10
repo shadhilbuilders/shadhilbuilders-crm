@@ -1281,6 +1281,17 @@ export function useNotificationsRealtime(): void {
   const queryClient = useQueryClient();
   useRealtimeChannel('notifications', () => {
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    // T-LEAD-AUDIENCE (2026-12-10): a notification means somebody changed
+    // something. The bell alone refreshing leaves the manager reading a stale
+    // dashboard until the 15-30s stale time expires, which is the whole gap the
+    // owner described as "the manager should see the changes instantly".
+    // Lead, dashboard, visit and booking views share the event, so they are
+    // invalidated together. Cheap: notifications per user arrive in ones and
+    // twos, not in a stream.
+    void queryClient.invalidateQueries({ queryKey: ['leads'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['visits'] });
+    void queryClient.invalidateQueries({ queryKey: ['bookings'] });
   });
 }
 

@@ -119,15 +119,38 @@ CREATE POLICY lead_select_telecaller ON "Lead"
 -- (kept during the additive/expand phase in case Team.managerId lagged)
 -- has been removed - Team.managerId is now the sole, unconditional source
 -- of "which teams does this manager lead" everywhere in RLS.
+--
+-- 2026-12-10 (owner): the lane follows the PEOPLE, not the team column. The
+-- first limb is the original "this lead files under a team I lead". The second
+-- admits a lead owned or co-owned by an ordinary member of a team I lead,
+-- whatever team the row files under - a lead reassigned before T-OWNER-TEAM
+-- keeps the old team column, a telecaller can create into another team, and a
+-- lead with no team was invisible to every manager. In all three the work
+-- belongs to somebody the manager manages. TeamMember has no path back to Lead,
+-- so this stays non-recursive, and teammember_select_own_or_managed_or_admin
+-- already admits a manager for the teams they lead.
 CREATE POLICY lead_select_manager ON "Lead"
   FOR SELECT
   USING (
     current_setting('app.user_role', true) = 'MANAGER'
     AND "organizationId" = (SELECT app_org_id())
-    AND EXISTS (
-      SELECT 1 FROM "Team" t
-      WHERE t."id" = "Lead"."teamId"
-        AND t."managerId" = current_setting('app.user_id', true)
+    AND (
+      EXISTS (
+        SELECT 1 FROM "Team" t
+        WHERE t."id" = "Lead"."teamId"
+          AND t."managerId" = current_setting('app.user_id', true)
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM "TeamMember" tm
+        JOIN "Team" t ON t."id" = tm."teamId"
+        WHERE t."managerId" = current_setting('app.user_id', true)
+          AND t."deletedAt" IS NULL
+          AND (
+            tm."userId" = "Lead"."ownerId"
+            OR tm."userId" = "Lead"."coOwnerId"
+          )
+      )
     )
   );
 

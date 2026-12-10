@@ -68,6 +68,52 @@ export class TeamAccessService {
   }
 
   /**
+   * USER ids of the ordinary members of every team the actor manages
+   * (2026-12-10).
+   *
+   * The manager's read lane used to be `Lead.teamId IN (my teams)`. That asks
+   * "which team does this lead file under", which is not the same question as
+   * "does my team work this lead": a lead reassigned before T-OWNER-TEAM keeps
+   * the old team column, and a lead a telecaller creates for another team keeps
+   * whatever they picked. Either way the owner was one of my people and the lead
+   * was invisible to me.
+   *
+   * The actor is excluded: their own leads are already covered by the
+   * owner/co-owner arm, and including them would only bloat the IN list.
+   */
+  async getManagedTeamMemberIds(
+    tx: RlsTx,
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const teamIds = await this.getManagedTeamIds(tx, userId, organizationId);
+    return this.getTeamMemberIds(tx, teamIds, organizationId, userId);
+  }
+
+  /**
+   * USER ids of the ordinary members of the given teams. The caller usually
+   * already holds the team ids (a manager's read lane resolves them once), so
+   * this takes them instead of re-querying `Team.managerId`.
+   */
+  async getTeamMemberIds(
+    tx: RlsTx,
+    teamIds: string[],
+    organizationId: string,
+    excludeUserId?: string,
+  ): Promise<string[]> {
+    if (teamIds.length === 0) return [];
+    const rows = await tx.teamMember.findMany({
+      where: { teamId: { in: teamIds }, organizationId, team: { deletedAt: null } },
+      select: { userId: true },
+    });
+    const ids: string[] = [];
+    for (const row of rows) {
+      if (row.userId !== excludeUserId && !ids.includes(row.userId)) ids.push(row.userId);
+    }
+    return ids;
+  }
+
+  /**
    * Team ids the actor is an ORDINARY member of, via the additive
    * `TeamMember` join. Does NOT include teams they merely manage (a
    * manager only gets a `TeamMember` row for a team when they ALSO serve

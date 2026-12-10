@@ -96,6 +96,9 @@ describe('lib/nav', () => {
     // role sees) - it joins the manager set instead.
     // Received order is the NAV_ITEMS declaration order: /whatsapp-chat sits
     // in the work group before /notifications, and /my-team comes after /visits.
+    // 2026-12-10 (owner): /staff is back for the manager, and now scoped on the
+    // server instead of hidden - a manager sees the teams they lead, admin/owner
+    // see every linked team, a rep sees their own team.
     const managerHrefs = [
       '/dashboard',
       '/leads',
@@ -363,6 +366,24 @@ describe('lib/nav', () => {
       expect(isNavItemActive('/whatsapp-chat', '/whatsapp-chat')).toBe(true);
       expect(isNavItemActive('/whatsapp-chat', '/whatsapp-chat/abc')).toBe(true);
       expect(isNavItemActive('/whatsapp-chat', '/whatsapp-chats')).toBe(false);
+    });
+  });
+
+  // Staff (2026-12-10, owner): every staff role keeps the item - the manager
+  // included, after the page briefly refused them. Scope is a server decision
+  // now (admin/owner: every linked team; manager: teams they lead; rep: their
+  // own team), so the nav must not hide a page that has something to show.
+  describe('Staff visibility (every staff role)', () => {
+    it('is offered to the manager alongside My Team', () => {
+      const hrefs = flattenNavHrefs(getVisibleNav('MANAGER'));
+      expect(hrefs).toContain('/staff');
+      expect(hrefs).toContain('/my-team');
+    });
+
+    it('is offered to owner, admin, telecaller and sales exec', () => {
+      for (const role of ['OWNER', 'ADMIN', 'TELECALLER', 'SALES_EXEC'] as const) {
+        expect(flattenNavHrefs(getVisibleNav(role))).toContain('/staff');
+      }
     });
   });
 

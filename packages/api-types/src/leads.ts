@@ -12,6 +12,16 @@ import { CountryCodeSchema, PhoneSchema } from './common';
 import { LeadBudgetBandSchema } from './lead-budget';
 
 /**
+ * T-LEAD-NOTE-COLOR (2026-12-10): the three flags a rep can put on a lead's
+ * notes, plus NONE. Kept next to the budget band for the same reason - it is a
+ * closed set on the wire, so a typo is a 400 at the edge and the web layer
+ * labels every value from this one list.
+ */
+export const LEAD_NOTE_COLORS = ['NONE', 'RED', 'YELLOW', 'GREEN'] as const;
+export const LeadNoteColorSchema = z.enum(LEAD_NOTE_COLORS);
+export type LeadNoteColor = z.infer<typeof LeadNoteColorSchema>;
+
+/**
  * Lead source - free-form today (Meta ads, landing site, referral). When the
  * MarketingAttribution module ships (v2) this becomes a foreign key.
  */
@@ -89,6 +99,10 @@ export const UpdateLeadDtoSchema = z.object({
     .nullable()
     .optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
+  // T-LEAD-NOTE-COLOR (2026-12-10): the flag on the notes. Sent on its own when
+  // a rep taps a colour button, and omitted when the edit dialog saves text -
+  // `undefined` leaves the flag alone, exactly like `budget` one line down.
+  noteColor: LeadNoteColorSchema.optional(),
   // T-LEAD-BUDGET (2026-11-27): nullable so a rep can clear a band they were
   // told wrong; omitted leaves it alone.
   budget: LeadBudgetBandSchema.nullable().optional(),
@@ -223,6 +237,8 @@ export const LeadDetailSchema = z.object({
   notes: z.string().nullable(),
   // T-LEAD-BUDGET (2026-11-27): the filterable band. Null = never asked.
   budget: LeadBudgetBandSchema.nullable(),
+  // T-LEAD-NOTE-COLOR (2026-12-10): the flag the rep set on the notes.
+  noteColor: LeadNoteColorSchema,
   source: z.string().nullable(),
   status: LeadStateSchema,
   ownerId: z.string().cuid2(),

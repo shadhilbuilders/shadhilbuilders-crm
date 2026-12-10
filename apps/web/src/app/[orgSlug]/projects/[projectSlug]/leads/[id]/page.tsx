@@ -28,6 +28,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { LeadActionPanel } from '@/components/shared/LeadActionPanel';
 import { LeadFactsPanel } from '@/components/leads/lead-facts-panel';
 import { LeadMarketingConsent } from '@/components/leads/lead-marketing-consent';
+import { LeadNotes } from '@/components/leads/lead-notes';
 import { LeadChatPane } from '@/components/shared/LeadChatPane';
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
 import { LeadVisitPanel } from '@/components/shared/LeadVisitPanel';
@@ -329,15 +330,10 @@ function LeadInfoCard({ lead }: { lead: LeadDetail }) {
         </dl>
         {/* T-NOTES: what the rep knows in their own words - budget, preferred
             city, whatever came off the brochure. Kept out of the definition
-            list because it is prose, not a one-line fact. */}
-        {typeof lead.notes === 'string' && lead.notes.trim().length > 0 ? (
-          <div className="border-t pt-3" data-qa="lead-notes">
-            <div className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-              Notes
-            </div>
-            <p className="mt-1 text-sm whitespace-pre-wrap">{lead.notes}</p>
-          </div>
-        ) : null}
+            list because it is prose, not a one-line fact.
+            T-LEAD-NOTE-COLOR (2026-12-10): the three colour buttons ride beside
+            the heading and the panel behind the text takes the tint. */}
+        <LeadNotes leadId={lead.id} notes={lead.notes} noteColor={lead.noteColor} />
       </CardContent>
     </Card>
   );

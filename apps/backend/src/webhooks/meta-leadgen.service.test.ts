@@ -10,12 +10,15 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicLeadsService } from '../public-leads/public-leads.service';
 
 import {
+  composeNotes,
   type ClaimResult,
   type FetchedLead,
+  type LeadAttribution,
   type LeadFetcher,
   type LeadgenEventStore,
   mapLeadFields,
   MetaLeadgenService,
+  parseBudgetBand,
 } from './meta-leadgen.service';
 
 const ORG = 'ceid01lpfe1esm8jwsxid41k28';
@@ -27,11 +30,12 @@ describe('mapLeadFields', () => {
       { name: 'phone_number', values: ['+91 98400 12345'] },
       { name: 'email', values: ['aarav@example.com'] },
     ]);
-    expect(mapped).toEqual({
-      fullName: 'Aarav Menon',
-      phone: '+91 98400 12345',
-      email: 'aarav@example.com',
-    });
+    expect(mapped.fullName).toBe('Aarav Menon');
+    expect(mapped.phone).toBe('+91 98400 12345');
+    expect(mapped.email).toBe('aarav@example.com');
+    // No answers beyond identity: nothing to store, nothing to guess.
+    expect(mapped.budget).toBeNull();
+    expect(mapped.notes).toBe('');
   });
 
   it('composes first_name + last_name when there is no full_name', () => {
@@ -50,13 +54,88 @@ describe('mapLeadFields', () => {
     expect(mapped.phone).toBe('9000000000');
   });
 
-  it('ignores custom fields it does not map', () => {
+  it('keeps every other answer in the notes, in form order', () => {
+    // 2026-12-10: the real Meta form for Metro Heights asks budget, city, post
+    // code and "would you like a site visit". All of it belongs on the lead.
     const mapped = mapLeadFields([
       { name: 'full_name', values: ['Ravi'] },
       { name: 'phone_number', values: ['9111111111'] },
-      { name: 'budget', values: ['60L-80L'] },
+      { name: 'email', values: ['ravi@example.com'] },
+      { name: 'city', values: ['Chennai'] },
+      { name: 'post_code', values: ['600045'] },
+      {
+        name: 'Would you like to schedule a site visit?',
+        values: ['Yes, please call me first'],
+      },
     ]);
-    expect(mapped).toEqual({ fullName: 'Ravi', phone: '9111111111', email: '' });
+    expect(mapped.notes).toBe(
+      [
+        'City: Chennai',
+        'Post code: 600045',
+        'Would you like to schedule a site visit?: Yes, please call me first',
+      ].join('\n'),
+    );
+  });
+
+  it('maps the budget answer onto a band and keeps the wording in the notes', () => {
+    const mapped = mapLeadFields([
+      { name: 'full_name', values: ['Ravi'] },
+      { name: 'phone_number', values: ['9111111111'] },
+      { name: 'What is your preferred budget?', values: ['₹1.30 Cr – ₹1.50 Cr'] },
+    ]);
+    expect(mapped.budget).toBe('FROM_1CR_TO_2CR');
+    // The exact option the buyer picked stays readable: a band is coarse.
+    expect(mapped.notes).toBe('What is your preferred budget?: ₹1.30 Cr – ₹1.50 Cr');
+  });
+
+  it('clips notes at the 2,000-character column limit', () => {
+    const mapped = mapLeadFields([
+      { name: 'full_name', values: ['Ravi'] },
+      { name: 'phone_number', values: ['9111111111'] },
+      { name: 'long_answer', values: ['x'.repeat(3000)] },
+    ]);
+    expect(mapped.notes.length).toBe(2000);
+  });
+});
+
+describe('parseBudgetBand', () => {
+  it.each([
+    ['₹1.30 Cr – ₹1.50 Cr', 'FROM_1CR_TO_2CR'],
+    ['1.50 Cr – ₹2 Cr', 'FROM_1CR_TO_2CR'],
+    ['₹2 Cr – ₹5 Cr', 'FROM_2CR_TO_5CR'],
+    ['50 lakh – 1 Cr', 'FROM_50L_TO_1CR'],
+    ['₹60L - ₹80L', 'FROM_50L_TO_1CR'],
+    ['Under ₹50 lakh', 'UNDER_50L'],
+    ['Above 5 Cr', 'ABOVE_5CR'],
+    ['₹2.5 crore', 'FROM_2CR_TO_5CR'],
+    ['Not decided yet', 'NOT_DECIDED'],
+  ])('reads %s as %s', (answer, expected) => {
+    expect(parseBudgetBand(answer)).toBe(expected);
+  });
+
+  it('returns null for an answer with no number and no "undecided" wording', () => {
+    // null means "we do not know"; NOT_DECIDED means the buyer said so.
+    expect(parseBudgetBand('')).toBeNull();
+    expect(parseBudgetBand('Call me to discuss')).toBeNull();
+  });
+});
+
+describe('composeNotes', () => {
+  it('puts attribution first, then the form answers', () => {
+    expect(
+      composeNotes(
+        { campaignName: 'Metro Heights', formId: 'form_1', formName: 'Enquiry' },
+        'City: Chennai',
+      ),
+    ).toBe('Meta campaign: Metro Heights\nMeta form: Enquiry (form_1)\nCity: Chennai');
+  });
+
+  it('falls back to the id when a name could not be resolved', () => {
+    expect(composeNotes({ campaignId: 'cmp_1' }, '')).toBe('Meta campaign: cmp_1');
+  });
+
+  it('returns the form answers alone when there is no attribution', () => {
+    expect(composeNotes(undefined, 'City: Chennai')).toBe('City: Chennai');
   });
 });
 
@@ -83,8 +162,13 @@ class FakeStore implements LeadgenEventStore {
   }
 }
 
-function fakeFetcher(fn: (id: string) => Promise<FetchedLead>): LeadFetcher {
-  return { fetchLead: fn };
+function fakeFetcher(
+  fn: (id: string) => Promise<FetchedLead>,
+  attribution?: (lead: FetchedLead) => Promise<LeadAttribution>,
+): LeadFetcher {
+  return attribution === undefined
+    ? { fetchLead: fn }
+    : { fetchLead: fn, fetchAttribution: attribution };
 }
 
 function fakeLeads(): { service: PublicLeadsService; createLead: ReturnType<typeof vi.fn> } {
@@ -137,6 +221,73 @@ describe('MetaLeadgenService.handle', () => {
       projectSlug: undefined,
     });
     expect(store.done).toContain('lg_1');
+  });
+
+  it('records the campaign and form the lead came from (2026-12-10)', async () => {
+    const store = new FakeStore();
+    const { service, createLead } = fakeLeads();
+    createLead.mockResolvedValue({ ok: true, id: 'lead_3', state: 'NEW' });
+    const fetcher = fakeFetcher(
+      async () => ({
+        id: 'lg_3',
+        form_id: 'form_77',
+        campaign_id: 'cmp_9',
+        adset_id: 'adset_5',
+        ad_id: 'ad_4',
+        field_data: [
+          { name: 'full_name', values: ['Meera'] },
+          { name: 'phone_number', values: ['9222222222'] },
+        ],
+      }),
+      async () => ({
+        campaignId: 'cmp_9',
+        campaignName: 'Metro Heights - 5BHK Villas - Chennai',
+        adsetName: 'Mudichur - 25-45',
+        adName: 'Villa walkthrough reel',
+        formId: 'form_77',
+        formName: 'Metro Heights enquiry',
+      }),
+    );
+
+    const svc = new MetaLeadgenService(service, store, fetcher);
+    const outcome = await svc.handle({ leadgen_id: 'lg_3', form_id: 'form_77' });
+
+    expect(outcome).toEqual({ status: 'created', leadId: 'lead_3' });
+    expect(createLead.mock.calls[0]![0].message).toBe(
+      [
+        'Meta campaign: Metro Heights - 5BHK Villas - Chennai (cmp_9)',
+        'Meta ad set: Mudichur - 25-45',
+        'Meta ad: Villa walkthrough reel',
+        'Meta form: Metro Heights enquiry (form_77)',
+      ].join('\n'),
+    );
+  });
+
+  it('still creates the lead when the attribution lookup fails', async () => {
+    const store = new FakeStore();
+    const { service, createLead } = fakeLeads();
+    createLead.mockResolvedValue({ ok: true, id: 'lead_4', state: 'NEW' });
+    const fetcher = fakeFetcher(
+      async () => ({
+        id: 'lg_4',
+        form_id: 'form_88',
+        field_data: [
+          { name: 'full_name', values: ['Kiran'] },
+          { name: 'phone_number', values: ['9333333333'] },
+        ],
+      }),
+      async () => {
+        throw new Error('(#10) ads_read permission missing');
+      },
+    );
+
+    const svc = new MetaLeadgenService(service, store, fetcher);
+    const outcome = await svc.handle({ leadgen_id: 'lg_4' });
+
+    expect(outcome).toEqual({ status: 'created', leadId: 'lead_4' });
+    // No attribution lines, and no invented ones: the form id alone is still a
+    // fact the lead carries.
+    expect(createLead.mock.calls[0]![0].message).toBeUndefined();
   });
 
   it('threads FB_LEADGEN_PROJECT_SLUG into the create DTO', async () => {
