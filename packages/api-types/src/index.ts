@@ -38,6 +38,7 @@ export * from './bookings';
 export * from './inventory';
 export * from './milestones';
 export * from './plot-number';
+export * from './telephony';
 export * from './plot-status';
 export * from './pricing';
 export * from './reminders';
