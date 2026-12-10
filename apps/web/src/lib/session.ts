@@ -148,16 +148,18 @@ export function canConvertWhatsappUnknownContact(role: Role | undefined): boolea
 }
 
 /**
- * T-WA-INBOX (2026-09-25): the WhatsApp chat system is manager-and-above.
+ * The WhatsApp inbox is open to everyone who works a lead (2026-12-10).
  *
  * Mirrors the backend gate (`canUseWhatsappInbox` in
- * apps/backend/src/users/roles.ts) and the RLS policies on Message /
- * OutboundMessage / ChatReadState, which grant non-lead threads to
- * ADMIN/OWNER/MANAGER only. TELECALLER and SALES_EXEC keep using the per-lead
- * chat pane on leads they own; they must not reach the org-wide inbox.
+ * apps/backend/src/users/roles.ts) and the Message RLS policies, which are the
+ * real limit: ADMIN/OWNER see the org, MANAGER sees their teams and their own
+ * leads, TELECALLER and SALES_EXEC see only the leads they own or co-own.
+ *
+ * It used to be manager-and-above, so the telecaller who answers WhatsApp could
+ * not open the thread the customer had just written in.
  */
 export function canUseWhatsappInbox(role: Role | undefined): boolean {
-  return isAdminLike(role) || isManager(role);
+  return isAdminLike(role) || isManager(role) || role === 'TELECALLER' || role === 'SALES_EXEC';
 }
 
 /**

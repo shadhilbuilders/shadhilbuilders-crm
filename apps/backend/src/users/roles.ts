@@ -101,14 +101,21 @@ export function canCaptureSitePhotos(role: Role): boolean {
 
 /** MANAGER, ADMIN, or OWNER - can manage a project's staff members. */
 /**
- * T-WA-INBOX (2026-09-25): the WhatsApp chat system is manager-and-above.
- * Mirrors the RLS policies on Message/OutboundMessage/ChatReadState
- * (ADMIN/OWNER/MANAGER only for non-lead threads) and the web helper
- * `canUseWhatsappInbox` in apps/web/src/lib/session.ts. Kept in lockstep on
- * purpose: if these disagree, the UI offers a surface the API refuses.
+ * The WhatsApp inbox is open to everyone who works a lead (2026-12-10).
+ *
+ * It used to be manager-and-above, which meant the telecaller who actually
+ * answers WhatsApp had no way to reach the thread: the customer's message
+ * landed in the CRM and only a manager could open it. The gate is now the same
+ * set of roles the Message RLS policies describe, and the database does the
+ * real limiting: ADMIN/OWNER see the org, MANAGER sees their teams and their
+ * own leads, TELECALLER and SALES_EXEC see only the leads they own or co-own.
+ *
+ * Mirrored in apps/web/src/lib/session.ts (`canUseWhatsappInbox`) and the nav.
+ * Kept in lockstep on purpose: if these disagree, the UI offers a surface the
+ * API refuses, or hides one the database would have allowed.
  */
 export function canUseWhatsappInbox(role: Role): boolean {
-  return isAdminClass(role) || role === 'MANAGER';
+  return isAdminClass(role) || role === 'MANAGER' || role === 'TELECALLER' || role === 'SALES_EXEC';
 }
 
 export function canManageProjectMembers(role: Role): boolean {

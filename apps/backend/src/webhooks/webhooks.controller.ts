@@ -60,6 +60,7 @@ import { type JwtPayload } from '@shadhil/auth';
 
 import { WhatsappSignatureGuard } from './whatsapp-signature.guard';
 import { MetaLeadgenService } from './meta-leadgen.service';
+import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
 
 // ─── Meta envelope shape (subset we use) ─────────────────────────────
 // Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/components
@@ -106,6 +107,15 @@ type MetaEnvelope = {
       };
     }>;
   }>;
+};
+
+/** The lead facts an inbound message needs: who owns it and where it lives. */
+type InboundLeadRow = {
+  id: string;
+  name: string | null;
+  ownerId: string;
+  coOwnerId: string | null;
+  projectId: string;
 };
 
 type ProcessingResult = {
@@ -211,6 +221,13 @@ export class WebhooksController {
     @Optional()
     @Inject(MetaLeadgenService)
     private readonly metaLeadgen?: MetaLeadgenService,
+    // 2026-12-10: a message from a number with no lead now creates the lead (and
+    // therefore an owner and a team) instead of an ownerless triage contact.
+    // @Optional() so every older test keeps constructing this with no arguments;
+    // when it is absent the handler degrades to the old triage path.
+    @Optional()
+    @Inject(WhatsAppInboundLeadService)
+    private readonly inboundLeads?: WhatsAppInboundLeadService,
   ) {}
 
   // ── GET handshake ─────────────────────────────────────────────────
@@ -293,7 +310,11 @@ export class WebhooksController {
         // Inbound messages second - each is one webhook event.
         for (const message of change.value.messages ?? []) {
           try {
-            const r = await this.handleInboundMessage(message);
+            // The sender's own WhatsApp profile name rides on `contacts`, not on
+            // the message. It is the only human-readable clue about who wrote in
+            // when the number is new, so it is threaded through for the lead note.
+            const profileName = change.value.contacts?.[0]?.profile?.name ?? null;
+            const r = await this.handleInboundMessage(message, profileName);
             if (r === 'deduped') result.deduped += 1;
             else if (r === 'message') result.messagesCreated += 1;
             // T-WA-INBOX: an unknown number's inbound is now BOTH a triage
@@ -358,6 +379,68 @@ export class WebhooksController {
     }
     if (publicOrgId.length === 0) return all;
     return [publicOrgId, ...all.filter((id) => id !== publicOrgId)];
+  }
+
+  /**
+   * Find the lead that holds this phone, checking each org's own RLS context.
+   *
+   * The phone is the only join Meta gives us (it never says which tenant), and
+   * `Lead.phoneE164` is unique per org rather than globally, so the answer is a
+   * list, not a row: the first match wins and every match is returned so the
+   * caller can log the ambiguity instead of silently picking one.
+   */
+  private async findLeadForPhone(
+    orgIds: string[],
+    phoneE164: string,
+  ): Promise<{ lead: InboundLeadRow | null; owningOrgId: string; matchedOrgIds: string[] }> {
+    let owningOrgId = process.env['PUBLIC_ORG_ID'] ?? '';
+    let lead: InboundLeadRow | null = null;
+    const matchedOrgIds: string[] = [];
+    for (const candidateOrgId of orgIds) {
+      const hit = await withRlsContext(
+        barePrisma,
+        {
+          userId: 'CRON_SERVICE',
+          role: 'CRON_SERVICE',
+          organizationId: candidateOrgId,
+        },
+        (tx) =>
+          tx.lead.findFirst({
+            where: { phoneE164, organizationId: candidateOrgId },
+            // owner/co-owner are the two people this lead belongs to, and an
+            // inbound message has to reach both of them.
+            select: {
+              id: true,
+              name: true,
+              ownerId: true,
+              coOwnerId: true,
+              projectId: true,
+            },
+          }),
+      );
+      if (hit !== null) {
+        matchedOrgIds.push(candidateOrgId);
+        if (lead === null) {
+          lead = hit;
+          owningOrgId = candidateOrgId;
+        }
+      }
+    }
+    return { lead, owningOrgId, matchedOrgIds };
+  }
+
+  /** One number that is a lead in two orgs is genuinely ambiguous; say so once. */
+  private warnIfAmbiguousOrg(
+    phoneE164: string,
+    matchedOrgIds: string[],
+    owningOrgId: string,
+  ): void {
+    if (matchedOrgIds.length <= 1) return;
+    this.logger.warn(
+      `[whatsapp] inbound from ${phoneE164} matches leads in ${matchedOrgIds.join(
+        ', ',
+      )} - routing to ${owningOrgId}. Same number, multiple tenants; pick manually if this is wrong.`,
+    );
   }
 
   /**
@@ -520,18 +603,22 @@ export class WebhooksController {
   // 'unknown-contact' (unknown number, WhatsappUnknownContact row
   // upserted), 'deduped' (already processed), 'ignored' (e.g. not a
   // text/message-supported media type, or no message id).
-  private async handleInboundMessage(message: {
-    from?: string;
-    id?: string;
-    timestamp?: string | number;
-    type?: string;
-    image?: { id?: string; mime_type?: string };
-    video?: { id?: string; mime_type?: string };
-    audio?: { id?: string; mime_type?: string };
-    document?: { id?: string; mime_type?: string; filename?: string };
-    text?: { body?: string };
-    [k: string]: unknown;
-  }): Promise<'message' | 'unknown-contact' | 'unknown-contact-message' | 'deduped' | 'ignored'> {
+  private async handleInboundMessage(
+    message: {
+      from?: string;
+      id?: string;
+      timestamp?: string | number;
+      type?: string;
+      image?: { id?: string; mime_type?: string };
+      video?: { id?: string; mime_type?: string };
+      audio?: { id?: string; mime_type?: string };
+      document?: { id?: string; mime_type?: string; filename?: string };
+      text?: { body?: string };
+      [k: string]: unknown;
+    },
+    /** Sender's WhatsApp profile name, when Meta sent one. */
+    profileName?: string | null,
+  ): Promise<'message' | 'unknown-contact' | 'unknown-contact-message' | 'deduped' | 'ignored'> {
     if (!message.id || !message.from) return 'ignored';
     const externalId = message.id;
     // One parser for every inbound number. Meta sends international digits, so
@@ -565,51 +652,28 @@ export class WebhooksController {
     // is genuinely ambiguous (Meta sends no tenant hint), so we take the first
     // match and log both, because silence here would look like a routing bug.
     const orgIds = await this.webhookOrgIds();
-    let owningOrgId = process.env['PUBLIC_ORG_ID'] ?? '';
-    let lead: {
-      id: string;
-      name: string | null;
-      ownerId: string;
-      coOwnerId: string | null;
-      projectId: string;
-    } | null = null;
-    const matchedOrgIds: string[] = [];
-    for (const candidateOrgId of orgIds) {
-      const hit = await withRlsContext(
-        barePrisma,
-        {
-          userId: 'CRON_SERVICE',
-          role: 'CRON_SERVICE',
-          organizationId: candidateOrgId,
-        },
-        (tx) =>
-          tx.lead.findFirst({
-            where: { phoneE164, organizationId: candidateOrgId },
-            // owner/co-owner are the two people this lead belongs to, and an
-            // inbound message has to reach both of them.
-            select: {
-              id: true,
-              name: true,
-              ownerId: true,
-              coOwnerId: true,
-              projectId: true,
-            },
-          }),
-      );
-      if (hit !== null) {
-        matchedOrgIds.push(candidateOrgId);
-        if (lead === null) {
-          lead = hit;
-          owningOrgId = candidateOrgId;
-        }
+    const resolution = await this.findLeadForPhone(orgIds, phoneE164);
+    let lead = resolution.lead;
+    let owningOrgId = resolution.owningOrgId;
+    this.warnIfAmbiguousOrg(phoneE164, resolution.matchedOrgIds, owningOrgId);
+
+    // T-WA-AUTOLEAD (2026-12-10): a number with no lead becomes one, assigned by
+    // the same engine a landing enquiry uses. Before this the number was filed as
+    // a triage contact with no owner and no team: only admins could see the
+    // thread, so the person who should have replied was never told about it, and
+    // none of the visibility rules that already govern every other thread applied
+    // to it. A chat-born lead is an ordinary lead and inherits all of them.
+    if (lead === null && this.inboundLeads !== undefined) {
+      const createdLeadId = await this.inboundLeads.ensureLead({ phoneE164, profileName });
+      if (createdLeadId !== null) {
+        // Re-read instead of building the row here: the lead now carries the
+        // owner, co-owner and project the assignment engine chose, and those are
+        // exactly what the message and the notification depend on.
+        const afterCreate = await this.findLeadForPhone(orgIds, phoneE164);
+        lead = afterCreate.lead;
+        owningOrgId = afterCreate.owningOrgId;
+        this.warnIfAmbiguousOrg(phoneE164, afterCreate.matchedOrgIds, owningOrgId);
       }
-    }
-    if (matchedOrgIds.length > 1) {
-      this.logger.warn(
-        `[whatsapp] inbound from ${phoneE164} matches leads in ${matchedOrgIds.join(
-          ', ',
-        )} - routing to ${owningOrgId}. Same number, multiple tenants; pick manually if this is wrong.`,
-      );
     }
 
     // Filled INSIDE the transaction, consumed after it commits: the

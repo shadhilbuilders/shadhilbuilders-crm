@@ -703,6 +703,108 @@ describe.skipIf(!HAS_DB)('WhatsApp inbound webhook - T-E2b', () => {
     }
   });
 
+  // ── T-WA-AUTOLEAD (2026-12-10) ────────────────────────────────────
+  // A number with no lead used to become an ownerless triage contact that only
+  // an admin could see. It now becomes a lead, and the message is written
+  // against that lead, so the thread has an owner and obeys the same visibility
+  // rules as every other thread.
+  it('creates the lead for an unknown number and stores the message on it', async () => {
+    const org = 'ceid01lpfe1esm8jwsxid41k28';
+    const phone = `94${String(Date.now()).slice(-10)}`.slice(0, 12);
+    const externalId = `wamid.test.autolead.${Date.now()}`;
+    let createdLeadId = '';
+
+    // Stands in for WhatsAppInboundLeadService. The real one calls
+    // PublicLeadsService (assignment engine, project resolution), which has its
+    // own suite; what this test has to prove is that the HANDLER asks for a lead
+    // and then writes the message to it instead of to a contact.
+    const ensureLead = vi.fn(async (input: { phoneE164: string }) => {
+      const created = await directFixtureClient.lead.create({
+        data: {
+          name: 'New User',
+          phone: input.phoneE164,
+          phoneE164: input.phoneE164,
+          source: 'WHATSAPP',
+          teamId: TEST_TEAM_ID,
+          ownerId: TEST_USER_ID,
+          ownerType: 'ADMIN',
+          organizationId: org,
+          projectId: TEST_PROJECT_ID,
+        },
+        select: { id: true },
+      });
+      createdLeadId = created.id;
+      return created.id;
+    });
+    const controller = new WebhooksController(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { ensureLead } as never,
+    );
+
+    try {
+      const result = await controller.whatsappInbound({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: { phone_number_id: '123456' },
+                  contacts: [{ profile: { name: 'Stranger' }, wa_id: phone }],
+                  messages: [
+                    {
+                      from: phone,
+                      id: externalId,
+                      timestamp: '1700000000',
+                      type: 'text',
+                      text: { body: 'is the 3bhk still free?' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(ensureLead).toHaveBeenCalledTimes(1);
+      expect(ensureLead.mock.calls[0]?.[0]).toMatchObject({
+        phoneE164: phone,
+        profileName: 'Stranger',
+      });
+      expect(result.messagesCreated).toBe(1);
+      // The triage queue must stay empty: nobody has to convert this by hand.
+      expect(result.unknownContactsUpserted).toBe(0);
+
+      const message = await directFixtureClient.message.findFirst({
+        where: { externalId },
+        select: { leadId: true, contactId: true, direction: true },
+      });
+      expect(message?.leadId).toBe(createdLeadId);
+      expect(message?.contactId).toBeNull();
+      expect(message?.direction).toBe('IN');
+
+      const contactRows = await directFixtureClient.whatsappUnknownContact.count({
+        where: { phoneE164: phone },
+      });
+      expect(contactRows).toBe(0);
+    } finally {
+      await directFixtureClient.message.deleteMany({ where: { externalId } });
+      await directFixtureClient.webhookEvent.deleteMany({ where: { externalId } });
+      if (createdLeadId !== '') {
+        await directFixtureClient.lead
+          .delete({ where: { id: createdLeadId } })
+          .catch(() => undefined);
+      }
+    }
+  });
+
   // ── T-WA-MULTITENANT (2026-11-19) ────────────────────────────────
   // Both regressions below were live in prod: a status callback for a row in
   // any org other than PUBLIC_ORG_ID matched nothing (the row stayed SENT while

@@ -6,33 +6,33 @@
 //
 //   ┌──────────────────┬──────────────────────────────────────┐
 //   │ conversation list│ chat panel for the SELECTED thread    │
-//   │ (leads + unknown │ (bubbles, 24h window state, composer, │
-//   │  numbers, unread)│  convert-to-lead on unknown numbers)  │
+//   │ (leads, unread)  │ (bubbles, 24h window state, composer) │
 //   └──────────────────┴──────────────────────────────────────┘
 //
 // Selecting a row in the left pane drives the right pane; nothing is loaded
 // until a thread is chosen.
 //
-// ACCESS: managers, admins and owners only. Enforced three times over -
-//   1. the nav item is hidden (`canUseWhatsappInbox` in lib/nav.ts),
+// Every thread is a lead (2026-12-10): a message from a number with no lead
+// creates one and assigns it, so there is no unknown-number list, badge or
+// convert flow here any more.
+//
+// ACCESS: everyone who works a lead, each limited to their own slice -
+//   1. the nav item follows `canUseWhatsappInbox` in lib/nav.ts,
 //   2. this page re-checks and renders "Not authorized" (a direct URL is the
 //      obvious way round a hidden nav item),
-//   3. the backend controller 403s and the RLS policies scope the data.
+//   3. the backend controller 403s and the Message RLS policies do the real
+//      filtering: admins and owners see the org, a manager sees their teams and
+//      their own leads, a telecaller or sales exec sees only their own.
 // A user without access therefore cannot reach the data by any route.
 
-import { Button, Heading, TypographyP, toast } from '@paalstack/react-ui';
+import { Button, Heading, TypographyP } from '@paalstack/react-ui';
 import { LuArrowLeft, LuMessagesSquare } from '@paalstack/react-icons/lu';
 import { useEffect, useState } from 'react';
 
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Skeleton } from '@/components/shared/Skeleton';
-import { WhatsappUnknownContactConvertModal } from '@/components/whatsapp-unknown-contact-convert-modal';
 import { ChatConversationList } from '@/components/whatsapp/ChatConversationList';
 import { ChatThreadPanel, type ChatThreadSelection } from '@/components/whatsapp/ChatThreadPanel';
-import {
-  useWaUnknownContacts,
-  type WhatsappUnknownContactRow,
-} from '@/hooks/queries/whatsapp-unknown-contacts';
 import { useSessionUser } from '@/lib/session';
 import { canUseWhatsappInbox } from '@/lib/session';
 import { projectHref } from '@/lib/nav';
@@ -44,12 +44,6 @@ export default function WhatsappChatPage() {
   const projectSlug = useProjectSlug();
   const [mounted, setMounted] = useState(false);
   const [selected, setSelected] = useState<ChatThreadSelection | null>(null);
-  // The convert modal takes the full contact ROW (it renders the phone and
-  // drives the API call), so this page holds the selected row. The row comes
-  // from the same PENDING queue the admin triage page uses - converting is
-  // that flow, reused rather than reimplemented.
-  const [converting, setConverting] = useState<WhatsappUnknownContactRow | null>(null);
-  const pendingContacts = useWaUnknownContacts({ status: 'PENDING', limit: 100 });
 
   useEffect(() => {
     setMounted(true);
@@ -76,8 +70,8 @@ export default function WhatsappChatPage() {
       <div className="py-24 text-center text-sm">
         <Heading className="mb-2">Not authorized</Heading>
         <TypographyP className="text-muted-foreground">
-          The WhatsApp chat system is available to managers, admins and owners. To message a
-          customer you own, open the lead and use its chat panel.
+          WhatsApp chats are available to staff who work leads. Nothing is shown because this
+          account does not handle WhatsApp conversations.
         </TypographyP>
       </div>
     );
@@ -95,7 +89,7 @@ export default function WhatsappChatPage() {
           },
           { label: 'WhatsApp Chats' },
         ]}
-        subtitle="Every WhatsApp conversation - known customers and numbers not yet linked to a lead"
+        subtitle="Every WhatsApp conversation. A number that writes in becomes a lead and is assigned."
       />
 
       {/* Two panes. The list is hidden on small screens once a thread is
@@ -143,36 +137,12 @@ export default function WhatsappChatPage() {
                 </Button>
               </div>
               <div className="min-h-0 flex-1">
-                <ChatThreadPanel
-                  key={`${selected.kind}:${selected.id}`}
-                  thread={selected}
-                  onConvert={(t) => {
-                    const row = (pendingContacts.data?.rows ?? []).find((c) => c.id === t.id);
-                    if (row === undefined) {
-                      toast.error(
-                        'This number is already being processed - open it from Admin → WhatsApp → WA Unknown.',
-                      );
-                      return;
-                    }
-                    setConverting(row);
-                  }}
-                />
+                <ChatThreadPanel key={`${selected.kind}:${selected.id}`} thread={selected} />
               </div>
             </div>
           )}
         </div>
       </div>
-
-      {/* Convert-to-lead, reusing the EXISTING triage flow rather than
-          reimplementing lead creation for a number. */}
-      <WhatsappUnknownContactConvertModal
-        contact={converting}
-        open={converting !== null}
-        orgId={orgSlug}
-        onOpenChange={(next) => {
-          if (!next) setConverting(null);
-        }}
-      />
     </>
   );
 }

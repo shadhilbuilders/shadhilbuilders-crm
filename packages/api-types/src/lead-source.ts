@@ -29,6 +29,11 @@ export const LEAD_SOURCES = [
   'REFERRAL',
   'WALK_IN',
   'WEBSITE',
+  // A number that wrote to the business on WhatsApp and was not a lead yet
+  // (2026-12-10). Its own token, not OTHER: the inbound handler creates these
+  // leads without a form, so "how many arrive on WhatsApp" and "route them to
+  // this team" are both real questions the source has to answer.
+  'WHATSAPP',
 ] as const;
 
 export const LeadSourceSchema = z.enum(LEAD_SOURCES);
@@ -86,6 +91,14 @@ const SOURCE_ALIASES: Record<string, LeadSource> = {
   walk_in: 'WALK_IN',
   'walk-in': 'WALK_IN',
   site_visit: 'WALK_IN',
+  // Inbound chat (2026-12-10): a number that messaged the business and had no
+  // lead yet. The webhook passes these tokens; the rest are what a human or a
+  // future integration tends to type.
+  whatsapp: 'WHATSAPP',
+  wa: 'WHATSAPP',
+  wa_inbound: 'WHATSAPP',
+  whatsapp_inbound: 'WHATSAPP',
+  wa_chat: 'WHATSAPP',
   // Explicit catch-all
   other: 'OTHER',
   unknown: 'OTHER',

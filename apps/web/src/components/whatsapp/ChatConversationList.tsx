@@ -8,8 +8,9 @@
 //
 // Data comes from GET /api/chat/conversations, which is SERVER-filtered
 // (search / kind / unread-only / paging) - the list never sifts a loaded page
-// client-side. Both thread types appear here: known leads (by name) and
-// not-yet-converted numbers (by number).
+// client-side. Every thread here is a LEAD: a message from a number with no
+// lead creates one (2026-12-10), so there is no separate "unknown number"
+// bucket to list or badge any more.
 
 import {
   Badge,
@@ -29,13 +30,12 @@ import { dateIntl } from '@/lib/format';
 
 import type { ChatThreadSelection } from './ChatThreadPanel';
 
-type FilterMode = 'ALL' | 'UNREAD' | 'LEAD' | 'CONTACT';
+type FilterMode = 'ALL' | 'UNREAD' | 'LEAD';
 
 const FILTERS: ReadonlyArray<{ value: FilterMode; label: string }> = [
   { value: 'ALL', label: 'All' },
   { value: 'UNREAD', label: 'Unread' },
   { value: 'LEAD', label: 'Leads' },
-  { value: 'CONTACT', label: 'Unknown' },
 ];
 
 /**
@@ -81,7 +81,7 @@ export function ChatConversationList({
 
   const query = useChatConversations({
     ...(effectiveSearch.length > 0 ? { search: effectiveSearch } : {}),
-    ...(filter === 'LEAD' || filter === 'CONTACT' ? { kind: filter } : {}),
+    ...(filter === 'LEAD' ? { kind: filter } : {}),
     ...(filter === 'UNREAD' ? { unreadOnly: true } : {}),
     limit: 50,
   });
@@ -187,14 +187,6 @@ export function ChatConversationList({
                           {conversationTime(row.lastMessageAt)}
                         </span>
                       </span>
-                      {/* A contact whose number matches a lead: show the phone
-                          as the subtitle so the two identifiers are visible. */}
-                      {row.threadKind === 'CONTACT' ? (
-                        <span className="text-muted-foreground block truncate text-[10px]">
-                          {row.phoneE164}
-                          {row.linkedLeadId !== null ? ' · linked to a lead' : ''}
-                        </span>
-                      ) : null}
                       <span className="mt-0.5 flex items-center justify-between gap-2">
                         <span className="text-muted-foreground truncate text-xs">
                           {conversationPreview(row.lastMessageBody, row.lastMessageDirection)}

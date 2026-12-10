@@ -19,6 +19,7 @@ import {
   PrismaLeadgenEventStore,
 } from './meta-leadgen.service';
 import { WebhooksController } from './webhooks.controller';
+import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
 
 @Module({
   // An inbound customer message notifies the lead's owner and co-owner, and
@@ -39,6 +40,9 @@ import { WebhooksController } from './webhooks.controller';
     // Facebook Lead Ads (2026-12-04): dedup + Graph fetch + PublicLeadsService.
     PrismaLeadgenEventStore,
     MetaLeadgenService,
+    // WhatsApp inbound → Lead (2026-12-10). Same PublicLeadsService the leadgen
+    // path uses, so a chat-born lead is assigned by the same engine.
+    WhatsAppInboundLeadService,
     {
       provide: LEADGEN_FETCHER,
       useFactory: () => GraphLeadFetcher.fromEnv(),

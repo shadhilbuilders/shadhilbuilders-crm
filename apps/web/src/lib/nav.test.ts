@@ -84,6 +84,9 @@ describe('lib/nav', () => {
       '/inventory',
       '/plots',
       '/bookings',
+      // 2026-12-10: the chat inbox is not manager-only any more. Everyone who
+      // works a lead may open it; the Message RLS policies limit what they see.
+      '/whatsapp-chat',
       '/notifications',
     ];
     // T-TEAM-AUTHORITATIVE (2026-09-13): MANAGER additionally sees
@@ -122,6 +125,7 @@ describe('lib/nav', () => {
         '/staff',
         '/plots',
         '/bookings',
+        '/whatsapp-chat',
         '/notifications',
       ]);
       expect(hrefs).not.toContain('/inventory');
@@ -177,7 +181,9 @@ describe('lib/nav', () => {
       // Feedback is a WORK surface since 2026-12-04, no longer an admin item.
       expect(hrefs).not.toContain('/admin/feedback');
       expect(hrefs).toContain('/feedback');
-      expect(hrefs).toContain('/admin/whatsapp-unknown-contacts');
+      // WA Unknown left the menu on 2026-12-10: an inbound from an unknown
+      // number now creates a lead, so the triage queue has nothing to fill it.
+      expect(hrefs).not.toContain('/admin/whatsapp-unknown-contacts');
       const overview = items.find((i) => i.href === '/admin/overview' && i.group === 'admin');
       expect(overview?.scoped).toBe(false);
     });
@@ -360,21 +366,21 @@ describe('lib/nav', () => {
     });
   });
 
-  // T-WA-INBOX: the chat inbox is a managers-and-above page. The nav item is
-  // the FIRST of three gates (nav hidden -> page re-checks -> backend 403), so
-  // this rule is worth pinning: a role regression here would expose a page
-  // whose whole purpose is customer conversations.
-  describe('WhatsApp Chats visibility (MANAGER/ADMIN/OWNER only)', () => {
+  // WhatsApp inbox: the nav item is the FIRST of three gates (nav -> page
+  // re-check -> backend 403 -> RLS). Since 2026-12-10 it follows the same role
+  // set as the Message policies: everyone who works a lead is admitted, and the
+  // database limits the rows.
+  describe('WhatsApp Chats visibility (everyone who works a lead)', () => {
     const href = '/whatsapp-chat';
 
-    it('is visible to MANAGER, ADMIN and OWNER', () => {
-      for (const role of ['MANAGER', 'ADMIN', 'OWNER'] as const) {
+    it('is visible to every staff role that works a lead', () => {
+      for (const role of ['MANAGER', 'ADMIN', 'OWNER', 'TELECALLER', 'SALES_EXEC'] as const) {
         expect(flattenNavHrefs(getVisibleNav(role))).toContain(href);
       }
     });
 
-    it('is hidden from TELECALLER and SALES_EXEC', () => {
-      for (const role of ['TELECALLER', 'SALES_EXEC'] as const) {
+    it('stays hidden from roles that do not run conversations', () => {
+      for (const role of ['ENGINEER', 'CUSTOMER'] as const) {
         expect(flattenNavHrefs(getVisibleNav(role))).not.toContain(href);
       }
     });

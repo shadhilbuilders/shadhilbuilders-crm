@@ -282,13 +282,10 @@ export const NAV_ITEMS: readonly NavItem[] = [
     group: 'admin',
     scoped: false,
     children: [
-      {
-        href: '/admin/whatsapp-unknown-contacts',
-        label: 'WA Unknown',
-        icon: LuMessageCircleQuestion,
-        group: 'admin',
-        scoped: false,
-      },
+      // WA Unknown was removed from the menu on 2026-12-10: an inbound message
+      // from an unknown number now creates a lead, so the triage queue has
+      // nothing to fill it. The route stays for one release in case of a
+      // bookmark, then goes.
       {
         href: '/admin/whatsapp-delivery',
         label: 'WA Delivery',

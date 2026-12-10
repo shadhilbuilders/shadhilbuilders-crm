@@ -894,59 +894,13 @@ export class ChatService {
                     TIMESTAMP '1970-01-01')
           ) unread ON TRUE
 
-          UNION ALL
-
-          -- Not-yet-converted numbers. A number that is ALREADY linked to a
-          -- lead by phone is deliberately EXCLUDED here: it would show the
-          -- same conversation twice, once under the lead's name and once under
-          -- the bare number. The product rule is "if the number is linked to a
-          -- lead, show the lead" - so the lead row above wins.
-          SELECT
-            'CONTACT'                                 AS thread_kind,
-            c.id                                      AS thread_id,
-            c."phoneE164"                             AS display_name,
-            c."phoneE164"                             AS phone_e164,
-            linked.id                                 AS linked_lead_id,
-            NULL                                      AS project_name,
-            COALESCE(last_msg.body, '')               AS last_message_body,
-            last_msg.template_name                    AS template_name,
-            last_msg.template_vars                    AS template_vars,
-            last_msg.send_type                        AS send_type,
-            COALESCE(last_msg.direction::text, 'IN')  AS last_message_direction,
-            last_msg."createdAt"                      AS last_message_at,
-            last_in."createdAt"                       AS last_inbound_at,
-            COALESCE(unread.cnt, 0)                   AS unread_count
-          FROM "WhatsappUnknownContact" c
-          LEFT JOIN "Lead" linked ON linked."phoneE164" = c."phoneE164"
-          JOIN LATERAL (
-            SELECT m.body, m.direction, m."createdAt",
-                   o."templateName" AS template_name,
-                   o."templateVars" AS template_vars,
-                   o."sendType"::text AS send_type
-            FROM "Message" m
-            LEFT JOIN "OutboundMessage" o ON o."messageId" = m.id
-            WHERE m."contactId" = c.id AND m.channel = 'WHATSAPP'
-            ORDER BY m."createdAt" DESC
-            LIMIT 1
-          ) last_msg ON TRUE
-          LEFT JOIN LATERAL (
-            SELECT m."createdAt"
-            FROM "Message" m
-            WHERE m."contactId" = c.id AND m.direction = 'IN'
-            ORDER BY m."createdAt" DESC
-            LIMIT 1
-          ) last_in ON TRUE
-          LEFT JOIN LATERAL (
-            SELECT count(*) AS cnt
-            FROM "Message" m
-            WHERE m."contactId" = c.id
-              AND m.direction = 'IN'
-              AND m."createdAt" > COALESCE(
-                    (SELECT rs."lastReadAt" FROM "ChatReadState" rs
-                     WHERE rs."userId" = $1 AND rs."contactId" = c.id),
-                    TIMESTAMP '1970-01-01')
-          ) unread ON TRUE
-          WHERE linked.id IS NULL
+          -- (removed 2026-12-10) A second UNION branch listed
+          -- WhatsappUnknownContact threads here. An inbound message from a number
+          -- with no lead now CREATES the lead (WhatsAppInboundLeadService), so
+          -- there is no such thread: the branch above covers it, with an owner, a
+          -- team and the same visibility rules as every other lead. Legacy contact
+          -- rows from before that change are moved onto their leads by
+          -- scripts/migrate-wa-unknown-contacts.ts.
         )
         SELECT * FROM threads
         WHERE ($2::text IS NULL
@@ -995,10 +949,6 @@ export class ChatService {
            SELECT l.id FROM "Lead" l
              WHERE EXISTS (SELECT 1 FROM "Message" m
                            WHERE m."leadId" = l.id AND m.channel = 'WHATSAPP')
-           UNION ALL
-           SELECT c.id FROM "WhatsappUnknownContact" c
-             WHERE NOT EXISTS (SELECT 1 FROM "Lead" x WHERE x."phoneE164" = c."phoneE164")
-               AND EXISTS (SELECT 1 FROM "Message" m WHERE m."contactId" = c.id)
          ) t`,
       );
 
