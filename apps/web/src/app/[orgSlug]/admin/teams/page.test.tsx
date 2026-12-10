@@ -176,6 +176,41 @@ describe('TeamsPage - org teams list', () => {
     expect(on?.getAttribute('aria-label')).toBe('Assign leads to Takes Work');
   });
 
+  it('names the switch for what it does, and a closed team reads "No leads" whatever its auto-assign says', async () => {
+    // 2026-12-10: "Takes leads" read like a preference. It is the outer routing
+    // gate - off means nothing routes here - so the header says "Receives
+    // leads", and the badge for a closed team says "No leads" even when
+    // auto-assign is switched on, because the gate wins on every path.
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', role: 'ADMIN', name: 'Admin', email: 'a@x' },
+      isPending: false,
+      error: null,
+    });
+    mocks.useTeams.mockReturnValue({
+      data: [
+        {
+          id: 't-closed',
+          name: 'Site Crew',
+          defaultAssigneeId: null,
+          memberCount: 3,
+          managerId: null,
+          managerName: null,
+          autoAssignLeads: true,
+          acceptsLeads: false,
+          ownerName: 'Deepak Owner',
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    await mount();
+    expect(container?.textContent).toContain('Receives leads');
+    expect(container?.textContent).not.toContain('Takes leads');
+    const badge = container?.querySelector('[data-qa="team-auto-assign-t-closed"]');
+    expect(badge?.textContent?.trim()).toBe('No leads');
+  });
+
   it('the lead switch does not navigate - clicking it (or its label) stays put', async () => {
     // Owner report, 2026-12-04: flipping the switch opened the team page, because
     // the whole row is a click target. The switch and the "On"/"Off" label belong

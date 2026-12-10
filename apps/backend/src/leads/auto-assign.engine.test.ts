@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   orderTeamsForRotation,
   pickAutoAssignCandidate,
+  poolAcrossTeams,
   type AutoAssignCandidate,
   type RotationTeam,
 } from './auto-assign.engine';
@@ -210,5 +211,75 @@ describe('T-MAXOPENLEADS: the cap is an eligibility gate, not a score penalty', 
       kind: 'picked',
       userId: 'tc-expert',
     });
+  });
+});
+
+// T-POOL-EQUAL (2026-12-10, owner): "leads needs to spread across all team
+// telecaller equally when auto-assign is on". Teams no longer take turns; every
+// telecaller of every auto-assign team competes in one pool, one entry per
+// person.
+describe('poolAcrossTeams', () => {
+  it('merges memberships from every team into one entry per person', () => {
+    const pooled = poolAcrossTeams(
+      [
+        { userId: 'a', teamId: 'team-1', weight: 1 },
+        { userId: 'b', teamId: 'team-1', weight: 1 },
+        { userId: 'c', teamId: 'team-2', weight: 1 },
+      ],
+      new Map([
+        ['a', 2],
+        ['b', 0],
+        ['c', 0],
+      ]),
+    );
+    expect(pooled.map((p) => p.userId).sort()).toEqual(['a', 'b', 'c']);
+    expect(pooled.find((p) => p.userId === 'a')?.openLeads).toBe(2);
+    // ...and the pick over that pool is the least-loaded person, whichever team
+    // they sit on. Team size plays no part.
+    const pick = pickAutoAssignCandidate(pooled);
+    expect(pick.kind).toBe('picked');
+    if (pick.kind === 'picked') expect(['b', 'c']).toContain(pick.userId);
+  });
+
+  it('counts a person on two teams once, with the HIGHEST weight', () => {
+    const pooled = poolAcrossTeams(
+      [
+        { userId: 'dup', teamId: 'team-1', weight: 1 },
+        { userId: 'dup', teamId: 'team-2', weight: 4 },
+      ],
+      new Map(),
+    );
+    expect(pooled).toHaveLength(1);
+    expect(pooled[0]!.weight).toBe(4);
+  });
+
+  it('counts a person on two teams once, with the STRICTEST cap', () => {
+    const pooled = poolAcrossTeams(
+      [
+        { userId: 'dup', teamId: 'team-1', weight: 1, maxOpenLeads: null },
+        { userId: 'dup', teamId: 'team-2', weight: 1, maxOpenLeads: 3 },
+      ],
+      new Map(),
+    );
+    // A second seat must not raise the ceiling: 3, not "uncapped".
+    expect(pooled[0]!.maxOpenLeads).toBe(3);
+  });
+
+  it('an uncapped seat does not override a capped one, and vice versa', () => {
+    const capped = poolAcrossTeams(
+      [{ userId: 'x', teamId: 't', weight: 1, maxOpenLeads: 2 }],
+      new Map(),
+    );
+    expect(capped[0]!.maxOpenLeads).toBe(2);
+    const uncapped = poolAcrossTeams(
+      [{ userId: 'y', teamId: 't', weight: 1, maxOpenLeads: null }],
+      new Map(),
+    );
+    expect(uncapped[0]!.maxOpenLeads).toBeNull();
+  });
+
+  it('remembers which team the winning seat belongs to (for the audit)', () => {
+    const pooled = poolAcrossTeams([{ userId: 'a', teamId: 'team-7', weight: 1 }], new Map());
+    expect(pooled[0]!.teamId).toBe('team-7');
   });
 });

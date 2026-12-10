@@ -76,6 +76,12 @@ export function TeamFormBody({
     [managersQuery.data],
   );
 
+  // The outer routing gate (T-TEAM-LEADS-CLOSED). A team that does not receive
+  // leads cannot have a working auto-assign mode, so the switch below is
+  // disabled rather than acceptable-but-inert. Create mode is always "receives":
+  // a new team starts open and the switch lives on the Teams list.
+  const receivesLeads = team?.acceptsLeads !== false;
+
   const form = useForm<TeamFormValues>({
     resolver: zodResolver(CreateTeamDtoSchema),
     defaultValues: {
@@ -161,17 +167,36 @@ export function TeamFormBody({
       // on/off), wired through a `custom` field because Form has no native
       // `switch` field type. `checked`/`onCheckedChange` map to RHF's
       // field.value/onChange; the Switch's Base UI root reads `checked`.
+      //
+      // 2026-12-10: disabled when the team does not receive leads. The outer
+      // gate wins on every routing path, so switching this on for a closed team
+      // is a setting that can never take effect - the exact kind of silent lie
+      // that gets debugged for an hour. Say why instead of letting it be set.
       type: 'custom',
       name: 'autoAssignLeads',
       render: ({ field }) => (
-        <div className="flex items-center gap-2">
-          <Switch
-            id="auto-assign-leads"
-            checked={Boolean(field.value)}
-            onCheckedChange={(checked) => field.onChange(!!checked)}
-            aria-label="Auto-assign new leads to the least-loaded telecaller"
-          />
-          <Label htmlFor="auto-assign-leads">Auto-assign new leads</Label>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Switch
+              id="auto-assign-leads"
+              checked={Boolean(field.value)}
+              disabled={!receivesLeads}
+              onCheckedChange={(checked) => field.onChange(!!checked)}
+              aria-label="Auto-assign new leads to the least-loaded telecaller"
+            />
+            <Label
+              htmlFor="auto-assign-leads"
+              className={receivesLeads ? undefined : 'text-muted-foreground'}
+            >
+              Auto-assign new leads
+            </Label>
+          </div>
+          {receivesLeads ? null : (
+            <p className="text-muted-foreground text-xs">
+              This team does not receive leads, so this has no effect. Switch Receives leads on
+              first.
+            </p>
+          )}
         </div>
       ),
     },

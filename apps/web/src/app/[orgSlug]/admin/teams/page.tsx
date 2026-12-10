@@ -155,7 +155,9 @@ export default function TeamsPage() {
               {
                 onSuccess: () =>
                   toast.success(
-                    next ? `${team.name} now takes leads` : `${team.name} no longer takes leads`,
+                    next
+                      ? `${team.name} now receives leads`
+                      : `${team.name} no longer receives leads`,
                   ),
                 onError: (error: unknown) =>
                   toast.error(error instanceof Error ? error.message : 'Could not save the switch'),
@@ -333,17 +335,22 @@ function TeamsTable({
         // the switch is not merely advisory. Existing leads stay where they are -
         // closing a team is a routing decision, not a migration.
         id: 'acceptsLeads',
-        // The header carries the meaning, because a switch labelled "Takes
-        // leads" is ambiguous until you know which way is which (owner request,
-        // 2026-12-04).
+        // The header carries the meaning, because a bare switch is ambiguous
+        // until you know which way is which (owner request, 2026-12-04).
+        //
+        // 2026-12-10: "Takes leads" read like a preference. This is a routing
+        // kill switch - off means nothing routes here and an explicit attempt is
+        // refused too - so it now says "Receives leads", the outer gate of a
+        // two-switch model (this one: is the team a destination at all; the
+        // auto-assign one: telecallers or the manager).
         header: () => (
           <span className="inline-flex items-center gap-1">
-            Takes leads
+            Receives leads
             <TooltipProvider>
               <TooltipRoot>
                 <TooltipTrigger
                   className="text-muted-foreground/60 hover:text-muted-foreground inline-flex cursor-help items-center"
-                  aria-label="What does Takes leads mean?"
+                  aria-label="What does Receives leads mean?"
                   data-qa="teams-takes-leads-info"
                 >
                   <LuInfo className="size-3.5" />
@@ -356,9 +363,11 @@ function TeamsTable({
                       subject to the team&apos;s auto-assign setting.
                     </p>
                     <p>
-                      <span className="font-medium">Off</span> - nobody assigns a lead to this team:
-                      not the round-robin, not auto-assign, not the team&apos;s own manager, and not
-                      an admin picking it by hand. The team keeps its members, projects and visits.
+                      <span className="font-medium">Off</span> - nothing routes here, whatever the
+                      auto-assign setting says: not the round-robin, not auto-assign, not the
+                      team&apos;s own manager, and not an admin picking it by hand. Use it for a
+                      team that must never receive leads, such as a site crew. The team keeps its
+                      members, projects and visits.
                     </p>
                     <p>Leads already on the team stay where they are.</p>
                   </div>

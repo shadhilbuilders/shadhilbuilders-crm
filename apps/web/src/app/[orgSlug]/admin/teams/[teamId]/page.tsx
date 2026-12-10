@@ -142,7 +142,7 @@ export default function TeamRosterPage() {
                 // T-TEAM-LEADS-CLOSED (2026-12-04): say it here too. A team
                 // that stopped receiving leads and does not say so on its own
                 // page is the kind of thing that gets debugged for an hour.
-                team.acceptsLeads === false ? 'Does not take leads.' : null,
+                team.acceptsLeads === false ? 'Does not receive leads.' : null,
               ]
                 .filter(Boolean)
                 .join(' ')

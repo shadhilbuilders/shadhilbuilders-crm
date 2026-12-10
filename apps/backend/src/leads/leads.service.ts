@@ -95,6 +95,7 @@ import {
 import {
   orderTeamsForRotation,
   pickAutoAssignCandidate,
+  poolAcrossTeams,
   type AutoAssignCandidate,
 } from './auto-assign.engine';
 
@@ -2815,46 +2816,69 @@ export class LeadsService {
     });
     const openByOwner = new Map(openCounts.map((g) => [g.ownerId, g._count._all]));
 
-    for (const pt of orderTeamsForRotation(projectTeams)) {
-      const teamTelecallers = telecallerMembers.filter((m) => m.teamId === pt.teamId);
-      // An empty team never hands its manager a lead.
-      if (teamTelecallers.length === 0) {
-        skipped.push({ teamId: pt.teamId, reason: 'no-telecallers' });
-        continue;
-      }
+    // T-POOL-EQUAL (2026-12-10, owner): "leads needs to spread across all team
+    // telecaller equally when auto-assign is on".
+    //
+    // The team turn is gone from the pick. Before this, teams took one lead each
+    // in strict rotation regardless of headcount, so a team of one took half of
+    // everything while a team of five shared the other half. Now every telecaller
+    // on every auto-assign team competes in ONE pool on the same score
+    // (openLeads / weight), which makes an equal share per PERSON when the
+    // weights are equal, a weight-proportional share when they are not, and
+    // still respects each member's maxOpenLeads ceiling as a hard gate.
+    //
+    // A team that has leads switched off contributes nobody: `poolTeams` is
+    // filtered to acceptsLeads teams, and `members` was already restricted to
+    // them. A person on two auto-assign teams is pooled once (see
+    // poolAcrossTeams), with the highest weight and the strictest cap.
+    const poolTeams = projectTeams.filter(
+      (pt) => pt.team.autoAssignLeads === true && pt.team.acceptsLeads !== false,
+    );
+    const poolTeamIds = new Set(poolTeams.map((pt) => pt.teamId));
+    const poolMembers = telecallerMembers.filter((m) => poolTeamIds.has(m.teamId));
 
+    const pooled = poolAcrossTeams(poolMembers, openByOwner);
+    const poolPick = pickAutoAssignCandidate(pooled);
+    if (poolPick.kind === 'picked') {
+      const winner = pooled.find((c) => c.userId === poolPick.userId)!;
+      const winnerTeam = projectTeams.find((pt) => pt.teamId === winner.teamId);
+      await this.advanceTeamCursor(client, dto.projectId, winner.teamId);
+      return {
+        kind: 'telecaller',
+        userId: poolPick.userId,
+        resolution: { kind: 'auto-assign', userId: poolPick.userId },
+        ownerType: 'TELECALLER',
+        routing: {
+          branch: 'team-telecaller',
+          chosenTeamId: winner.teamId,
+          previousLastAssignedAt:
+            winnerTeam?.lastAssignedAt === null || winnerTeam?.lastAssignedAt === undefined
+              ? null
+              : winnerTeam.lastAssignedAt.toISOString(),
+          skipped,
+        },
+      };
+    }
+
+    // Why the pool could not serve this lead. Never silent - the audit log
+    // carries a reason per team, so "leads stopped arriving" is answerable.
+    for (const pt of poolTeams) {
+      const inTeam = poolMembers.filter((m) => m.teamId === pt.teamId);
+      skipped.push({
+        teamId: pt.teamId,
+        reason: inTeam.length === 0 ? 'no-telecallers' : 'at-capacity',
+      });
+    }
+
+    // A manager-led team (auto-assign off) still receives work when the pool
+    // cannot serve the lead: its own manager, in rotation order. This is the
+    // safety net, not the main path - an auto-assign lead belongs to a
+    // telecaller - and it keeps a mixed project from stranding leads while an
+    // all-telecaller project never routes to a manager at all.
+    for (const pt of orderTeamsForRotation(
+      projectTeams.filter((team) => team.team.autoAssignLeads !== true),
+    )) {
       const previous = pt.lastAssignedAt === null ? null : pt.lastAssignedAt.toISOString();
-
-      if (pt.team.autoAssignLeads === true) {
-        // `maxOpenLeads` is read from THIS team's membership row: a person's
-        // ceiling is per team, and the pick is per team.
-        const candidates: AutoAssignCandidate[] = teamTelecallers.map((m) => ({
-          userId: m.userId,
-          openLeads: openByOwner.get(m.userId) ?? 0,
-          weight: m.weight,
-          maxOpenLeads: m.maxOpenLeads ?? null,
-        }));
-        const pick = pickAutoAssignCandidate(candidates);
-        if (pick.kind === 'no-eligible') {
-          skipped.push({ teamId: pt.teamId, reason: 'at-capacity' });
-          continue;
-        }
-        await this.advanceTeamCursor(client, dto.projectId, pt.teamId);
-        return {
-          kind: 'telecaller',
-          userId: pick.userId,
-          resolution: { kind: 'auto-assign', userId: pick.userId },
-          ownerType: 'TELECALLER',
-          routing: {
-            branch: 'team-telecaller',
-            chosenTeamId: pt.teamId,
-            previousLastAssignedAt: previous,
-            skipped,
-          },
-        };
-      }
-
-      // OFF team: its turn goes straight to its manager.
       const managerId = pt.team.managerId;
       if (managerId === null) {
         skipped.push({ teamId: pt.teamId, reason: 'no-manager' });

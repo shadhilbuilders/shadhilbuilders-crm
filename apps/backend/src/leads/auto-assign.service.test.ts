@@ -1039,13 +1039,14 @@ describe('rule chain on create: a NEW lead never auto-routes to a sales exec', (
 // T-TEAM-ROUND-ROBIN (2026-10-08): strict team rotation
 // ────────────────────────────────────────────────────────────────────────────
 //
-// Every team linked to the project takes turns, one lead each, regardless of
-// headcount or load. ON team -> its least-loaded telecaller; OFF team -> its
-// manager directly. A team with no telecallers is skipped (its manager never
-// gets a lead just because the team is empty).
+// T-POOL-EQUAL (2026-12-10, owner): "leads needs to spread across all team
+// telecaller equally when auto-assign is on". Every telecaller on every
+// auto-assign team of the project shares ONE pool, scored by openLeads/weight,
+// so the share is equal per PERSON rather than per team. Teams that do not
+// auto-assign contribute nobody to the pool and are only used as a fallback
+// when the pool cannot serve the lead (every telecaller at their ceiling).
 //
-// Each test builds its OWN project so rotation cursors start at NULL and the
-// order is fully determined by team id.
+// Each test builds its OWN project so state cannot leak between cases.
 
 interface TeamSpec {
   key: string;
@@ -1135,8 +1136,8 @@ async function createLeadIn(fx: RrFixture, teamKey: string, extra: Record<string
   return lead;
 }
 
-describe('team round-robin: ON team -> telecaller, OFF team -> manager', () => {
-  it('alternates A telecaller, B manager, A telecaller, B manager... for an ON/OFF pair', async () => {
+describe('project pool: ON teams -> telecallers, OFF managers only as a fallback', () => {
+  it('spreads every lead over the ON team telecallers and never to a manager while it can', async () => {
     if (prisma === null) return;
     const fx = await buildRrFixture('alt', [
       { key: 'a', on: true, hasManager: true, telecallers: 2 },
@@ -1147,15 +1148,74 @@ describe('team round-robin: ON team -> telecaller, OFF team -> manager', () => {
 
     const a = fx.teams.a!;
     const b = fx.teams.b!;
-    // Odd turns: team A -> one of A's telecallers. Even turns: team B -> B's
-    // manager, NOT one of B's three telecallers.
-    owners.forEach((owner, i) => {
-      if (i % 2 === 0) expect(a.telecallerIds).toContain(owner);
-      else expect(owner).toBe(b.managerId);
+    // Every lead goes to A's telecallers, evenly: 3 each across the two.
+    owners.forEach((owner) => expect(a.telecallerIds).toContain(owner));
+    const counts = new Map<string, number>();
+    for (const owner of owners) counts.set(owner, (counts.get(owner) ?? 0) + 1);
+    expect([...counts.values()]).toEqual([3, 3]);
+    // B contributes nobody: not its manager (it never got a turn) and not its
+    // three telecallers (its auto-assign is off, so they are not in the pool).
+    expect(owners).not.toContain(b.managerId);
+    b.telecallerIds.forEach((id) => expect(owners).not.toContain(id));
+  });
+
+  it('gives a one-person team and a three-person team the same share PER PERSON', async () => {
+    if (prisma === null) return;
+    // The owner's instruction, as a test: unequal team sizes must not tilt the
+    // deal. Strict per-team turns used to give A's single telecaller 50% of
+    // every lead; pooling gives each of the four people 25%.
+    const fx = await buildRrFixture('equal', [
+      { key: 'a', on: true, hasManager: true, telecallers: 1 },
+      { key: 'b', on: true, hasManager: true, telecallers: 3 },
+    ]);
+    const owners: string[] = [];
+    for (let i = 0; i < 8; i++) owners.push((await createLeadIn(fx, 'a')).ownerId);
+
+    const counts = new Map<string, number>();
+    for (const owner of owners) counts.set(owner, (counts.get(owner) ?? 0) + 1);
+    expect(counts.size).toBe(4);
+    expect([...counts.values()]).toEqual([2, 2, 2, 2]);
+    // Nobody in either team's manager seat: the pool served every lead.
+    expect(owners).not.toContain(fx.teams.a!.managerId);
+    expect(owners).not.toContain(fx.teams.b!.managerId);
+  });
+
+  it('respects weight across teams: a heavier member of one team beats a lighter one elsewhere', async () => {
+    if (prisma === null) return;
+    const fx = await buildRrFixture('weighted', [
+      { key: 'a', on: true, hasManager: true, telecallers: 1 },
+      { key: 'b', on: true, hasManager: true, telecallers: 1 },
+    ]);
+    // Reweight B's telecaller to 3 after the fixture seeded weight 1.
+    await seed(async (db) => {
+      await db.teamMember.updateMany({
+        where: { userId: fx.teams.b!.telecallerIds[0]! },
+        data: { weight: 3 },
+      });
     });
-    // Within team A the least-loaded rule spreads the 3 A-turns over 2 people.
-    const aPicks = owners.filter((_, i) => i % 2 === 0);
-    expect(new Set(aPicks).size).toBe(2);
+
+    const owners: string[] = [];
+    for (let i = 0; i < 8; i++) owners.push((await createLeadIn(fx, 'a')).ownerId);
+
+    const heavy = owners.filter((o) => o === fx.teams.b!.telecallerIds[0]).length;
+    const light = owners.filter((o) => o === fx.teams.a!.telecallerIds[0]).length;
+    // 3:1 split - the weight is the share, exactly as within a single team.
+    expect({ heavy, light }).toEqual({ heavy: 6, light: 2 });
+  });
+
+  it('falls back to the OFF team manager once every pooled telecaller is at their ceiling', async () => {
+    if (prisma === null) return;
+    const fx = await buildRrFixture('altcap', [
+      { key: 'a', on: true, hasManager: true, telecallers: 1, maxOpenLeads: 1 },
+      { key: 'b', on: false, hasManager: true, telecallers: 1 },
+    ]);
+    const first = await createLeadIn(fx, 'a');
+    expect(first.ownerId).toBe(fx.teams.a!.telecallerIds[0]);
+
+    // A's only telecaller now sits at their ceiling, so the pool is empty and
+    // the manager-led team takes the next lead instead of the ceiling breaking.
+    const second = await createLeadIn(fx, 'a');
+    expect(second.ownerId).toBe(fx.teams.b!.managerId);
   });
 
   it('a team with NO telecallers is skipped - its manager never receives a lead', async () => {
@@ -1260,11 +1320,11 @@ describe('team round-robin: ON team -> telecaller, OFF team -> manager', () => {
       chosenTeamId: fx.teams.a!.id,
       previousLastAssignedAt: null,
     });
-    expect(r2).toMatchObject({
-      branch: 'team-manager',
-      chosenTeamId: fx.teams.b!.id,
-      previousLastAssignedAt: null,
-    });
+    // Same team (the pool, not a turn), but the cursor was advanced by the first
+    // lead - that is what `previousLastAssignedAt` is for.
+    expect(r2.branch).toBe('team-telecaller');
+    expect(r2.chosenTeamId).toBe(fx.teams.a!.id);
+    expect(r2.previousLastAssignedAt).not.toBeNull();
   });
 
   it('a lead created in an OFF team goes to ITS manager and does not advance the rotation', async () => {
@@ -1320,22 +1380,28 @@ describe('team round-robin: ON team -> telecaller, OFF team -> manager', () => {
     expect(owners).toEqual([fx.teams.a!.telecallerIds[0]!, fx.teams.b!.telecallerIds[0]!].sort());
   });
 
-  it('an OFF team whose "manager" is an ADMIN (not a MANAGER; one-owner-per-org forbids seeding a 2nd OWNER, same code path) is skipped, never handed the lead', async () => {
+  it('an OFF team whose "manager" is an ADMIN (not a MANAGER; one-owner-per-org forbids seeding a 2nd OWNER, same code path) is never handed the lead', async () => {
     if (prisma === null) return;
     const fx = await buildRrFixture('ownermgr', [
-      { key: 'a', on: true, hasManager: true, telecallers: 1 },
+      { key: 'a', on: true, hasManager: true, telecallers: 1, maxOpenLeads: 1 },
       { key: 'b', on: false, hasManager: true, telecallers: 1, managerRole: 'ADMIN' },
     ]);
-    const owners: string[] = [];
-    for (let i = 0; i < 3; i++) owners.push((await createLeadIn(fx, 'a')).ownerId);
 
-    expect(owners).not.toContain(fx.teams.b!.managerId);
-    expect(owners).toEqual(Array(3).fill(fx.teams.a!.telecallerIds[0]));
-    // Not silent: the first create records why team B was passed over.
-    const first = await seed((db) =>
+    // First lead fills A's only telecaller to their ceiling, so the second has
+    // to reach the fallback - which must refuse an ADMIN sitting in managerId
+    // and land on the CREATING team's (real) manager instead.
+    const first = await createLeadIn(fx, 'a');
+    expect(first.ownerId).toBe(fx.teams.a!.telecallerIds[0]);
+    const second = await createLeadIn(fx, 'a');
+    expect(second.ownerId).not.toBe(fx.teams.b!.managerId);
+    expect(second.ownerId).toBe(fx.teams.a!.managerId);
+
+    // Not silent: the lead that had to fall back records why team B was passed.
+    const skippedB = await seed((db) =>
       db.auditLog.findFirst({
         where: {
           entityType: 'Lead',
+          entityId: second.id,
           action: 'lead.assigned',
           after: {
             path: ['routing', 'skipped'],
@@ -1345,7 +1411,7 @@ describe('team round-robin: ON team -> telecaller, OFF team -> manager', () => {
         select: { id: true },
       }),
     );
-    expect(first).not.toBeNull();
+    expect(skippedB).not.toBeNull();
   });
 
   it('a lead created in an OFF team whose manager is an ADMIN is NOT handed to that user', async () => {

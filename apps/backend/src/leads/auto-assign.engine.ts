@@ -70,18 +70,22 @@
 // SERVICE in the same query that fetches the pool - the engine receives the
 // number, not the rows.
 
-// ## Team rotation (T-TEAM-ROUND-ROBIN, 2026-10-08)
+// ## One pool per project (T-POOL-EQUAL, 2026-12-10)
 //
-// Equal sharing BETWEEN teams is a strict round-robin over the project's linked
-// teams, one lead per team in turn, regardless of headcount or load. This
-// module only owns the ORDER ("whose turn is it"); the service decides whether
-// a team in that order can actually take the lead (telecaller pool / manager),
-// skips the ones that cannot, and advances the cursor of the one it uses.
+// Sharing is per PERSON, not per team. Every telecaller on every auto-assign
+// team of the project competes in a single pool (poolAcrossTeams), scored by the
+// same openLeads/weight rule, so equal weights mean an equal share each whatever
+// the team sizes are. This replaced a strict per-team round-robin
+// (T-TEAM-ROUND-ROBIN, 2026-10-08), under which a team of one took half of every
+// lead and a team of five shared the other half.
 //
-//   ON team  -> least-loaded telecaller in THAT team (pickAutoAssignCandidate)
-//   OFF team -> that team's manager, as a pending handoff
-//   a team with no telecallers is skipped (its manager never gets a lead just
-//   because the team is empty)
+//   ON team  -> its telecallers join the project pool
+//   OFF team -> contributes nobody; its manager is the FALLBACK when the pool
+//               cannot serve the lead (no telecallers, or all at their ceiling)
+//
+// `orderTeamsForRotation` still exists for that fallback path and for picking the
+// creating team of a teamless admin/owner lead, where "whose turn is it" is
+// still the question being asked.
 
 /** A project-linked team and where it sits in the rotation. */
 export interface RotationTeam {
@@ -91,9 +95,13 @@ export interface RotationTeam {
 }
 
 /**
- * Order teams for rotation: never-routed (null) first, then oldest
- * `lastAssignedAt` first; ties break by teamId so the same input always yields
- * the same order. Returns a NEW array - the input is never mutated.
+ * Order teams longest-waiting first: never-routed (null) first, then oldest
+ * `lastAssignedAt`; ties break by teamId so the same input always yields the
+ * same order. Returns a NEW array - the input is never mutated.
+ *
+ * Used for the manager FALLBACK path and for choosing the creating team of a
+ * teamless admin/owner lead. It no longer decides which team gets a telecaller
+ * lead: that is the project pool (poolAcrossTeams).
  */
 export function orderTeamsForRotation<T extends RotationTeam>(teams: readonly T[]): T[] {
   return [...teams].sort((a, b) => {
@@ -146,6 +154,65 @@ function withinCap(c: AutoAssignCandidate): boolean {
   const cap = c.maxOpenLeads;
   if (cap === null || cap === undefined) return true;
   return c.openLeads < cap;
+}
+
+/** A person's seat on one team, as the routing pool sees it. */
+export interface PoolMembership {
+  userId: string;
+  teamId: string;
+  weight: number;
+  maxOpenLeads?: number | null;
+}
+
+/** A pooled candidate, plus the team that seat belongs to (for the audit). */
+export type PooledCandidate = AutoAssignCandidate & { teamId: string };
+
+/** The stricter of two ceilings; `null` means uncapped, so it loses to any cap. */
+function strictestCap(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
+}
+
+/**
+ * T-POOL-EQUAL (2026-12-10, owner): one candidate per PERSON across every
+ * auto-assign team of the project.
+ *
+ * Until this existed, teams took turns - one lead per team regardless of
+ * headcount - and each team's turn went to its own least-loaded telecaller. With
+ * one telecaller on team A and five on team B, A's single person took half of
+ * every lead while five people shared the other half. The owner's instruction was
+ * direct: "leads needs to spread across all team telecaller equally when
+ * auto-assign is on". So the turn is gone from the pick and every telecaller
+ * competes in one pool on the same score.
+ *
+ * A person who holds a seat on two teams enters the pool ONCE, with the HIGHEST
+ * weight and the STRICTEST cap. A second membership is not a second pair of
+ * hands: it must not raise their ceiling, and it must not buy them a bigger
+ * share than the team they were configured for.
+ */
+export function poolAcrossTeams(
+  memberships: readonly PoolMembership[],
+  openLeadsByUser: ReadonlyMap<string, number>,
+): PooledCandidate[] {
+  const byUser = new Map<string, PooledCandidate>();
+  for (const m of memberships) {
+    const cap = m.maxOpenLeads ?? null;
+    const existing = byUser.get(m.userId);
+    if (existing === undefined) {
+      byUser.set(m.userId, {
+        userId: m.userId,
+        teamId: m.teamId,
+        openLeads: openLeadsByUser.get(m.userId) ?? 0,
+        weight: m.weight,
+        maxOpenLeads: cap,
+      });
+      continue;
+    }
+    existing.weight = Math.max(existing.weight, m.weight);
+    existing.maxOpenLeads = strictestCap(existing.maxOpenLeads ?? null, cap);
+  }
+  return [...byUser.values()];
 }
 
 /**
