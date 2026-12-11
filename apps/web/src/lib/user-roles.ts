@@ -15,6 +15,9 @@ export const CREATABLE_FOR_OWNER = [
   'SALES_EXEC',
   'ENGINEER',
   'CUSTOMER',
+  // 2026-12-11: admin-class provisioning, mirroring assertCanCreateRole. A
+  // MARKETING_MANAGER is teamless by design, so it must not require a team.
+  'MARKETING_MANAGER',
 ] as const;
 
 export const CREATABLE_FOR_ADMIN = [
@@ -23,6 +26,7 @@ export const CREATABLE_FOR_ADMIN = [
   'SALES_EXEC',
   'ENGINEER',
   'CUSTOMER',
+  'MARKETING_MANAGER',
 ] as const;
 
 export const CREATABLE_FOR_MANAGER = ['TELECALLER', 'SALES_EXEC'] as const;

@@ -66,6 +66,43 @@ export function isManager(role: Role | undefined): boolean {
 }
 
 /**
+ * The campaign role (2026-12-11). Mirrors `isMarketingManager` in
+ * apps/backend/src/users/roles.ts, which is the authority; this copy exists so
+ * the UI stops offering surfaces the API refuses.
+ */
+export function isMarketingManager(role: Role | undefined): boolean {
+  return role === 'MARKETING_MANAGER';
+}
+
+/**
+ * May this role see a lead's phone and email?
+ *
+ * The server already returns null for this role (the projection in
+ * leads.service), so this helper decides whether the screens that would render
+ * a number are drawn at all. A UI-only hide is not the boundary: the boundary is
+ * the mapper. This is the courtesy that keeps the page honest.
+ */
+export function canSeeLeadContactDetails(role: Role | undefined): boolean {
+  return !isMarketingManager(role);
+}
+
+/** Lead import: admin/manager import anywhere they can see; marketing, granted projects. */
+export function canImportLeads(role: Role | undefined): boolean {
+  return (
+    isAdminLike(role) ||
+    isManager(role) ||
+    role === 'TELECALLER' ||
+    role === 'SALES_EXEC' ||
+    isMarketingManager(role)
+  );
+}
+
+/** Lead export carries the phone column, so the campaign role never gets it. */
+export function canExportLeads(role: Role | undefined): boolean {
+  return isAdminLike(role) || isManager(role);
+}
+
+/**
  * MANAGER, ADMIN, or OWNER - can manage a project's structure (staff
  * membership, phases). Mirrors apps/backend/src/users/roles.ts
  * `canManageProjectMembers`.
@@ -200,6 +237,12 @@ const ROLE_RANK: Record<Role, number> = {
   SALES_EXEC: 1,
   ENGINEER: 1,
   CUSTOMER: 0,
+  // 2026-12-11: 0 like CUSTOMER. Provisioning is the admin class only
+  // (assertCanCreateRole/assertCanChangeRole), so this rank is never the gate -
+  // it exists so the map stays exhaustive. NOTE: this table duplicates
+  // apps/backend/src/users/roles.ts RANK and already disagreed with it on
+  // CUSTOMER (0 here, 1 there). Tracked in TODOS.md; delete one of them.
+  MARKETING_MANAGER: 0,
 };
 
 /** True when the actor strictly outranks the target role (users surface). */

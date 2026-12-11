@@ -628,3 +628,58 @@ against the pre-fix service (reverted and re-run) and pass after it, with the ro
 untouched.
 
 **Effort:** S, as estimated. The work was the audit, not the edit.
+
+## Deferred from the marketing-manager eng review (2026-12-11)
+
+### Delete the second role-rank table in the web
+
+**What:** `apps/web/src/lib/session.ts:195-203` keeps its own `ROLE_RANK`, and it already disagrees
+with `apps/backend/src/users/roles.ts:19-30` on CUSTOMER (0 there, 1 here).
+
+**Why:** two rank tables is the drift the file headers warn about. Today the disagreement is
+harmless because CUSTOMER never reaches that surface; the next role will not be so lucky.
+
+**Pros:** one source of truth; a class of "UI offered what the API refuses" bugs disappears.
+**Cons:** touches every user-management caller; needs its own review because rank mistakes are silent.
+
+**Context:** the web needs the rank for the users table's edit/delete affordances. The backend
+already owns the order; the cheapest fix is an endpoint or a shared constant in `@shadhil/api-types`.
+Start by grepping `ROLE_RANK` for callers.
+
+**Depends on:** nothing. Do it before the next role is added.
+
+### Filter the lead list by campaign and form
+
+**What:** the leads list filters by state, owner, team and project. Add `campaignName` and `formName`
+to `LeadFilterDtoSchema` and the list UI.
+
+**Why:** the columns land with the marketing-manager slice, so the data is there and the filter is
+one more query parameter. A marketing user asking "which leads came from this form" is the second
+question after "how many".
+
+**Pros:** small, uses the existing filter machinery, no new table.
+**Cons:** one more index decision per column; the dropdown needs a distinct-values query.
+
+**Context:** `LeadFilterDtoSchema` in `packages/api-types/src/leads.ts`, `listConditions` in
+`leads.service.ts`, and the filter bar on the leads page. Reuse the `leadSources` bucket query shape
+for the option list.
+
+**Depends on:** the campaign/form columns (slice 3).
+
+### Campaign spend and cost per lead
+
+**What:** pull spend from Meta Insights per campaign and show cost per lead next to the campaign
+bucket.
+
+**Why:** a marketing manager's real question is which campaign produces leads cheaply, not just
+which produces many.
+
+**Pros:** the one number that makes the dashboard a marketing tool rather than a lead count.
+**Cons:** a new Graph permission and token scope, a spend cache with its own staleness, and currency
+handling. This is an integration, not a card.
+
+**Context:** `GraphLeadFetcher` in `meta-leadgen.service.ts` already holds the ads token and the ad
+account resolution, so the read path exists. Insights are a different endpoint with its own rate
+limits. Start with a daily cron into a `CampaignSpend` table rather than a live call.
+
+**Depends on:** campaign/form columns; a decision on storing spend at all.

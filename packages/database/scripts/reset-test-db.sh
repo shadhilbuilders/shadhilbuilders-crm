@@ -23,11 +23,23 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-# Read the two URLs without echoing them (they contain the DB password).
-set -a
-# shellcheck disable=SC1090
-. "$ENV_FILE"
-set +a
+# Read ONLY the keys this script needs.
+#
+# This used to be `set -a; . "$ENV_FILE"`, which runs every value through the
+# shell. Under `set -u` that dies on any `.env` line containing a literal `$`
+# (a password hash): `line 96: pbkdf2: unbound variable`, which took the whole
+# reset down and left the test database half-built. Reading the keys directly
+# also keeps every other secret out of the shell's variable namespace.
+read_env() {
+  local key="$1"
+  # Last assignment wins, matching shell-source semantics. Tolerates an
+  # optional surrounding double quote; never evaluates the value.
+  sed -n "s/^${key}=//p" "$ENV_FILE" | tail -n1 | sed -e 's/^"//' -e 's/"$//'
+}
+DIRECT_DATABASE_URL="$(read_env DIRECT_DATABASE_URL)"
+DATABASE_URL="$(read_env DATABASE_URL)"
+SEED_DATABASE_URL="$(read_env SEED_DATABASE_URL)"
+export DIRECT_DATABASE_URL DATABASE_URL SEED_DATABASE_URL
 
 : "${DIRECT_DATABASE_URL:?DIRECT_DATABASE_URL must be set in .env}"
 

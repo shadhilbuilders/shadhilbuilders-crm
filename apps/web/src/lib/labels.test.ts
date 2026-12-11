@@ -292,6 +292,7 @@ describe('lib/labels', () => {
         TELECALLER: 'Telecaller',
         ENGINEER: 'Site Engineer',
         CUSTOMER: 'Customer',
+        MARKETING_MANAGER: 'Marketing Manager',
       };
       for (const [enumValue, expected] of Object.entries(expectations)) {
         expect(labelFor('role', enumValue)).toBe(expected);

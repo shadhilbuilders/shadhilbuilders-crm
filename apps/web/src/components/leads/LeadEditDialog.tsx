@@ -99,8 +99,13 @@ const LeadEditFormSchema = z
 export type LeadEditTarget = {
   id: string;
   name: string;
-  /** Stored canonical digits. `phoneE164` wins when the row carries both. */
-  phone: string;
+  /**
+   * Stored canonical digits, or null when the reader may not hold the number
+   * (2026-12-11: a MARKETING_MANAGER never gets a phone from the API). Null
+   * seeds an empty field; the dialog is not mounted for that role, so this only
+   * keeps the type honest for every other consumer.
+   */
+  phone: string | null;
   phoneE164?: string | null;
   email?: string | null;
   /**
@@ -159,7 +164,7 @@ export function LeadEditFormBody({
       name: lead.name,
       // Canonical digits, and the country the number already belongs to, so
       // the trigger shows the right flag instead of the form's default.
-      phone: toPhoneInputValue(lead.phoneE164 ?? lead.phone),
+      phone: toPhoneInputValue(lead.phoneE164 ?? lead.phone ?? ''),
       phoneCountry: countryOfStored(lead.phoneE164 ?? lead.phone) ?? DEFAULT_PHONE_COUNTRY,
       email: lead.email ?? '',
       notes: lead.notes ?? '',
@@ -277,7 +282,7 @@ export function LeadEditDialog({ lead, open, onOpenChange, onSaved }: LeadEditDi
   const form = useForm<LeadEditFormValues>({
     defaultValues: {
       name: lead?.name ?? '',
-      phone: toPhoneInputValue(lead?.phoneE164 ?? lead?.phone),
+      phone: toPhoneInputValue(lead?.phoneE164 ?? lead?.phone ?? ''),
       phoneCountry: countryOfStored(lead?.phoneE164 ?? lead?.phone) ?? DEFAULT_PHONE_COUNTRY,
       email: lead?.email ?? '',
       notes: lead?.notes ?? '',
@@ -293,7 +298,7 @@ export function LeadEditDialog({ lead, open, onOpenChange, onSaved }: LeadEditDi
     if (open && lead !== null) {
       form.reset({
         name: lead.name,
-        phone: toPhoneInputValue(lead.phoneE164 ?? lead.phone),
+        phone: toPhoneInputValue(lead.phoneE164 ?? lead.phone ?? ''),
         phoneCountry: countryOfStored(lead.phoneE164 ?? lead.phone) ?? DEFAULT_PHONE_COUNTRY,
         email: lead.email ?? '',
         notes: lead.notes ?? '',

@@ -69,6 +69,7 @@ export type Role =
   | 'TELECALLER'
   | 'ENGINEER'
   | 'CUSTOMER'
+  | 'MARKETING_MANAGER'
   | 'CRON_SERVICE'
   | 'PUBLIC_API'
   | 'INVITE_ACCEPT';
@@ -148,6 +149,11 @@ const ROLES: readonly string[] = [
   // Issue #8 slice 2: buyer role, read-only. Policies:
   // prisma/migrations/20261106160000_customer_portal_slice2.
   'CUSTOMER',
+  // 2026-12-11: campaign role. Policies:
+  // prisma/migrations/20261211010100_marketing_manager_rls. Missing here means
+  // withRlsContext THROWS on the first query of every request, which reads as a
+  // 500 on every page rather than as a role problem.
+  'MARKETING_MANAGER',
   'CRON_SERVICE',
   'PUBLIC_API',
   // 2026-11-20: staff-invite acceptance. GUC-only marker (see the Role doc

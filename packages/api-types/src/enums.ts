@@ -25,6 +25,9 @@ export const RoleSchema = z.enum([
   'TELECALLER',
   'ENGINEER', // issue #7 slice 1: site-staff (upload progress photos only)
   'CUSTOMER', // issue #8 slice 2: buyer (read-only portal; needs customerLeadId)
+  // 2026-12-11: campaign role. Sees only projects granted through
+  // ProjectStaffRole kind='MARKETING'; contact fields are stripped server-side.
+  'MARKETING_MANAGER',
 ]);
 export type Role = z.infer<typeof RoleSchema>;
 

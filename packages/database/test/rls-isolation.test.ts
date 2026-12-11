@@ -1359,6 +1359,15 @@ function roleFromCtx(
   if (ctx.role === 'INVITE_ACCEPT') {
     expect.unreachable('INVITE_ACCEPT belongs in invite-rls-matrix.test.ts, not the 4x8x4 matrix');
   }
+  // MARKETING_MANAGER (2026-12-11) is outside the matrix for the same reason as
+  // CUSTOMER: its lane is a per-person project grant, not a team or an owner, and
+  // a 4x8x4 table cannot express "granted project vs ungranted project". Its
+  // isolation suite is marketing-rls.test.ts.
+  if (ctx.role === 'MARKETING_MANAGER') {
+    expect.unreachable(
+      'MARKETING_MANAGER contexts belong in marketing-rls.test.ts, not the 4x8x4 matrix',
+    );
+  }
   return ctx.role;
 }
 

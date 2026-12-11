@@ -29,6 +29,8 @@ describe('reportingTargetFor - every Role has a decided reporting line', () => {
     ['TELECALLER', 'TEAM_MANAGER'],
     ['ENGINEER', 'TEAM_MANAGER'],
     ['CUSTOMER', 'NONE'],
+    // 2026-12-11: campaign role. No team, no manager.
+    ['MARKETING_MANAGER', 'NONE'],
   ];
 
   it('covers every role in RoleSchema - no role may be added without a decision', () => {
@@ -72,7 +74,7 @@ describe('reportsToTeamManager - the assignable, team-derived roles', () => {
     },
   );
 
-  it.each(['OWNER', 'ADMIN', 'MANAGER', 'CUSTOMER'] as const)(
+  it.each(['OWNER', 'ADMIN', 'MANAGER', 'CUSTOMER', 'MARKETING_MANAGER'] as const)(
     '%s is NOT team-manager derived',
     (role) => {
       expect(reportsToTeamManager(role)).toBe(false);

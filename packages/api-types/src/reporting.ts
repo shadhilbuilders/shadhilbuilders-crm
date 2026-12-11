@@ -61,6 +61,9 @@ export const REPORTING_TARGET_BY_ROLE: Readonly<Record<Role, ReportingTarget>> =
   // (Before this file existed, `showReportsTo = role !== 'OWNER'` gave CUSTOMER
   // a bogus "No manager assigned" row on the user detail page.)
   CUSTOMER: 'NONE',
+  // 2026-12-11: campaign role. No team and no manager - the user detail page
+  // would otherwise render a "No manager assigned" row that means nothing.
+  MARKETING_MANAGER: 'NONE',
 };
 
 /**

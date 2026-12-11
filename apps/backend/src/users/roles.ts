@@ -27,6 +27,10 @@ const RANK: Record<Role, number> = {
   // assertCanCreateRole/assertCanChangeRole pin CUSTOMER to the admin class
   // and MANAGER may never touch a CUSTOMER row.
   CUSTOMER: 1,
+  // 2026-12-11: campaign role. Rank 1 for the same reason as ENGINEER and
+  // CUSTOMER, and the same catch: rank alone would let a MANAGER (rank 2)
+  // create one, so both guards pin it to the admin class explicitly.
+  MARKETING_MANAGER: 1,
 };
 
 export const OWNER: Role = 'OWNER';
@@ -122,6 +126,55 @@ export function canManageProjectMembers(role: Role): boolean {
   return isAdminClass(role) || role === 'MANAGER';
 }
 
+/**
+ * The campaign role (2026-12-11). Mirrors `isMarketingManager` in
+ * apps/web/src/lib/session.ts and the RLS policies in migration
+ * 20261211010100: no team, never a lead owner, reads only granted projects.
+ */
+export function isMarketingManager(role: Role): boolean {
+  return role === 'MARKETING_MANAGER';
+}
+
+/**
+ * True when the actor may see a lead's phone and email.
+ *
+ * The projection, not a column toggle: the mapper returns null for the fields a
+ * role may not hold, so the value never reaches the browser. A marketing manager
+ * is the only role excluded today. Masking was rejected - a mask still ships
+ * most digits and still lets the page answer "is this the number I have".
+ */
+export function canSeeLeadContactDetails(role: Role): boolean {
+  return !isMarketingManager(role);
+}
+
+/**
+ * Lead import (2026-12-11). The working staff import into what they can see; a
+ * marketing manager imports into a granted project only, which the INSERT policy
+ * enforces independently of this helper.
+ */
+export function canImportLeads(role: Role): boolean {
+  return (
+    isAdminClass(role) ||
+    role === 'MANAGER' ||
+    role === 'TELECALLER' ||
+    role === 'SALES_EXEC' ||
+    isMarketingManager(role)
+  );
+}
+
+/**
+ * Lead export carries the phone column, so it is the one lead surface the
+ * campaign role must never reach. Deliberately narrower than import.
+ */
+export function canExportLeads(role: Role): boolean {
+  return isAdminClass(role) || role === 'MANAGER';
+}
+
+/** Only a marketing manager's user page offers the per-project grant editor. */
+export function canHoldMarketingProjects(role: Role): boolean {
+  return isMarketingManager(role);
+}
+
 /** True when the actor's rank is strictly above the target role's rank. */
 export function outranks(actor: Role, target: Role): boolean {
   return RANK[actor] > RANK[target];
@@ -151,6 +204,13 @@ export function assertCanCreateRole(actor: Role, targetRole: Role): void {
   if (targetRole === 'CUSTOMER' && !isAdminClass(actor)) {
     throw new ForbiddenException(
       `${actor} cannot create ${targetRole} users - CUSTOMER provisioning is OWNER/ADMIN only`,
+    );
+  }
+  // 2026-12-11: rank 1 alone would let a MANAGER create one, and a marketing
+  // manager sees every granted project's leads with no team scoping. Admin act.
+  if (targetRole === 'MARKETING_MANAGER' && !isAdminClass(actor)) {
+    throw new ForbiddenException(
+      `${actor} cannot create ${targetRole} users - MARKETING_MANAGER provisioning is OWNER/ADMIN only`,
     );
   }
   if (RANK[actor] <= RANK[targetRole]) {
@@ -185,6 +245,18 @@ export function assertCanChangeRole(actor: Role, targetRole: Role, newRole: Role
   if ((newRole === 'CUSTOMER' || targetRole === 'CUSTOMER') && !isAdminClass(actor)) {
     throw new ForbiddenException(
       `${actor} cannot change CUSTOMER roles - CUSTOMER provisioning is OWNER/ADMIN only`,
+    );
+  }
+  // Guard 0d (2026-12-11): MARKETING_MANAGER is an admin act in BOTH directions,
+  // same shape as CUSTOMER. Guarding only `newRole` would let a MANAGER demote a
+  // marketing manager to TELECALLER, which reads as a role edit and is a
+  // revocation of org-wide read access.
+  if (
+    (newRole === 'MARKETING_MANAGER' || targetRole === 'MARKETING_MANAGER') &&
+    !isAdminClass(actor)
+  ) {
+    throw new ForbiddenException(
+      `${actor} cannot change MARKETING_MANAGER roles - provisioning is OWNER/ADMIN only`,
     );
   }
   // Guard 1: nobody changes their own role.

@@ -98,6 +98,16 @@ const ROLE_LANES: Readonly<Record<Role, Readonly<Record<VisitStatus, readonly Vi
     NO_SHOW: [],
     CANCELLED: [],
   },
+  // 2026-12-11: a marketing manager reads visits on granted projects but never
+  // schedules, reschedules or records outcomes. Every edge denies, and the
+  // service guard is the second line behind this one.
+  MARKETING_MANAGER: {
+    SCHEDULED: [],
+    RESCHEDULED: [],
+    COMPLETED: [],
+    NO_SHOW: [],
+    CANCELLED: [],
+  },
 };
 
 function canRoleTransition(from: VisitStatus, to: VisitStatus, role: Role): boolean {

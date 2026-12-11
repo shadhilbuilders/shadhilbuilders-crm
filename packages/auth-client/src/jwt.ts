@@ -30,6 +30,7 @@ export const ROLES = [
   'TELECALLER',
   'ENGINEER', // issue #7 slice 1: site-staff
   'CUSTOMER', // issue #8 slice 2: buyer, read-only portal
+  'MARKETING_MANAGER', // 2026-12-11: campaign role, granted projects only
 ] as const;
 export type Role = (typeof ROLES)[number];
 

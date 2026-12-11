@@ -1,0 +1,22 @@
+-- Marketing Manager role - the enum value alone (2026-12-11, owner).
+--
+-- Why its own migration. `ALTER TYPE ... ADD VALUE` cannot be used by any
+-- statement in the same transaction that ran it, and Prisma runs each migration
+-- inside one transaction. The CUSTOMER precedent (20260831...) hit 55P04 for
+-- exactly this reason. So the value lands here, alone, and the policies that
+-- mention it live in the next migration.
+--
+-- A new role is not one enum. Eleven places must move in lockstep or the role is
+-- broken in a way that looks like a different bug each time: packages/database/
+-- src/rls.ts (throws on an unknown role -> every request 500s), packages/
+-- auth-client/src/jwt.ts (verifyJwt throws -> every API call 401s),
+-- packages/api-types/src/enums.ts, apps/web/src/apis/client.ts (normalizeRole
+-- throws a 500 -> the session never resolves and login loops), the web labels,
+-- the creatable-role lists, RANK in apps/backend/src/users/roles.ts, the web's
+-- ROLE_RANK mirror, the dashboard role unions, and the RLS test matrix.
+--
+-- RANK is 1, like the other non-manager staff roles. That alone would let a
+-- MANAGER create one (rank 2 outranks rank 1), so assertCanCreateRole and
+-- assertCanChangeRole pin this role to the admin class, the way ENGINEER and
+-- CUSTOMER are pinned.
+ALTER TYPE "Role" ADD VALUE IF NOT EXISTS 'MARKETING_MANAGER';

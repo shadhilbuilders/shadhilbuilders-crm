@@ -346,6 +346,9 @@ export const ROLES = [
   'TELECALLER',
   'ENGINEER',
   'CUSTOMER',
+  // 2026-12-11: campaign role. labelFor() falls back to the raw enum when a
+  // value is missing here, so a missing entry is a UI smear, not an error.
+  'MARKETING_MANAGER',
 ] as const;
 export type RoleLabel = (typeof ROLES)[number];
 
@@ -357,6 +360,7 @@ const ROLE_LABELS: Record<RoleLabel, string> = {
   TELECALLER: 'Telecaller',
   ENGINEER: 'Site Engineer',
   CUSTOMER: 'Customer',
+  MARKETING_MANAGER: 'Marketing Manager',
 };
 
 /**

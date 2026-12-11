@@ -22,7 +22,15 @@
 
 import { LEAD_STATES_AWAITING_A_VISIT } from '@shadhil/api-types';
 
-export type QueueRole = 'TELECALLER' | 'SALES_EXEC' | 'MANAGER' | 'ADMIN' | 'OWNER';
+export type QueueRole =
+  | 'TELECALLER'
+  | 'SALES_EXEC'
+  | 'MANAGER'
+  | 'ADMIN'
+  | 'OWNER'
+  // 2026-12-11: a marketing manager lands on the dashboard, so the queue renders
+  // for them. It must be in the union to typecheck and return no actions.
+  | 'MARKETING_MANAGER';
 
 /**
  * The states where a queue ROW offers "Schedule visit".
@@ -104,6 +112,13 @@ export function queueActionsFor({
   role: QueueRole;
   status: string;
 }): QueueActionSpec[] {
+  // MARKETING_MANAGER (2026-12-11) drives no lead state. This guard is FIRST on
+  // purpose: the NEW branch below returns actions before any role check, so a
+  // marketing manager would be offered "Called" and "Wants a visit" for a
+  // transition the state machine refuses. An empty list renders only the expand
+  // toggle, which is the honest state.
+  if (role === 'MARKETING_MANAGER') return [];
+
   if (status === 'NEW') {
     return [transition('CONTACTED', 'Called'), transition('VISIT_REQUESTED', 'Wants a visit')];
   }

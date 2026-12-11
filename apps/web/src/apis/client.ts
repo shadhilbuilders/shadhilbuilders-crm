@@ -50,7 +50,14 @@ export class ApiError extends Error {
 }
 
 export type Role =
-  'OWNER' | 'ADMIN' | 'MANAGER' | 'SALES_EXEC' | 'TELECALLER' | 'ENGINEER' | 'CUSTOMER';
+  | 'OWNER'
+  | 'ADMIN'
+  | 'MANAGER'
+  | 'SALES_EXEC'
+  | 'TELECALLER'
+  | 'ENGINEER'
+  | 'CUSTOMER'
+  | 'MARKETING_MANAGER';
 
 export const STAFF_ROLES: readonly Role[] = [
   'OWNER',
@@ -63,6 +70,9 @@ export const STAFF_ROLES: readonly Role[] = [
   // throws on anything else, so a buyer's session would 500 without it.
   // Staff surfaces gate on nav/RLS, never on this list.
   'CUSTOMER',
+  // 2026-12-11: same reason as CUSTOMER - not a staff lane, but a session
+  // carrying this role must normalize or every page 500s at login.
+  'MARKETING_MANAGER',
 ];
 
 const ROLE_VALUES: readonly string[] = STAFF_ROLES;

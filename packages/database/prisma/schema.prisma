@@ -55,6 +55,12 @@ enum Role {
   // the *_select_customer policies, scoped through customer_lead_id() /
   // customer_can_read_unit() to units with an APPROVED booking. No write arm.
   CUSTOMER
+  // Campaign role (2026-12-11). No team, never owns a lead, and no CRM write
+  // except one narrow reassign function and a lead import. Reads only the
+  // projects granted to them individually through ProjectStaffRole kind
+  // 'MARKETING' (migration 20261211010100). Contact fields are stripped from
+  // the API projection for this role - the browser never holds a phone number.
+  MARKETING_MANAGER
 }
 
 enum LeadState {

@@ -3121,4 +3121,195 @@ CREATE POLICY call_insert_cron_service ON "Call"
     "Call"."organizationId" = (SELECT app_org_id())
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
+
+-- ── Marketing Manager (2026-12-11) ──────────────────────────────────────────
+-- Canonical copy of migration 20261211010100_marketing_manager_rls. A campaign
+-- role that reads only the projects granted to it (ProjectStaffRole
+-- kind='MARKETING'), never sees a buyer's contact fields, and has exactly one
+-- write: lead_reassign_marketing(). There is deliberately NO UPDATE policy on
+-- Lead for this role, so PATCH, the state machine, co-owner and delete all fail
+-- at the database rather than only in the service.
+--
+-- app_marketing_project_ids() is STABLE and argument-free, so the planner hoists
+-- it to one InitPlan per statement. If it ever stopped being hoisted, every
+-- candidate lead row would pay a function call.
+CREATE OR REPLACE FUNCTION app_marketing_project_ids() RETURNS text[]
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT COALESCE(array_agg(psr."projectId"), '{}'::text[])
+    FROM "ProjectStaffRole" psr
+    WHERE psr."userId" = NULLIF(current_setting('app.user_id', true), '')
+      AND psr."kind" = 'MARKETING'
+      AND psr."organizationId" = (SELECT app_org_id());
+  $$;
+
+REVOKE ALL ON FUNCTION app_marketing_project_ids() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_marketing_project_ids() TO shadhil_app;
+
+CREATE OR REPLACE FUNCTION marketing_project_telecallers(p_project_id text)
+RETURNS TABLE (user_id text, full_name text, team_id text)
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT u."id" AS user_id, u."name" AS full_name, tm."teamId" AS team_id
+    FROM "ProjectStaffRole" g
+    JOIN "ProjectTeam" pt ON pt."projectId" = g."projectId"
+    JOIN "Team" t ON t."id" = pt."teamId"
+                 AND t."deletedAt" IS NULL
+                 AND t."acceptsLeads" = true
+    JOIN "TeamMember" tm ON tm."teamId" = t."id"
+    JOIN "User" u ON u."id" = tm."userId" AND u."deletedAt" IS NULL
+    WHERE g."userId" = NULLIF(current_setting('app.user_id', true), '')
+      AND g."kind" = 'MARKETING'
+      AND g."projectId" = p_project_id
+      AND g."organizationId" = (SELECT app_org_id())
+      AND u."organizationId" = (SELECT app_org_id())
+      AND u."role" IN ('TELECALLER', 'SALES_EXEC')
+    ORDER BY u."name";
+  $$;
+
+REVOKE ALL ON FUNCTION marketing_project_telecallers(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION marketing_project_telecallers(text) TO shadhil_app;
+
+CREATE OR REPLACE FUNCTION lead_reassign_marketing(
+  p_lead_id text,
+  p_target_user_id text,
+  p_target_team_id text
+) RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_caller  text := NULLIF(current_setting('app.user_id', true), '');
+  v_org     text := (SELECT app_org_id());
+  v_project text;
+  v_role    "Role";
+  v_owner_type "LeadOwnerType";
+  v_rows    integer;
+BEGIN
+  IF v_caller IS NULL OR v_org IS NULL THEN
+    RAISE EXCEPTION 'no caller in this transaction' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT l."projectId" INTO v_project
+  FROM "Lead" l
+  WHERE l."id" = p_lead_id AND l."organizationId" = v_org;
+
+  IF v_project IS NULL THEN
+    RAISE EXCEPTION 'lead % is not in this organization', p_lead_id USING ERRCODE = 'P0002';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM "ProjectStaffRole" psr
+    WHERE psr."userId" = v_caller AND psr."kind" = 'MARKETING'
+      AND psr."projectId" = v_project AND psr."organizationId" = v_org
+  ) THEN
+    RAISE EXCEPTION 'not a marketing manager on this project' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT u."role" INTO v_role
+  FROM "User" u
+  WHERE u."id" = p_target_user_id AND u."organizationId" = v_org AND u."deletedAt" IS NULL;
+
+  IF v_role IS NULL OR v_role NOT IN ('TELECALLER', 'SALES_EXEC') THEN
+    RAISE EXCEPTION 'target must be a TELECALLER or SALES_EXEC' USING ERRCODE = '22023';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM "TeamMember" tm
+    JOIN "Team" t ON t."id" = tm."teamId"
+    JOIN "ProjectTeam" pt ON pt."teamId" = t."id"
+    WHERE tm."userId" = p_target_user_id
+      AND tm."teamId" = p_target_team_id
+      AND pt."projectId" = v_project
+      AND t."deletedAt" IS NULL
+      AND t."acceptsLeads" = true
+  ) THEN
+    RAISE EXCEPTION 'that team does not work this project' USING ERRCODE = '22023';
+  END IF;
+
+  v_owner_type := (v_role::text)::"LeadOwnerType";
+
+  UPDATE "Lead"
+  SET "ownerId" = p_target_user_id,
+      "coOwnerId" = NULL,
+      "teamId" = p_target_team_id,
+      "ownerType" = v_owner_type,
+      "updatedAt" = now()
+  WHERE "id" = p_lead_id AND "organizationId" = v_org;
+
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows = 0 THEN
+    RAISE EXCEPTION 'lead % was not updated', p_lead_id;
+  END IF;
+
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION lead_reassign_marketing(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION lead_reassign_marketing(text, text, text) TO shadhil_app;
+
+DROP POLICY IF EXISTS project_select_marketing ON "Project";
+CREATE POLICY project_select_marketing ON "Project"
+  FOR SELECT
+  USING (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND "id" = ANY (app_marketing_project_ids())
+  );
+
+DROP POLICY IF EXISTS projectteam_select_marketing ON "ProjectTeam";
+CREATE POLICY projectteam_select_marketing ON "ProjectTeam"
+  FOR SELECT
+  USING (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND "projectId" = ANY (app_marketing_project_ids())
+  );
+
+DROP POLICY IF EXISTS lead_select_marketing ON "Lead";
+CREATE POLICY lead_select_marketing ON "Lead"
+  FOR SELECT
+  USING (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND "projectId" = ANY (app_marketing_project_ids())
+  );
+
+DROP POLICY IF EXISTS site_visit_select_marketing ON "SiteVisit";
+CREATE POLICY site_visit_select_marketing ON "SiteVisit"
+  FOR SELECT
+  USING (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND EXISTS (
+      SELECT 1 FROM "Lead" l
+      WHERE l."id" = "SiteVisit"."leadId"
+        AND l."organizationId" = (SELECT app_org_id())
+        AND l."projectId" = ANY (app_marketing_project_ids())
+    )
+  );
+
+DROP POLICY IF EXISTS lead_insert_marketing ON "Lead";
+CREATE POLICY lead_insert_marketing ON "Lead"
+  FOR INSERT
+  WITH CHECK (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND "projectId" = ANY (app_marketing_project_ids())
+    AND "ownerId" <> current_setting('app.user_id', true)
+    AND "teamId" IN (
+      SELECT pt."teamId" FROM "ProjectTeam" pt WHERE pt."projectId" = "Lead"."projectId"
+    )
+  );
+
+DROP POLICY IF EXISTS activity_insert_marketing ON "Activity";
+CREATE POLICY activity_insert_marketing ON "Activity"
+  FOR INSERT
+  WITH CHECK (
+    current_setting('app.user_role', true) = 'MARKETING_MANAGER'
+    AND "organizationId" = (SELECT app_org_id())
+    AND EXISTS (
+      SELECT 1 FROM "Lead" l
+      WHERE l."id" = "Activity"."leadId"
+        AND l."organizationId" = (SELECT app_org_id())
+        AND l."projectId" = ANY (app_marketing_project_ids())
+    )
   );

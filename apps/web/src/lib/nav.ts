@@ -396,6 +396,13 @@ export function employeeLauncherHrefFor(
   return workHref;
 }
 
+// MARKETING_MANAGER (2026-12-11): the allow-list lives in `lib/marketing-access.ts`
+// because the SERVER layout `app/[orgSlug]/layout.tsx` redirects on it, and a
+// server component cannot import a plain value out of this 'use client' module.
+// Re-exported here so client code keeps one import site for nav concerns.
+import { isMarketingPathAllowed } from './marketing-access';
+export { MARKETING_ALLOWED, isMarketingPathAllowed } from './marketing-access';
+
 /**
  * Filter the nav tree by the current role. Pure function so it can be
  * exhaustively unit-tested in `nav.test.ts` without rendering.
@@ -441,6 +448,13 @@ function isNavItemVisible(item: Pick<NavItem, 'href' | 'group'>, role: Role | un
   }
   if (item.href === '/my-team') {
     return role === 'MANAGER';
+  }
+  // MARKETING_MANAGER (2026-12-11): four surfaces and nothing else. This must sit
+  // before the work catch-all at the end of this function, which would otherwise
+  // advertise Inventory, Bookings, Plot Layout, Staff and WhatsApp to a role the
+  // API answers with an empty list or a 403.
+  if (role === 'MARKETING_MANAGER') {
+    return isMarketingPathAllowed(item.href);
   }
   // CUSTOMER (issue #8 slice 2) has no staff surface at all: the portal has
   // its own layout and nav. The staff shell must never list anything for them.

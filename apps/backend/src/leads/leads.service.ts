@@ -76,6 +76,11 @@ import { syncVisitsToLeadState } from '../visits/sync-visits-to-lead-state';
 // post-convert inbound never matched → the lead's chat stayed empty.
 import { leadPhoneColumns, phoneSearchTerms, toPhoneInput } from '@shadhil/api-types';
 
+// 2026-12-11: the one predicate that decides whether a lead's phone, email and
+// notes are projected. Lives in users/roles.ts so the API and the RLS policies
+// cannot disagree about which roles may hold contact details.
+import { canSeeLeadContactDetails } from '../users/roles';
+
 import {
   decodeActivityCursor,
   encodeActivityCursor,
@@ -140,7 +145,12 @@ type AutoAssignOutcome =
 export interface LeadRow {
   id: string;
   name: string;
-  phone: string;
+  /**
+   * Null for a role that may not hold a buyer's contact details (2026-12-11).
+   * The value is dropped in the mapper, so a null here means the number never
+   * reached the client - not that the lead has none.
+   */
+  phone: string | null;
   // T-NOTES (2026-11-27): the rep's free text about the buyer. It rides the
   // row because the inbox's Edit dialog seeds its textarea from the row it was
   // opened from - a dialog that seeded an empty note would clear a real one on
@@ -476,9 +486,12 @@ export class LeadsService {
       // canonical form is matched too, so typing 9876543210 finds the lead
       // stored as 919876543210. Both go through Prisma.sql placeholders.
       const terms = phoneSearchTerms(dto.search, { country: null });
-      const phoneMatches = terms.map(
-        (term) => Prisma.sql`"phone" ILIKE ${`%${escapeLike(term)}%`}`,
-      );
+      // 2026-12-11: a role that may not read a phone must not be able to probe
+      // for one. Typing digits into the search box would otherwise answer
+      // yes/no about a number that role is forbidden to hold.
+      const phoneMatches = canSeeLeadContactDetails(actor.role as Role)
+        ? terms.map((term) => Prisma.sql`"phone" ILIKE ${`%${escapeLike(term)}%`}`)
+        : [];
       conditions.push(
         Prisma.sql`(
           "name" ILIKE ${`%${escapeLike(dto.search)}%`}
@@ -571,6 +584,9 @@ export class LeadsService {
    */
   async list(actor: JwtPayload, dto: LeadFilterDto): Promise<LeadListResult> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      // 2026-12-11: a role without contact rights gets nulls in the projection.
+      // Computed once per request, applied to every row below.
+      const hidesContact = !canSeeLeadContactDetails(actor.role as Role);
       const conditions = await this.listConditions(tx as unknown as PrismaClient, actor, dto);
       const whereSql =
         conditions.length > 0
@@ -620,9 +636,9 @@ export class LeadsService {
         rows: rows.map((r) => ({
           id: r.id as string,
           name: r.name as string,
-          phone: r.phone as string,
-          notes: (r.notes as string | null) ?? null,
-          email: (r.email as string | null) ?? null,
+          phone: hidesContact ? null : (r.phone as string),
+          notes: hidesContact ? null : ((r.notes as string | null) ?? null),
+          email: hidesContact ? null : ((r.email as string | null) ?? null),
           budget: (r.budget as LeadBudgetBand | null) ?? null,
           status: r.state as string,
           source: (r.source as string | null) ?? null,
@@ -682,6 +698,10 @@ export class LeadsService {
    */
   async findOne(actor: JwtPayload, leadId: string): Promise<LeadDetail> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      // 2026-12-11: same predicate as the list. A role without contact rights
+      // gets nulls for phone, email, notes and the consent note, and no WhatsApp
+      // reachability string that could echo the number back.
+      const hidesContact = !canSeeLeadContactDetails(actor.role as Role);
       const row = await tx.lead.findUnique({
         where: { id: leadId },
         select: {
@@ -715,9 +735,9 @@ export class LeadsService {
       return {
         id: row.id,
         name: row.name,
-        phone: row.phone,
-        email: row.email,
-        notes: row.notes,
+        phone: hidesContact ? null : row.phone,
+        email: hidesContact ? null : row.email,
+        notes: hidesContact ? null : row.notes,
         budget: row.budget,
         noteColor: row.noteColor,
         source: row.source,
@@ -734,10 +754,15 @@ export class LeadsService {
         marketingConsent: consent === null ? 'never-asked' : consent.granted ? 'granted' : 'denied',
         marketingConsentAt: consent?.grantedAt.toISOString() ?? null,
         marketingConsentSource: consent?.source ?? null,
-        marketingConsentNote: consent?.note ?? null,
+        // The note is free text a rep typed; it can carry a number.
+        marketingConsentNote: hidesContact ? null : (consent?.note ?? null),
         // Evidence, not a check: the Cloud API cannot answer "is this number
         // on WhatsApp" before a send, so this says what we actually know.
-        whatsapp: await deriveWhatsAppReachability(tx as unknown as PrismaClient, leadId),
+        // A role without contact rights gets the honest UNKNOWN with no detail
+        // string, because the detail is derived FROM the number.
+        whatsapp: hidesContact
+          ? ({ state: 'UNKNOWN', detail: null } as const)
+          : await deriveWhatsAppReachability(tx as unknown as PrismaClient, leadId),
       };
     });
   }

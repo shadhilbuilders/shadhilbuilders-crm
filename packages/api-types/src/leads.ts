@@ -230,7 +230,12 @@ export type CreateActivityDto = z.infer<typeof CreateActivityDtoSchema>;
 export const LeadDetailSchema = z.object({
   id: z.string().cuid2(),
   name: z.string(),
-  phone: z.string(),
+  /**
+   * Null when the reader may not hold the buyer's number (2026-12-11). The
+   * server omits it for a MARKETING_MANAGER rather than masking: a mask still
+   * ships most of the digits and still answers "is this the number I have".
+   */
+  phone: z.string().nullable(),
   email: z.string().nullable(),
   // T-NOTES (2026-11-27): the rep's free text about the buyer. Null means no
   // note was ever written, which is different from an empty one.

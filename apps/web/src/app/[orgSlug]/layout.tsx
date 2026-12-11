@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { OrganizationProvider, type OrgContextValue } from '@/lib/tenant-context';
+import { mayMarketingOpen, toMarketingTemplatePath } from '@/lib/marketing-access';
 import { decideProjectAccess } from '@/lib/server/project-access';
 import { projectSlugFromPath } from '@/lib/server/project-path';
 import { getOrganizationBySlug, getProjectBySlug, getSessionIdentity } from '@/lib/server/tenant';
@@ -53,6 +54,29 @@ export default async function OrgLayout({ children, params }: LayoutProps<'/[org
 
   const organization = requireTenant(orgResult, `/${orgSlug}`, 'your workspace');
 
+  const pathname = (await headers()).get('x-pathname') ?? '';
+
+  // MARKETING_MANAGER (2026-12-11): four surfaces only, enforced ABOVE the
+  // streaming boundary. Filtering the sidebar alone leaves the URL bar as the
+  // hole - a typed `/[orgSlug]/projects/[slug]/bookings` would render a page
+  // whose every query the RLS wall answers with zero rows, which reads as "empty
+  // data", not "not your page".
+  //
+  // The comparison is against the PROJECT-STRIPPED template path, because every
+  // work page really lives at `/[orgSlug]/projects/[projectSlug]/<surface>`.
+  // The redirect target is the org root, which is itself a router
+  // (`rootRedirectTarget` -> the dashboard of the user's first visible project),
+  // so this cannot loop and never lands on a URL that does not exist.
+  //
+  // Skipped when the proxy header is absent, so a missing header cannot start a
+  // redirect the gate would then refuse.
+  if (pathname !== '' && identity?.role === 'MARKETING_MANAGER') {
+    const templatePath = toMarketingTemplatePath(pathname, orgSlug);
+    if (templatePath !== null && !mayMarketingOpen(templatePath)) {
+      redirect(`/${orgSlug}`);
+    }
+  }
+
   // Project routes resolve their project HERE, one level above the segment that
   // streams. `notFound()` inside the project layout cannot set the status: by
   // then `/[orgSlug]/loading.tsx` has flushed 200 + shell, so a missing project
@@ -60,7 +84,7 @@ export default async function OrgLayout({ children, params }: LayoutProps<'/[org
   // as a working page. This layout runs before that boundary, so the same
   // decision produces a real 404. `getProjectBySlug` is request-cached, so the
   // project layout's own call is free. 2026-11-28.
-  const projectSlug = projectSlugFromPath((await headers()).get('x-pathname') ?? '');
+  const projectSlug = projectSlugFromPath(pathname);
   if (projectSlug !== null) {
     const projectResult = await getProjectBySlug(projectSlug);
     // `show-notice` is handled by the project layout, which is the only place
