@@ -79,6 +79,7 @@ import { labelFor } from '@/lib/labels';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { UserLeadsCard } from '@/components/users/UserLeadsCard';
 import { UserUnitsCard } from '@/components/users/UserUnitsCard';
+import { MarketingGrantsCard } from '@/components/users/MarketingGrantsCard';
 import { ResetPasswordDialog } from '@/components/users/ResetPasswordDialog';
 
 /** "Reports to" rule lives in @shadhil/api-types (`reportingTargetFor`) so the
@@ -363,38 +364,51 @@ function UserDetailContent({
         </CardContent>
       </Card>
 
-      <Card data-qa="user-projects-card">
-        <CardHeader>
-          <CardTitle className="text-base">Projects</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {/* T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): read-only -
-              "which projects" is now "which projects is this user's TEAM
-              linked to" (ProjectTeam). Linking happens on the project's
-              Staff page at the team level, not per-user here anymore
-              (ProjectMember, the per-user link, was retired). */}
-          {detail.projects.length === 0 ? (
-            <div className="flex flex-col items-center gap-1 py-6 text-center">
-              <LuFolderKanban className="text-muted-foreground size-6" />
-              <p className="text-muted-foreground text-sm">
-                {detail.teamName === null
-                  ? 'Not on a team, so no linked projects.'
-                  : `${detail.teamName} isn't linked to any project yet.`}
-              </p>
-            </div>
-          ) : (
-            <ul className="flex flex-wrap gap-2" data-qa="user-projects-list">
-              {detail.projects.map((project) => (
-                <li key={project.id}>
-                  <Badge variant="outline" data-qa={`user-project-${project.id}`}>
-                    {project.name}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      {/* 2026-12-11: a MARKETING_MANAGER has no team, so the team-derived
+          project list is always empty for them and would only read "Not on a
+          team". Their projects are explicit grants and the card below owns
+          that story. */}
+      {detail.role === 'MARKETING_MANAGER' ? null : (
+        <Card data-qa="user-projects-card">
+          <CardHeader>
+            <CardTitle className="text-base">Projects</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {/* T-TEAM-AUTHORITATIVE (2026-09-13 clean cutover): read-only -
+                "which projects" is now "which projects is this user's TEAM
+                linked to" (ProjectTeam). Linking happens on the project's
+                Staff page at the team level, not per-user here anymore
+                (ProjectMember, the per-user link, was retired). */}
+            {detail.projects.length === 0 ? (
+              <div className="flex flex-col items-center gap-1 py-6 text-center">
+                <LuFolderKanban className="text-muted-foreground size-6" />
+                <p className="text-muted-foreground text-sm">
+                  {detail.teamName === null
+                    ? 'Not on a team, so no linked projects.'
+                    : `${detail.teamName} isn't linked to any project yet.`}
+                </p>
+              </div>
+            ) : (
+              <ul className="flex flex-wrap gap-2" data-qa="user-projects-list">
+                {detail.projects.map((project) => (
+                  <li key={project.id}>
+                    <Badge variant="outline" data-qa={`user-project-${project.id}`}>
+                      {project.name}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 2026-12-11: a MARKETING_MANAGER has no team, so its projects come
+          from explicit grants, not from ProjectTeam membership. The card is
+          OWNER/ADMIN only, same as the routes behind it. */}
+      {detail.role === 'MARKETING_MANAGER' && isAdminLike(actorRole) ? (
+        <MarketingGrantsCard userId={detail.id} userName={detail.name} />
+      ) : null}
 
       {/* T-USER-LEADS (2026-09-24): every lead this user is linked to
           (owner OR co-owner), filterable by project. The page is already

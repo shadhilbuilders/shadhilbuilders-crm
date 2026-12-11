@@ -96,6 +96,16 @@ vi.mock('@/components/users/UserUnitsCard', () => ({
   ),
 }));
 
+// 2026-12-11: a MARKETING_MANAGER target mounts the grant editor, which reads
+// its own query and needs a provider this suite does not set up. Its empty and
+// populated states are covered by MarketingGrantsCard.test.tsx; here it is a
+// marker so the gating itself is what gets asserted.
+vi.mock('@/components/users/MarketingGrantsCard', () => ({
+  MarketingGrantsCard: ({ userId }: { userId: string }) => (
+    <div data-qa="user-marketing-grants-card">grants for {userId}</div>
+  ),
+}));
+
 import { UserDetailView } from './UserDetailView';
 
 let container: HTMLDivElement | null = null;
@@ -680,5 +690,52 @@ describe('UserDetailView - change role', () => {
     expect(dialogText).toContain('Current role');
     // Sales exec, not a generic default: the form is seeded from the target.
     expect(document.body.querySelector('[data-qa="change-role-confirm"]')).not.toBeNull();
+  });
+});
+
+// ── Grant editor for the campaign role (2026-12-11) ──────────────────────
+// A marketing manager's projects are grants, not team membership, so the card
+// replaces the team-derived Projects card for that role and appears for no
+// other. The routes behind it are OWNER/ADMIN only.
+describe('UserDetailView - marketing manager grants', () => {
+  const MARKETING_TARGET = {
+    id: 'mm-1',
+    email: 'meera@example.com',
+    name: 'Meera Marketing',
+    role: 'MARKETING_MANAGER',
+    teamId: null,
+    teamName: null,
+    manager: null,
+    projects: [],
+  };
+
+  it('renders the grant editor for a marketing manager, not the team projects card', async () => {
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', role: 'ADMIN', email: 'a@x', teamId: null },
+      isPending: false,
+    });
+    mocks.useUser.mockReturnValue({ data: MARKETING_TARGET, isLoading: false, error: null });
+
+    await mount();
+    const html = container?.innerHTML ?? '';
+    expect(html).toContain('data-qa="user-marketing-grants-card"');
+    expect(html).not.toContain('data-qa="user-projects-card"');
+  });
+
+  it('leaves every other role on the team projects card', async () => {
+    mocks.useSessionUser.mockReturnValue({
+      user: { id: 'u-1', role: 'ADMIN', email: 'a@x', teamId: null },
+      isPending: false,
+    });
+    mocks.useUser.mockReturnValue({
+      data: { ...MARKETING_TARGET, role: 'MANAGER' },
+      isLoading: false,
+      error: null,
+    });
+
+    await mount();
+    const html = container?.innerHTML ?? '';
+    expect(html).not.toContain('data-qa="user-marketing-grants-card"');
+    expect(html).toContain('data-qa="user-projects-card"');
   });
 });

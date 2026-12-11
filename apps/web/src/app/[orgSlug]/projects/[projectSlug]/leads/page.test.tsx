@@ -52,6 +52,10 @@ vi.mock('@/hooks/queries/crm', async (importOriginal) => {
     // the real hook needs a QueryClientProvider, and this suite renders the page
     // outside the provider tree.
     useBulkDeleteLeads: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+    // 2026-12-11: CSV transfer controls. Same reason as bulk delete - the real
+    // hooks are mutations and this suite renders the page outside a provider.
+    useImportLeads: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+    useExportLeadsCsv: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
   };
 });
 
@@ -62,6 +66,9 @@ vi.mock('@/lib/session', () => ({
   })),
   canDeleteLeads: (role: string) => role === 'ADMIN' || role === 'OWNER',
   canReassign: (role: string) => role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER',
+  // 2026-12-11: the page now asks these before rendering the CSV controls.
+  canImportLeads: (role: string) => role !== 'CUSTOMER',
+  canExportLeads: (role: string) => role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER',
 }));
 
 // Mock the reassign dialog (jsdom portal rule - it calls useMutation /
@@ -380,5 +387,55 @@ describe('LeadInboxPage - bulk selection', () => {
     const html = renderToStaticMarkup(<LeadInboxPage />);
     expect(html).not.toContain('data-qa="leads-select-all"');
     expect(html).not.toContain('data-qa="leads-select-row"');
+  });
+});
+
+// ── CSV transfer controls (2026-12-11) ─────────────────────────────────
+// Import is offered to every role the API accepts rows from; Export carries the
+// phone column, so it stays with the roles that may read it. The page must not
+// draw a control the server would answer 403 for.
+describe('LeadInboxPage - CSV controls', () => {
+  function withRole(role: string) {
+    mockedUseSessionUser.mockReturnValue({
+      user: { id: 'u-1', role, email: 'a@x', teamId: null },
+    } as never);
+  }
+
+  afterEach(() => {
+    withRole('ADMIN');
+  });
+
+  function renderFor(role: string): string {
+    withRole(role);
+    mockedUseLeads.mockReturnValue({
+      data: [freshRow({ status: 'NEW' })],
+      isLoading: false,
+      error: null,
+    } as never);
+    return renderToStaticMarkup(<LeadInboxPage />);
+  }
+
+  it('gives an ADMIN both Import and Export', () => {
+    const html = renderFor('ADMIN');
+    expect(html).toContain('Import CSV');
+    expect(html).toContain('data-qa="leads-export-button"');
+  });
+
+  it('gives a TELECALLER Import but no Export', () => {
+    const html = renderFor('TELECALLER');
+    expect(html).toContain('Import CSV');
+    expect(html).not.toContain('Export CSV');
+  });
+
+  it('gives a MARKETING_MANAGER Import but no Export', () => {
+    const html = renderFor('MARKETING_MANAGER');
+    expect(html).toContain('Import CSV');
+    expect(html).not.toContain('Export CSV');
+  });
+
+  it('gives a CUSTOMER neither control', () => {
+    const html = renderFor('CUSTOMER');
+    expect(html).not.toContain('Import CSV');
+    expect(html).not.toContain('Export CSV');
   });
 });

@@ -7,6 +7,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api, qs, type Role } from '@/apis/client';
 import type { CountryCode } from '@shadhil/api-types/phone';
+import type { MarketingProjectGrants } from '@shadhil/api-types';
 
 export type ReportsToLine = {
   teamId: string;
@@ -388,6 +389,62 @@ export function useDeleteUser() {
     mutationFn: (id: string) => api<{ ok: true }>(`/users/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: USERS_KEY });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Marketing-manager project grants (2026-12-11)
+//
+// A MARKETING_MANAGER owns no team and no lead, so its workspace is exactly the
+// projects an OWNER/ADMIN granted here. All three routes answer the grant list
+// AFTER the write, so the card re-renders from one round trip instead of
+// refetching and racing itself.
+// ---------------------------------------------------------------------------
+
+const marketingGrantsKey = (userId: string) =>
+  [...USERS_KEY, 'marketing-projects', userId] as const;
+
+/** GET /api/users/:id/marketing-projects - OWNER/ADMIN only. */
+export function useUserMarketingProjects(userId: string | undefined) {
+  return useQuery({
+    queryKey: marketingGrantsKey(userId ?? ''),
+    enabled: userId !== undefined && userId.length > 0,
+    queryFn: ({ signal }) =>
+      api<MarketingProjectGrants>(`/users/${userId as string}/marketing-projects`, { signal }),
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * POST /api/users/:id/marketing-projects - grant one project. Idempotent
+ * server-side; the response is the new list, so it is written straight into
+ * the cache under the key `useUserMarketingProjects` reads.
+ */
+export function useGrantMarketingProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, projectId }: { userId: string; projectId: string }) =>
+      api<MarketingProjectGrants>(`/users/${userId}/marketing-projects`, {
+        method: 'POST',
+        json: { projectId },
+      }),
+    onSuccess: (data, { userId }) => {
+      queryClient.setQueryData(marketingGrantsKey(userId), data);
+    },
+  });
+}
+
+/** DELETE /api/users/:id/marketing-projects/:projectId - revoke one project. */
+export function useRevokeMarketingProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, projectId }: { userId: string; projectId: string }) =>
+      api<MarketingProjectGrants>(`/users/${userId}/marketing-projects/${projectId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (data, { userId }) => {
+      queryClient.setQueryData(marketingGrantsKey(userId), data);
     },
   });
 }

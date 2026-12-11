@@ -50,6 +50,9 @@ vi.mock('@/lib/session', () => ({
   }),
   canDeleteLeads: () => true,
   canReassign: () => true,
+  // 2026-12-11: the page now asks these before rendering the CSV controls.
+  canImportLeads: () => true,
+  canExportLeads: () => true,
 }));
 
 const LEAD_ROW = {
@@ -74,6 +77,9 @@ vi.mock('@/hooks/queries/crm', async (importOriginal) => {
     // 2026-11-23: mocked, not spread from actual - the real hook needs a
     // QueryClientProvider and this suite renders the page outside one.
     useBulkDeleteLeads: () => ({ mutate: vi.fn(), isPending: false }),
+    // 2026-12-11: same reason - the CSV controls' hooks are mutations.
+    useImportLeads: () => ({ mutate: vi.fn(), isPending: false }),
+    useExportLeadsCsv: () => ({ mutate: vi.fn(), isPending: false }),
   };
 });
 

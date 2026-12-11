@@ -11,6 +11,7 @@
 // constants here is not a runtime cycle.
 import { PASSWORD_CHANGE_REQUIRED } from '@shadhil/api-types';
 
+import { filenameFromContentDisposition } from '@/lib/lead-csv';
 import { PORTAL_CHANGE_PASSWORD } from '@/lib/portal-routing';
 
 export class ApiError extends Error {
@@ -149,6 +150,51 @@ export async function api<T>(
   path: string,
   init: RequestInit & { json?: unknown } = {},
 ): Promise<T> {
+  const response = await send(path, init);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+/**
+ * Authenticated file download through the BFF (2026-12-11: the leads CSV
+ * export).
+ *
+ * Same base URL, session cookie and error envelope as `api()`, but a
+ * successful body is written to disk instead of parsed as JSON: the export
+ * answers `text/csv`, which `response.json()` rejects. The filename comes from
+ * the server's `Content-Disposition` when it is relayed, so the file the
+ * browser saves is the one the API named.
+ */
+export async function apiDownload(path: string, fallbackFilename: string): Promise<void> {
+  const response = await send(path);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filenameFromContentDisposition(
+      response.headers.get('content-disposition'),
+      fallbackFilename,
+    );
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    // The anchor has already handed the URL to the browser; revoking on the
+    // next tick keeps the click from racing the revoke.
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 0);
+  }
+}
+
+/**
+ * One request, one set of transport rules: the BFF prefix, the credentials,
+ * the 401 bounce, the password-rotation 403 and the Nest error envelope. Both
+ * `api()` (JSON) and `apiDownload()` (bytes) build on it so a fix to any of
+ * those rules reaches both.
+ */
+async function send(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
   const { json, signal, headers, ...rest } = init;
 
   const response = await fetch(`/api/bff${path}`, {
@@ -243,8 +289,7 @@ export async function api<T>(
       retryable,
     );
   }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  return response;
 }
 
 /** Append optional list filters to a query string (skips null/undefined/''). */

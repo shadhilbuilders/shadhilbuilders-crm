@@ -54,13 +54,20 @@ import { z } from 'zod';
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
 import { PhoneNumber } from '@/components/shared/PhoneNumber';
 import { Skeleton } from '@/components/shared/Skeleton';
+import { LeadImportButton, LeadExportButton } from '@/components/leads/LeadCsvControls';
 import { LeadEditDialog } from '@/components/leads/LeadEditDialog';
 import { LeadReassignDialog } from '@/components/leads/LeadReassignDialog';
 
 import { useBulkDeleteLeads, useDeleteLead, useLeads, useLeadsEnvelope } from '@/hooks/queries/crm';
 import { projectHref } from '@/lib/nav';
 import { useProjectId, useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
-import { canDeleteLeads, canReassign, useSessionUser } from '@/lib/session';
+import {
+  canDeleteLeads,
+  canExportLeads,
+  canImportLeads,
+  canReassign,
+  useSessionUser,
+} from '@/lib/session';
 import {
   bulkDeleteSummary,
   isOverdue,
@@ -213,6 +220,11 @@ function LeadInboxPageInner() {
 
   const canDelete = user !== null && canDeleteLeads(user.role);
   const canAssign = user !== null && canReassign(user.role);
+  // CSV transfer rights mirror the server gates: canImportLeads covers the
+  // campaign role (granted projects), canExportLeads does not (the export
+  // carries the phone column).
+  const canImport = user !== null && canImportLeads(user.role);
+  const canExport = user !== null && canExportLeads(user.role);
   const staffLane = user !== null && (user.role === 'TELECALLER' || user.role === 'SALES_EXEC');
 
   const [editTarget, setEditTarget] = useState<LeadRow | null>(null);
@@ -295,16 +307,20 @@ function LeadInboxPageInner() {
             ? 'Your assigned leads, next action first.'
             : 'Team lead queue with overdue-first sorting.'
         }
-        actionLayout="inline"
+        actionLayout="stacked"
         action={
-          <Button
-            leftIcon={<LuPlus className="size-4" />}
-            as={Link}
-            href={projectHref(orgSlug, projectSlug, '/leads/new')}
-            data-qa="new-lead-button"
-          >
-            New lead
-          </Button>
+          <>
+            {canImport ? <LeadImportButton projectId={projectId} /> : null}
+            {canExport ? <LeadExportButton projectId={projectId} /> : null}
+            <Button
+              leftIcon={<LuPlus className="size-4" />}
+              as={Link}
+              href={projectHref(orgSlug, projectSlug, '/leads/new')}
+              data-qa="new-lead-button"
+            >
+              New lead
+            </Button>
+          </>
         }
       />
 

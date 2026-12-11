@@ -18,7 +18,7 @@ import {
 } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 
-import { api, qs } from '@/apis/client';
+import { api, apiDownload, qs } from '@/apis/client';
 import { useRealtimeChannel } from '@/hooks/use-realtime-channel';
 import { contactChatChannel, leadChatChannel } from '@shadhil/api-types';
 
@@ -34,6 +34,7 @@ import type {
   LeadActivitiesResponse,
   LeadDetail,
   BulkDeleteLeadsResult,
+  LeadImportResult,
   LeadFactsResponse,
   LeadFactRow,
   RecordLeadConsentDto,
@@ -427,6 +428,39 @@ export function useBulkDeleteLeads() {
         void queryClient.removeQueries({ queryKey: ['lead', id] });
       }
     },
+  });
+}
+
+/**
+ * POST /api/leads/import - CSV import into one project (2026-12-11).
+ *
+ * The file is read in the browser and sent as text; the server caps the file at
+ * 1,000 rows and answers per-line errors instead of failing the whole file. Any
+ * created row changes the inbox, so every lead list is invalidated.
+ */
+export function useImportLeads() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ projectId, csv }: { projectId: string; csv: string }) =>
+      api<LeadImportResult>('/leads/import', { method: 'POST', json: { projectId, csv } }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['leads'] });
+      void queryClient.invalidateQueries({ queryKey: ['leads-envelope'] });
+    },
+  });
+}
+
+/**
+ * GET /api/leads/export.csv - download the visible leads of one project.
+ *
+ * A mutation rather than a query: the response is a file, not server state, and
+ * the page only needs the pending flag to disable the button while the export
+ * streams. Owner/admin/manager only, which `canExportLeads` mirrors.
+ */
+export function useExportLeadsCsv() {
+  return useMutation({
+    mutationFn: ({ projectId }: { projectId: string }) =>
+      apiDownload(`/leads/export.csv${qs({ projectId })}`, 'leads.csv'),
   });
 }
 
