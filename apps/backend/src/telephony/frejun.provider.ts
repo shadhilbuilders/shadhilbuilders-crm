@@ -45,6 +45,25 @@ export function toFrejunE164(phone: string): string {
   );
 }
 
+/**
+ * FreJun is not consistent about how it spells a number: `call-to-voip` accepts
+ * `+918645625049`, `918645625049` and `8645625049`, and the webhook echoes back
+ * whatever the dashboard holds. The organisation is found by comparing this
+ * value to `Organization.telephonyDid`, which is stored canonically, so the
+ * payload is normalised before the lookup. A value that is not a phone number
+ * at all (a virtual-number id, say) is compared as it arrived.
+ */
+export function normaliseWebhookNumber(raw: string | null): string | null {
+  if (raw === null) return null;
+  const digits = raw.replace(/[^\d]/g, '');
+  if (digits.length < 10) return raw.trim();
+  try {
+    return toFrejunE164(raw);
+  } catch {
+    return raw.trim();
+  }
+}
+
 const STATUS_RULES: ReadonlyArray<readonly [RegExp, CallStatusName]> = [
   [/user-busy|\bbusy\b/i, 'BUSY'],
   [/not[-_ ]?answer|no[-_ ]?answer|missed/i, 'MISSED'],
@@ -146,7 +165,7 @@ export class FrejunProvider implements TelephonyProvider {
       rawStatus: asString(payload['call_status']),
       direction: callType === 'INBOUND' ? 'INBOUND' : callType === 'OUTBOUND' ? 'OUTBOUND' : null,
       creatorEmail: asString(payload['call_creator']),
-      virtualNumber: asString(payload['virtual_number']),
+      virtualNumber: normaliseWebhookNumber(asString(payload['virtual_number'])),
       fromNumber: asString(payload['creator_number']) ?? asString(payload['candidate_number']),
       toNumber: asString(payload['candidate_number']) ?? asString(payload['creator_number']),
       startedAt: asDate(payload['start_time']),
