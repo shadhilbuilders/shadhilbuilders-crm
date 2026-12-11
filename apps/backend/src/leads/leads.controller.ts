@@ -158,6 +158,25 @@ export class LeadsController {
     return this.leads.badgeCount(req.user!, projectId);
   }
 
+  /**
+   * GET /api/leads/export.csv - every lead the caller can see, with its phone.
+   *
+   * ROUTE ORDER IS LOAD-BEARING, and this one bit me: declared below `@Get(':id')`
+   * it answered 400 "Lead id \"export.csv\" is not a valid id", because Nest matches
+   * in declaration order and `:id` claims any single segment. `badge` sits above
+   * `:id` for the same reason. It must stay above.
+   */
+  @Get('export.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="leads.csv"')
+  @ApiOperation({ summary: 'Export the visible leads as CSV (owner/admin/manager only).' })
+  async exportCsv(
+    @Req() req: AuthedRequest,
+    @Query('projectId') projectId?: string,
+  ): Promise<string> {
+    return this.leads.exportLeadsCsv(req.user!, projectId ?? undefined);
+  }
+
   @Get(':id')
   @ApiOperation({
     summary:
@@ -221,24 +240,6 @@ export class LeadsController {
   async importCsv(@Req() req: AuthedRequest, @Body() body: unknown): Promise<LeadImportResult> {
     const dto = parseBody(LeadImportBodySchema, body);
     return this.leads.importLeads(req.user!, dto.projectId, dto.csv);
-  }
-
-  /**
-   * GET /api/leads/export.csv - every lead the caller can see, with its phone.
-   *
-   * ROUTE ORDER IS LOAD-BEARING: `export.csv` contains a dot but is still ONE
-   * segment, so `@Get(':id')` below would capture it as a lead id and answer 404.
-   * `badge` sits above it for exactly this reason.
-   */
-  @Get('export.csv')
-  @Header('Content-Type', 'text/csv; charset=utf-8')
-  @Header('Content-Disposition', 'attachment; filename="leads.csv"')
-  @ApiOperation({ summary: 'Export the visible leads as CSV (owner/admin/manager only).' })
-  async exportCsv(
-    @Req() req: AuthedRequest,
-    @Query('projectId') projectId?: string,
-  ): Promise<string> {
-    return this.leads.exportLeadsCsv(req.user!, projectId ?? undefined);
   }
 
   @Patch(':id')

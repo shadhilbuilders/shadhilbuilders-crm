@@ -721,12 +721,11 @@ export class LeadsService {
                l."name",
                l."phone",
                l."email",
-               l."status"::text AS status,
+               l."state"::text AS status,
                l."source"::text AS source,
                l."createdAt"::text AS created_at
           FROM "Lead" l
-         WHERE l."deletedAt" IS NULL
-           AND (${projectId ?? null}::text IS NULL OR l."projectId" = ${projectId ?? null}::text)
+         WHERE (${projectId ?? null}::text IS NULL OR l."projectId" = ${projectId ?? null}::text)
          ORDER BY l."createdAt" DESC
          LIMIT 5000
       `);
