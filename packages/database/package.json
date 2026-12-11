@@ -39,7 +39,8 @@
     "test:db:reset": "bash scripts/reset-test-db.sh",
     "format": "echo '(prisma format)' && prisma format",
     "docker:up": "cd ../../docker && docker compose --env-file ../.env up -d postgres pgbouncer redis",
-    "seed:owner": "tsx --env-file-if-exists=../../.env src/seed-owner.ts"
+    "seed:owner": "tsx --env-file-if-exists=../../.env src/seed-owner.ts",
+    "db:seed-marketing": "bash scripts/seed-marketing-user.sh"
   },
   "dependencies": {
     "@paralleldrive/cuid2": "^3.3.0",
