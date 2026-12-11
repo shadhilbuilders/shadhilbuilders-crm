@@ -1284,8 +1284,13 @@ export class WebhooksController {
 
     const organizationId = await this.resolveTelephonyOrg(parsed.virtualNumber);
     if (organizationId === null) {
+      // Print the number we could not match. A delivery dropped because FreJun
+      // spells the DID differently - or sends a number that is not the DID at
+      // all - is invisible otherwise, and "unknown virtual number" with no value
+      // cost an hour of guessing at spellings before this line carried it.
       this.logger.warn(
-        `FreJun webhook for an unknown virtual number (${parsed.eventName}); ignored`,
+        `FreJun webhook for an unknown virtual number (${parsed.eventName}, ` +
+          `virtual_number=${parsed.virtualNumber === null ? 'absent' : `'${parsed.virtualNumber}'`}); ignored`,
       );
       return { ok: true };
     }
