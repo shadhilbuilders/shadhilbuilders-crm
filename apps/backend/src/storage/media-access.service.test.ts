@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     progressPhoto: { findFirst: vi.fn() },
     message: { findFirst: vi.fn() },
     user: { findFirst: vi.fn() },
+    call: { findFirst: vi.fn() },
   },
   /** Records the RLS context the lookup ran under. */
   lastCtx: null as null | { userId: string; role: string; organizationId: string },
@@ -65,12 +66,26 @@ beforeEach(() => {
   mocks.tx.progressPhoto.findFirst.mockResolvedValue(null);
   mocks.tx.message.findFirst.mockResolvedValue(null);
   mocks.tx.user.findFirst.mockResolvedValue(null);
+  mocks.tx.call.findFirst.mockResolvedValue(null);
 });
 
 describe('resolveOwner', () => {
   it('attributes a key to the progress photo that owns it', async () => {
     mocks.tx.progressPhoto.findFirst.mockResolvedValue({ id: 'photo-1' });
     await expect(svc().resolveOwner(actor(), PHOTO_KEY)).resolves.toBe('ProgressPhoto');
+  });
+
+  it('attributes a call recording key to the call that owns it', async () => {
+    const KEY = `${ORG}/call-1/recording.mp3`;
+    mocks.tx.call.findFirst.mockResolvedValue({ id: 'call-1' });
+    await expect(svc().resolveOwner(actor(), KEY)).resolves.toBe('Call');
+    // The org filter is the second wall: Call carries RLS, and this arm must
+    // not answer for a row in another tenant even if the key leaked.
+    const arg = mocks.tx.call.findFirst.mock.calls.at(-1)?.[0] as {
+      where: { recordingKey: string; organizationId: string };
+    };
+    expect(arg.where.recordingKey).toBe(KEY);
+    expect(arg.where.organizationId).toBe(ORG);
   });
 
   it('attributes a chat attachment key to its message', async () => {

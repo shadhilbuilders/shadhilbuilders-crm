@@ -16,6 +16,7 @@ import { TeamsModule } from './teams/teams.module';
 import { OrganizationsModule } from './organizations/organizations.module';
 import { ProjectsModule } from './projects/projects.module';
 import { VisitsModule } from './visits/visits.module';
+import { TelephonyModule } from './telephony/telephony.module';
 import { ChatModule } from './chat/chat.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { InventoryModule } from './inventory/inventory.module';
@@ -78,6 +79,9 @@ import { StorageModule } from './storage/storage.module';
     // switcher; POST/PATCH admin-class; DELETE owner-only).
     ProjectsModule,
     VisitsModule,
+    // FreJun telephony (slice 1): placement, the webhook event applier and the
+    // recording archive. WebhooksModule imports this; never the reverse.
+    TelephonyModule,
     ChatModule,
     BookingsModule,
     InventoryModule,

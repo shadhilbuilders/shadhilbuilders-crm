@@ -3031,3 +3031,94 @@ CREATE POLICY project_storage_usage_cron_service ON "ProjectStorageUsage"
     AND current_setting('app.user_role', true) = 'CRON_SERVICE'
     AND current_setting('app.user_id', true) = 'cron-service'
   );
+ALTER TABLE "Call" ENABLE ROW LEVEL SECURITY;
+-- FORCE, not just ENABLE: test/rls-force.test.ts fails any table that enables
+-- RLS without forcing it, because the owner would otherwise bypass policies.
+ALTER TABLE "Call" FORCE ROW LEVEL SECURITY;
+-- ── Call (telephony, slice 1) ─────────────────────────────────────────────
+
+
+-- Visible through the parent Lead, exactly like Activity.
+CREATE POLICY call_select_team ON "Call"
+  FOR SELECT
+  USING (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND EXISTS (
+      SELECT 1 FROM "Lead" l
+      WHERE l.id = "Call"."leadId"
+        AND l."organizationId" = (SELECT app_org_id())
+        AND (
+          (current_setting('app.user_role', true) = 'ADMIN')
+          OR (current_setting('app.user_role', true) = 'MANAGER'
+              AND EXISTS (
+                SELECT 1 FROM "Team" t
+                WHERE t."id" = l."teamId"
+                  AND t."managerId" = current_setting('app.user_id', true)
+              ))
+          OR (current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC')
+              AND (
+                l."ownerId" = current_setting('app.user_id', true)
+                OR l."coOwnerId" = current_setting('app.user_id', true)
+              ))
+        )
+    )
+  );
+
+CREATE POLICY call_insert_team ON "Call"
+  FOR INSERT
+  WITH CHECK (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND EXISTS (
+      SELECT 1 FROM "Lead" l
+      WHERE l.id = "Call"."leadId"
+        AND l."organizationId" = (SELECT app_org_id())
+        AND (
+          (current_setting('app.user_role', true) = 'ADMIN')
+          OR (current_setting('app.user_role', true) = 'MANAGER'
+              AND EXISTS (
+                SELECT 1 FROM "Team" t
+                WHERE t."id" = l."teamId"
+                  AND t."managerId" = current_setting('app.user_id', true)
+              ))
+          OR (current_setting('app.user_role', true) IN ('TELECALLER', 'SALES_EXEC')
+              AND (
+                l."ownerId" = current_setting('app.user_id', true)
+                OR l."coOwnerId" = current_setting('app.user_id', true)
+              ))
+        )
+    )
+  );
+
+-- An agent may only touch their OWN call row (placement writes providerCallId,
+-- a failed placement writes FAILED). Nobody edits another agent's call.
+CREATE POLICY call_update_owner ON "Call"
+  FOR UPDATE
+  USING (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND "Call"."userId" = current_setting('app.user_id', true)
+  )
+  WITH CHECK (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND "Call"."userId" = current_setting('app.user_id', true)
+  );
+
+CREATE POLICY call_update_cron_service ON "Call"
+  FOR UPDATE
+  USING (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND current_setting('app.user_role', true) = 'CRON_SERVICE'
+    AND current_setting('app.user_id', true) = 'cron-service'
+  )
+  WITH CHECK (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND current_setting('app.user_role', true) = 'CRON_SERVICE'
+    AND current_setting('app.user_id', true) = 'cron-service'
+  );
+
+CREATE POLICY call_insert_cron_service ON "Call"
+  FOR INSERT
+  WITH CHECK (
+    "Call"."organizationId" = (SELECT app_org_id())
+    AND current_setting('app.user_role', true) = 'CRON_SERVICE'
+    AND current_setting('app.user_id', true) = 'cron-service'
+  );

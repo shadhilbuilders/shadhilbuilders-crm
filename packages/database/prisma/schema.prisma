@@ -301,6 +301,12 @@ model Organization {
   // Issue #8 slice 2: the project office number the customer portal lock
   // screen shows. NULL renders copy-only ("contact the project office").
   contactPhone             String?
+  // ── Telephony (FreJun Dialer, slice 1) ─────────────────────────────────
+  // The single DID every telecaller dials from, in E.164 (+91...). With this
+  // NULL or telephonyEnabled false the Call button is disabled and placement
+  // returns TELEPHONY_NOT_CONFIGURED instead of dialling.
+  telephonyDid             String?
+  telephonyEnabled         Boolean  @default(false)
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 
@@ -311,6 +317,7 @@ model Organization {
   units                   Unit[]
   leads                   Lead[]
   activities              Activity[]
+  calls                   Call[]
   siteVisits              SiteVisit[]
   messages                Message[]
   bookings                Booking[]
@@ -429,8 +436,13 @@ model User {
   updatedAt          DateTime  @updatedAt
 
   // better-auth relations
+  // FreJun Dialer user id (`user_id` from GET /api/v2/integrations/users/).
+  // NULL means "not provisioned yet": placement returns AGENT_NOT_PROVISIONED
+  // rather than dialling from someone else's line.
+  frejunAgentId String?
   sessions Session[]
   accounts Account[]
+  calls    Call[]
 
   // business relations
   organization              Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1190,6 +1202,7 @@ model Lead {
   reminders         Reminder[]
   consents          Consent[]
   facts             LeadFact[]
+  calls             Call[]
   customerUsers     User[]             @relation("CustomerLeadUser")
 
   /// Uniqueness is on the canonical column, SCOPED TO THE PROJECT: the same
@@ -1270,6 +1283,80 @@ model Activity {
   @@index([userId])
   @@index([type])
   @@index([createdAt])
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// 8b. Call (telephony, slice 1: FreJun Dialer)
+// ────────────────────────────────────────────────────────────────────────────
+// One row per placed or received call, and the SOURCE OF TRUTH for call
+// history. `Activity` keeps its own timeline entries; the lead timeline merges
+// Call rows with Activity rows by timestamp instead of writing a second copy of
+// the same event.
+//
+// `id` is generated BEFORE placement and sent to the provider as
+// `transaction_id`, so a webhook can correlate on our id or on theirs. That is
+// why placement is one INSERT rather than create-then-update.
+//
+// Two partial unique indexes live in the migration, not here (Prisma cannot
+// express them): one active call per lead and one per agent. They are what make
+// the "lead is busy" check hold when two clicks arrive together.
+
+enum CallDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum CallStatus {
+  INITIATING
+  RINGING
+  ANSWERED
+  COMPLETED
+  MISSED
+  FAILED
+  BUSY
+}
+
+enum RecordingStatus {
+  NONE
+  PENDING
+  READY
+  FAILED
+}
+
+model Call {
+  id                String          @id @default(cuid())
+  // T-ORG: denormalized from the parent Lead so RLS compares a column.
+  organizationId    String
+  leadId            String
+  // The agent who placed or answered. NULL when an inbound call matched no lead
+  // owner and no user could be resolved from the provider's `call_creator`.
+  userId            String?
+  direction         CallDirection
+  status            CallStatus      @default(INITIATING)
+  provider          String          @default("FREJUN")
+  /// Provider call id. Unique per vendor account; NULL until placement returns.
+  providerCallId    String?         @unique
+  fromNumber        String
+  toNumber          String
+  startedAt         DateTime        @default(now())
+  answeredAt        DateTime?
+  endedAt           DateTime?
+  /// FreJun sends `duration` in MILLISECONDS; we store SECONDS.
+  durationSec       Int?
+  recordingStatus   RecordingStatus @default(NONE)
+  /// Storage key of our archived copy, `{organizationId}/{id}.mp3`.
+  recordingKey      String?
+  recordingAttempts Int             @default(0)
+  failureReason     String?
+  createdAt         DateTime        @default(now())
+
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([organizationId, status])
+  @@index([recordingStatus, startedAt])
 }
 
 // ────────────────────────────────────────────────────────────────────────────
