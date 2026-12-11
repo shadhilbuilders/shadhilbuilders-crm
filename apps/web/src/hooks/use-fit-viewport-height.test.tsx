@@ -208,4 +208,57 @@ describe('useFitViewportHeight', () => {
     expect(panel.style.height).toBe('804px');
     expect(panel.style.position).toBe('');
   });
+
+  it('sizes the panel when it appears after the first render, which is what a reload does', async () => {
+    // The lead query is still in flight when the effect first runs on a reload, so
+    // the aside is not in the DOM yet. The hook used to read ref.current once and
+    // return, attaching no listeners, and the panel stayed unsized until the next
+    // resize - owner, 2026-12-11: "current max-height works, but when I reload the
+    // lead page it was not correctly works".
+    setDesktop(true);
+
+    function Late({ show }: { show: boolean }) {
+      const ref = useRef<HTMLElement | null>(null);
+      useFitViewportHeight(ref, { gap: 16, minHeight: 448 });
+      if (!show) return <span>loading</span>;
+      return (
+        <div
+          data-testid="late"
+          ref={(node) => {
+            ref.current = node;
+            if (node !== null) {
+              node.getBoundingClientRect = () =>
+                ({
+                  top: 210,
+                  bottom: 210,
+                  left: 0,
+                  right: 0,
+                  width: 0,
+                  height: 0,
+                  x: 0,
+                  y: 210,
+                }) as DOMRect;
+            }
+          }}
+        />
+      );
+    }
+
+    act(() => {
+      root?.render(<Late show={false} />);
+    });
+    expect(container?.querySelector('[data-testid="late"]')).toBeNull();
+
+    await act(async () => {
+      root?.render(<Late show />);
+      // MutationObserver callbacks land on a microtask, one tick after the insert.
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    const panel = container?.querySelector('[data-testid="late"]') as HTMLDivElement | null;
+    expect(panel).not.toBeNull();
+    expect(panel?.style.height).toBe('674px');
+  });
 });

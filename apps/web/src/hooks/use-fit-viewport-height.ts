@@ -64,63 +64,100 @@ export function useFitViewportHeight(
   const { gap = 16, minHeight = 0 } = options;
 
   useEffect(() => {
-    const el = ref.current;
-    if (el === null) return;
+    let detach: (() => void) | null = null;
 
-    const desktop = window.matchMedia(DESKTOP_QUERY);
-    let frame = 0;
-    let lastWritten = Number.NaN;
+    const attach = (el: HTMLElement): (() => void) => {
+      const desktop = window.matchMedia(DESKTOP_QUERY);
+      let frame = 0;
+      let lastWritten = Number.NaN;
 
-    const apply = (): void => {
-      frame = 0;
-      if (!desktop.matches) {
-        // Below the two-column breakpoint the panel sits in flow under the lead
-        // details; a viewport-tall box there would be wrong.
+      const apply = (): void => {
+        frame = 0;
+        if (!desktop.matches) {
+          // Below the two-column breakpoint the panel sits in flow under the lead
+          // details; a viewport-tall box there would be wrong.
+          el.style.height = '';
+          el.style.position = '';
+          lastWritten = Number.NaN;
+          return;
+        }
+        const measured = {
+          top: el.getBoundingClientRect().top,
+          viewportHeight: window.innerHeight,
+        };
+        const fit = computeFittedHeight({ ...measured, gap });
+        const height = computeFittedHeight({ ...measured, gap, minHeight });
+        // Writing an unchanged height every scroll frame is what turns a cheap
+        // handler into jank: the browser then re-runs layout for nothing.
+        if (height === lastWritten) return;
+        lastWritten = height;
+        el.style.height = `${height}px`;
+        // The floor beat the fit - the box is now taller than the space left
+        // below it. Pinning that box to the top would put its bottom (the composer)
+        // out of reach, so it stops sticking and the page scrolls instead.
+        // `position: static` overrides the `lg:sticky` class, and '' hands control
+        // back to it.
+        el.style.position = height > fit ? 'static' : '';
+      };
+
+      const schedule = (): void => {
+        if (frame !== 0) return;
+        frame = window.requestAnimationFrame(apply);
+      };
+
+      apply();
+      window.addEventListener('scroll', schedule, { passive: true });
+      window.addEventListener('resize', schedule);
+      desktop.addEventListener('change', schedule);
+
+      // The header above can reflow on its own (query resolves, banner appears)
+      // without any window resize, which moves the panel's start down the page.
+      // Guarded: jsdom has no ResizeObserver, and an environment without it should
+      // lose the extra trigger, not the whole panel.
+      const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+      observer?.observe(document.body);
+
+      return () => {
+        window.removeEventListener('scroll', schedule);
+        window.removeEventListener('resize', schedule);
+        desktop.removeEventListener('change', schedule);
+        observer?.disconnect();
+        if (frame !== 0) window.cancelAnimationFrame(frame);
         el.style.height = '';
-        el.style.position = '';
-        lastWritten = Number.NaN;
-        return;
-      }
-      const measured = { top: el.getBoundingClientRect().top, viewportHeight: window.innerHeight };
-      const fit = computeFittedHeight({ ...measured, gap });
-      const height = computeFittedHeight({ ...measured, gap, minHeight });
-      // Writing an unchanged height every scroll frame is what turns a cheap
-      // handler into jank: the browser then re-runs layout for nothing.
-      if (height === lastWritten) return;
-      lastWritten = height;
-      el.style.height = `${height}px`;
-      // The floor beat the fit - the box is now taller than the space left
-      // below it. Pinning that box to the top would put its bottom (the composer)
-      // out of reach, so it stops sticking and the page scrolls instead.
-      // `position: static` overrides the `lg:sticky` class, and '' hands control
-      // back to it.
-      el.style.position = height > fit ? 'static' : '';
+      };
     };
 
-    const schedule = (): void => {
-      if (frame !== 0) return;
-      frame = window.requestAnimationFrame(apply);
+    /**
+     * The panel does not exist on the first render of a RELOAD: the lead query is
+     * still in flight, so the page renders its pending state and the aside mounts
+     * a tick later. A one-shot `ref.current` check therefore returned before
+     * attaching anything, and the panel stayed unsized until the next resize -
+     * which is exactly the report "the max-height works, but not after a reload".
+     *
+     * A client-side visit hid it, because the lead was already in the query cache
+     * and the first render of the page already had the aside.
+     */
+    const tryAttach = (): boolean => {
+      const el = ref.current;
+      if (el === null) return false;
+      detach = attach(el);
+      return true;
     };
 
-    apply();
-    window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
-    desktop.addEventListener('change', schedule);
-
-    // The header above can reflow on its own (query resolves, banner appears)
-    // without any window resize, which moves the panel's start down the page.
-    // Guarded: jsdom has no ResizeObserver, and an environment without it should
-    // lose the extra trigger, not the whole panel.
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
-    observer?.observe(document.body);
+    let watcher: MutationObserver | null = null;
+    if (!tryAttach() && typeof MutationObserver === 'function') {
+      watcher = new MutationObserver(() => {
+        if (tryAttach()) {
+          watcher?.disconnect();
+          watcher = null;
+        }
+      });
+      watcher.observe(document.body, { childList: true, subtree: true });
+    }
 
     return () => {
-      window.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
-      desktop.removeEventListener('change', schedule);
-      observer?.disconnect();
-      if (frame !== 0) window.cancelAnimationFrame(frame);
-      el.style.height = '';
+      watcher?.disconnect();
+      detach?.();
     };
   }, [ref, gap, minHeight]);
 }
