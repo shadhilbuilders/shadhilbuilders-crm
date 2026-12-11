@@ -105,6 +105,27 @@ describe('FrejunProvider.parseEvent', () => {
     expect(parsed!.status).toBeNull();
   });
 
+  it('normalises the virtual number however FreJun spells it', () => {
+    const spellings = [
+      '+918645625049',
+      '918645625049',
+      '8645625049',
+      '+91 86456 25049',
+      ' +918645625049 ',
+    ];
+    const seen = spellings.map(
+      (virtual_number) =>
+        provider.parseEvent({ event: 'call.status', virtual_number })?.virtualNumber,
+    );
+    expect(new Set(seen)).toEqual(new Set(['+918645625049']));
+  });
+
+  it('leaves a value that is not a phone number alone', () => {
+    const parsed = provider.parseEvent({ event: 'call.status', virtual_number: 'e4bLkzX' });
+    expect(parsed?.virtualNumber).toBe('e4bLkzX');
+    expect(provider.parseEvent({ event: 'call.status' })?.virtualNumber).toBeNull();
+  });
+
   it('ignores anything that is not a call event', () => {
     expect(provider.parseEvent({ event: 'contact.updated' })).toBeNull();
     expect(provider.parseEvent({})).toBeNull();
