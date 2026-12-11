@@ -3038,6 +3038,22 @@ ALTER TABLE "Call" FORCE ROW LEVEL SECURITY;
 -- ── Call (telephony, slice 1) ─────────────────────────────────────────────
 
 
+-- The webhook ingest runs as CRON_SERVICE and every Prisma write returns the
+-- row it wrote (INSERT/UPDATE ... RETURNING). Postgres applies the SELECT
+-- policy to RETURNING, so a cron arm on write alone is not enough: the insert
+-- or update succeeds and the statement still fails with
+-- "new row violates row-level security policy". Found by running the inbound
+-- path against a real database on 2026-12-11, after slice 1 had already
+-- deployed with only the insert and update arms.
+DROP POLICY IF EXISTS call_select_cron_service ON "Call";
+CREATE POLICY call_select_cron_service ON "Call"
+  FOR SELECT
+  USING (
+    "organizationId" = (SELECT app_org_id())
+    AND current_setting('app.user_role', true) = 'CRON_SERVICE'
+    AND current_setting('app.user_id', true) = 'cron-service'
+  );
+
 -- Visible through the parent Lead, exactly like Activity.
 CREATE POLICY call_select_team ON "Call"
   FOR SELECT
