@@ -36,6 +36,11 @@ export type BackendCreatedUser = {
    */
   phone?: string | null;
   phoneSource?: 'USER' | 'LEAD';
+  /**
+   * FreJun agent id (2026-12-11): the provider-side identity that places this
+   * user's calls. Null means they cannot dial, and the dialer says so.
+   */
+  frejunAgentId?: string | null;
   /** Project names the user is a member of (via ProjectMember). */
   projects: string[];
   /**
@@ -251,12 +256,14 @@ export function useUpdateUser() {
       email,
       phone,
       phoneCountry,
+      frejunAgentId,
     }: {
       id: string;
       name?: string;
       email?: string;
       phone?: string | null;
       phoneCountry?: CountryCode;
+      frejunAgentId?: string;
     }) =>
       api<BackendCreatedUser>(`/users/${id}`, {
         method: 'PATCH',
@@ -265,6 +272,9 @@ export function useUpdateUser() {
           ...(email !== undefined ? { email } : {}),
           ...(phone !== undefined ? { phone } : {}),
           ...(phoneCountry !== undefined ? { phoneCountry } : {}),
+          // '' is the clear signal (see UpdateUserDtoSchema): an admin who
+          // blanks the field revokes that account's dialing.
+          ...(frejunAgentId !== undefined ? { frejunAgentId } : {}),
         },
       }),
     onSuccess: () => {

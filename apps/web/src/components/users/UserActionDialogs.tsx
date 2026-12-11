@@ -45,6 +45,8 @@ export type UserEditTarget = {
   /** Stored canonical digits; `phoneE164` wins when the row carries both. */
   phone?: string | null;
   phoneE164?: string | null;
+  /** Telephony identity (2026-12-11); null when the account cannot dial. */
+  frejunAgentId?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -97,6 +99,7 @@ function EditUserDialog({
           ? ''
           : toPhoneInputValue(target.phoneE164 ?? target.phone),
       phoneCountry: countryOfStored(target?.phoneE164 ?? target?.phone) ?? DEFAULT_PHONE_COUNTRY,
+      frejunAgentId: target?.frejunAgentId ?? '',
     },
     // `onSubmit`, the house rule: the number is checked on Save and cleared as
     // soon as it parses.
@@ -119,6 +122,9 @@ function EditUserDialog({
         ...(phone === undefined || phone === null
           ? {}
           : { phoneCountry: values.phoneCountry ?? DEFAULT_PHONE_COUNTRY }),
+        // '' clears it server-side, which is the visible meaning of an empty
+        // field here: this account no longer dials.
+        frejunAgentId: (values.frejunAgentId ?? '').trim(),
       },
       {
         onSuccess: () => {
@@ -185,6 +191,26 @@ function EditUserDialog({
         />
       ),
     },
+    // Telephony identity (2026-12-11). Only staff dial, and a CUSTOMER has no
+    // business holding an agent id, so the field is hidden for that role rather
+    // than shown and silently dropped on save.
+    ...(isCustomer
+      ? []
+      : [
+          {
+            type: 'input' as const,
+            name: 'frejunAgentId' as const,
+            label: 'Telephony agent id',
+            description:
+              'From the calling provider. Without it this person cannot place a call from the CRM. Leave empty to remove their dialing access.',
+            placeholder: '50aVB9g',
+            inputProps: {
+              autoComplete: 'off',
+              maxLength: 64,
+              'data-qa': 'edit-user-frejun-agent-id',
+            },
+          },
+        ]),
   ];
 
   return (

@@ -293,6 +293,9 @@ describe('getUser - ADMIN/OWNER scope', () => {
       // none, so null) and phoneSource says so.
       phone: null,
       phoneSource: 'USER',
+      // 2026-12-11: no telephony identity on the fixture, which is the state of
+      // every account that has not been provisioned yet.
+      frejunAgentId: null,
       // 2026-11-24: the photo. The fixture row has no key, and the service
       // resolves the display URL from it, so both are null.
       avatarKey: null,

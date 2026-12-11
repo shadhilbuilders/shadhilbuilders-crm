@@ -193,6 +193,10 @@ export class UsersDirectoryList extends UsersBase {
             email: true,
             name: true,
             role: true,
+            // Telephony identity (2026-12-11). Cheap, not PII beyond what the
+            // row already carries, and the admin user table is the only place
+            // an agent id can be provisioned.
+            frejunAgentId: true,
             // 2026-11-24: the photo key. Always selected (unlike phone, which is
             // opt-in): a face is how staff recognise a colleague in a list, and a
             // key is not PII in the sense a mobile number is. Resolved to a URL in
@@ -393,6 +397,7 @@ export class UsersDirectoryList extends UsersBase {
           email: r.email,
           name: r.name,
           role: r.role,
+          frejunAgentId: r.frejunAgentId ?? null,
           avatarKey: r.avatarKey ?? null,
           // Resolved here, not in the browser: the same rule GET /users/:id uses,
           // so the list and the detail page cannot disagree about the URL.

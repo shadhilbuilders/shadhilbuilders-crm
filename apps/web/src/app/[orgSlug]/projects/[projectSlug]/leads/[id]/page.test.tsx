@@ -59,6 +59,10 @@ vi.mock('@/hooks/queries/crm', () => ({
 // has its own suite, so this one only needs a hook that resolves.
 vi.mock('@/hooks/queries/telephony', () => ({
   useLeadCalls: vi.fn(() => ({ data: [], isLoading: false })),
+  // The dial button mounts with the page, so the mock has to carry it. Its own
+  // behaviour is covered by the hook test, not here.
+  useStartCall: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+  callRefusalMessage: (_code: string | null, fallback: string) => fallback,
 }));
 
 vi.mock('@/components/shared/LeadActionPanel', () => ({

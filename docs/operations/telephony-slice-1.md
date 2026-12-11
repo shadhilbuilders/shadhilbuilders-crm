@@ -163,3 +163,33 @@ route a test connection. Point the test run at Postgres directly:
 
 CI already connects that way, which is why the same commit is green there and
 red locally.
+
+## The three surfaces that made telephony usable (2026-12-11)
+
+Everything below the API was already built; what a telecaller could not do was
+start a call, and what an admin could not do was configure one without SQL.
+
+**The Call button.** `POST /api/telephony/calls` existed and nothing called it.
+The lead page now has a Call button that posts the lead id and shows the answer:
+"your phone will ring first" on success, and the server's own sentence on a
+refusal. The three refusals are mapped in `callRefusalMessage` — no telephony
+configured, no agent id on your account, a lead with no number — because those
+are the states a pilot actually hits and "Conflict" tells nobody anything.
+
+**The agent id.** `User.frejunAgentId` decides whose phone rings and which calls
+are yours. It had no writer, so every call would have failed
+`AGENT_NOT_PROVISIONED`. It is now a field in the admin user dialog, patched
+through `PATCH /api/users/:id` (hierarchy-gated as before), and an empty value
+clears it: `''` is stored as `null`, because the dialer tests for null and an
+empty string would look provisioned and then fail at the provider.
+
+**The number and the switch.** `telephonyEnabled` and `telephonyDid` were set by
+hand on the Shadhil org, which is fine once and wrong at the second customer.
+Both are now in `/admin/settings`: a switch and the virtual number, stored
+through the existing `PATCH /api/organizations/settings` with its audit row. The
+number is validated as `+91` plus ten digits, and the pair is refused when it is
+switched on with no number — the state that looks configured and fails every
+call.
+
+Both rules live in `@shadhil/api-types` (`TelephonyDidSchema`,
+`telephonySettingsError`) so the form, the server and the tests give one answer.

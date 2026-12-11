@@ -103,6 +103,8 @@ type UserRow = {
    *  their lead; `phoneSource` distinguishes the two. */
   phone?: string | null;
   phoneSource?: 'USER' | 'LEAD';
+  /** FreJun agent id (2026-12-11); null means this account cannot dial. */
+  frejunAgentId?: string | null;
   /** Every team this user reports through, newest first (2026-11-07). */
   reportsTo?: ReportsToLine[];
   /** @deprecated Use `reportsTo`. Kept for one release. */

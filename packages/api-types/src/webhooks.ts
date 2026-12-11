@@ -60,20 +60,12 @@ export const WhatsAppWebhookPayloadSchema = z.object({
 });
 export type WhatsAppWebhookPayload = z.infer<typeof WhatsAppWebhookPayloadSchema>;
 
-/**
- * FreJun inbound call webhook payload.
- * Shape is vendor-specific; we accept the documented fields and ignore the rest.
- */
-export const FreJunWebhookPayloadSchema = z.object({
-  event: z.enum(['call.completed', 'call.ringing', 'call.missed']),
-  callId: z.string(),
-  agentNumber: z.string(),
-  customerNumber: z.string(),
-  duration: z.number().int().nonnegative().optional(),
-  recordingUrl: z.string().url().optional(),
-  timestamp: z.string().datetime({ offset: true }),
-});
-export type FreJunWebhookPayload = z.infer<typeof FreJunWebhookPayloadSchema>;
+// A FreJun call payload lives in `telephony/frejun.provider.ts#parseEvent`, not
+// here. There is deliberately no schema for it in this package: the vendor sends
+// `call_id`, `virtual_number`, `candidate_number` and a `call_status` string in
+// shapes that change per event, the parser reads it defensively, and a DTO that
+// described a tidier payload (camelCase ids, a required agent number) was both
+// unused and wrong - it invited the next slice to code against a fiction.
 
 /**
  * Generic WebhookEvent internal shape (matches the Prisma model).

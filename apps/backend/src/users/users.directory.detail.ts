@@ -55,6 +55,9 @@ export class UsersDirectoryDetail extends UsersBase {
           // 2026-11-18: staff phone + the customer's lead pointer. A CUSTOMER
           // has no phone of their own; theirs is derived from the lead below.
           phone: true,
+          // Telephony identity (2026-12-11), so the detail page's edit dialog
+          // can prefill it instead of silently wiping it on save.
+          frejunAgentId: true,
           // 2026-11-24: the photo key. Resolved to a URL below, because the
           // provider's public base is a server concern and the web must never
           // build a media path of its own.
@@ -191,6 +194,7 @@ export class UsersDirectoryDetail extends UsersBase {
         role: target.role,
         phone: target.role === 'CUSTOMER' ? derivedCustomerPhone : (target.phone ?? null),
         phoneSource: target.role === 'CUSTOMER' ? 'LEAD' : 'USER',
+        frejunAgentId: target.frejunAgentId ?? null,
         // `?? null`, not the raw column: a fixture or a pre-migration row can
         // read as undefined, and the DTO promises a nullable string.
         avatarKey: target.avatarKey ?? null,

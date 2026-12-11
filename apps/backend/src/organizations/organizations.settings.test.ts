@@ -76,4 +76,34 @@ describe.skipIf(!HAS_DB)('OrganizationsService settings', () => {
       service.updateSettings(actor('ADMIN'), { visitReminderLeadMinutes: 1 }),
     ).rejects.toBeDefined();
   });
+
+  // T-TELEPHONY-SETTINGS (2026-12-11): the DID and the switch are part of the
+  // same settings row, so a change to one must not drop the other.
+  it('stores the telephony number and switch, and reads them back', async () => {
+    const before = await service.getSettings(actor('ADMIN'));
+
+    const saved = await service.updateSettings(actor('ADMIN'), {
+      telephonyEnabled: true,
+      telephonyDid: '+918645625049',
+    });
+    expect(saved.telephonyEnabled).toBe(true);
+    expect(saved.telephonyDid).toBe('+918645625049');
+    // The unrelated setting survives a telephony-only patch.
+    expect(saved.visitReminderLeadMinutes).toBe(before.visitReminderLeadMinutes);
+
+    const read = await service.getSettings(actor('TELECALLER'));
+    expect(read.telephonyDid).toBe('+918645625049');
+
+    // null is the clear path: an org can drop its number without losing the
+    // rest of the settings row.
+    const cleared = await service.updateSettings(actor('ADMIN'), { telephonyDid: null });
+    expect(cleared.telephonyDid).toBeNull();
+    expect(cleared.telephonyEnabled).toBe(true);
+  });
+
+  it('refuses a telephony change from a non-admin', async () => {
+    await expect(
+      service.updateSettings(actor('MANAGER'), { telephonyEnabled: false }),
+    ).rejects.toMatchObject({ name: 'ForbiddenException' });
+  });
 });

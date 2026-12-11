@@ -10,19 +10,25 @@
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
+import { useState } from 'react';
 
 import {
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
   Form,
+  Input,
+  Label,
   NumberInput,
+  Switch,
   toast,
   type FormFieldItemType,
 } from '@paalstack/react-ui';
 import {
+  telephonySettingsError,
   VISIT_REMINDER_MAX_MINUTES,
   VISIT_REMINDER_MIN_MINUTES,
   type OrganizationSettings,
@@ -145,6 +151,113 @@ function OrgSettingsForm({ initial }: { initial: OrganizationSettings }) {
   );
 }
 
+/**
+ * Telephony setup: the one number every telecaller dials from, and the number a
+ * customer's call-back lands on.
+ *
+ * Deliberately NOT a `<Form>`: two controls with one commit button and a rule
+ * that spans both (switching it on without a number is the trap this must
+ * refuse) do not fit the field-per-input shape. The DID is validated with the
+ * same schema the server enforces, so the message under the field is the
+ * server's sentence, not a second paraphrase of it.
+ */
+function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
+  const update = useUpdateOrgSettings();
+  const [enabled, setEnabled] = useState(initial.telephonyEnabled);
+  const [did, setDid] = useState(initial.telephonyDid ?? '');
+  const [error, setError] = useState<string | null>(null);
+
+  const savedDid = initial.telephonyDid ?? '';
+  const dirty = enabled !== initial.telephonyEnabled || did.trim() !== savedDid.trim();
+
+  function save(): void {
+    const nextDid = did.trim() === '' ? null : did.trim();
+    const invalid = telephonySettingsError({ enabled, did: did.trim() });
+    if (invalid !== null) {
+      setError(invalid);
+      return;
+    }
+    setError(null);
+    update.mutate(
+      { telephonyEnabled: enabled, telephonyDid: nextDid },
+      {
+        onSuccess: (saved) => {
+          toast.success('Telephony settings saved');
+          setEnabled(saved.telephonyEnabled);
+          setDid(saved.telephonyDid ?? '');
+        },
+        onError: (err: unknown) => {
+          toast.error(err instanceof Error ? err.message : 'Could not save telephony settings');
+        },
+      },
+    );
+  }
+
+  return (
+    <Card data-qa="org-settings-telephony">
+      <CardHeader>
+        <CardTitle>Telephony</CardTitle>
+        <CardDescription>
+          Telecallers dial from this one number and customers see it on their phone, so a call-back
+          reaches the office instead of an individual&apos;s mobile.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="mt-4 space-y-5">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <Label htmlFor="telephony-enabled">Calling from the CRM</Label>
+            <p className="text-muted-foreground text-sm">
+              Off means no call can be placed or received for this office. Call history stays.
+            </p>
+          </div>
+          <Switch
+            id="telephony-enabled"
+            checked={enabled}
+            onCheckedChange={setEnabled}
+            aria-label="Enable calling from the CRM"
+            data-qa="telephony-enabled"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="telephony-did">Virtual number</Label>
+          <Input
+            id="telephony-did"
+            value={did}
+            onChange={(event) => setDid(event.currentTarget.value)}
+            placeholder="+918645625049"
+            inputMode="tel"
+            aria-invalid={error !== null}
+            aria-describedby={error === null ? 'telephony-did-help' : 'telephony-did-error'}
+            data-qa="telephony-did"
+            className="max-w-sm"
+          />
+          {error === null ? (
+            <p id="telephony-did-help" className="text-muted-foreground text-sm">
+              +91 followed by ten digits. This is the number the provider assigned to the office,
+              not a telecaller&apos;s own phone.
+            </p>
+          ) : (
+            <p id="telephony-did-error" role="alert" className="text-destructive text-sm">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <Button
+          onClick={save}
+          isLoading={update.isPending}
+          loadingText="Saving..."
+          disabled={!dirty}
+          data-qa="telephony-save"
+        >
+          Save telephony settings
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function OrgSettingsPage() {
   const query = useOrgSettings();
 
@@ -162,7 +275,10 @@ export default function OrgSettingsPage() {
           Could not load settings: {query.error.message}
         </p>
       ) : query.data !== undefined ? (
-        <OrgSettingsForm initial={query.data} />
+        <>
+          <OrgSettingsForm initial={query.data} />
+          <TelephonyCard initial={query.data} />
+        </>
       ) : null}
     </div>
   );

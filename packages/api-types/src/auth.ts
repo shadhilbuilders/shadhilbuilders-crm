@@ -267,6 +267,8 @@ export const UserDetailSchema = z.object({
   phone: z.string().nullable().optional(),
   /** 'USER' = the account column; 'LEAD' = derived from customerLeadId. */
   phoneSource: z.enum(['USER', 'LEAD']).optional(),
+  /** FreJun agent id, or null when this user cannot dial (2026-12-11). */
+  frejunAgentId: z.string().nullable().optional(),
   /** The "display team" (see resolveDisplayTeamId): newest membership for
    *  ordinary staff, the led team for a MANAGER. Null when none. */
   teamId: z.string().nullable(),
@@ -355,6 +357,14 @@ export const UpdateUserDtoSchema = z.object({
   email: emailSchema.optional(),
   phone: ClearablePhoneSchema.optional(),
   phoneCountry: CountryCodeSchema.optional(),
+  /**
+   * FreJun agent id (2026-12-11): the provider-side identity that places this
+   * user's calls and receives their inbound ones. An account without one is
+   * refused by the dialer (AGENT_NOT_PROVISIONED), so this is the provisioning
+   * switch an admin flips per telecaller. `''` clears it, which revokes dialing
+   * for that user without touching the rest of the account.
+   */
+  frejunAgentId: z.union([z.literal(''), z.string().trim().max(64)]).optional(),
 });
 export type UpdateUserDto = z.infer<typeof UpdateUserDtoSchema>;
 

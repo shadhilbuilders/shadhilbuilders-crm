@@ -16,6 +16,30 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.module';
 
+/**
+ * One projection, used by both the read and the write, so the response cannot
+ * drift from what was stored (the telephony fields were added 2026-12-11).
+ */
+const SETTINGS_SELECT = {
+  visitReminderLeadMinutes: true,
+  telephonyEnabled: true,
+  telephonyDid: true,
+} as const;
+
+type SettingsRow = {
+  visitReminderLeadMinutes: number;
+  telephonyEnabled: boolean;
+  telephonyDid: string | null;
+};
+
+function toSettings(row: SettingsRow): OrganizationSettings {
+  return {
+    visitReminderLeadMinutes: row.visitReminderLeadMinutes,
+    telephonyEnabled: row.telephonyEnabled,
+    telephonyDid: row.telephonyDid,
+  };
+}
+
 @Injectable()
 export class OrganizationsService {
   // @Inject with an explicit token - tsx/esbuild does NOT emit
@@ -60,10 +84,10 @@ export class OrganizationsService {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const row = await tx.organization.findUnique({
         where: { id: actor.organizationId },
-        select: { visitReminderLeadMinutes: true },
+        select: SETTINGS_SELECT,
       });
       if (row === null) throw new NotFoundException('Organization not found');
-      return { visitReminderLeadMinutes: row.visitReminderLeadMinutes };
+      return toSettings(row);
     });
   }
 
@@ -78,15 +102,17 @@ export class OrganizationsService {
       );
     }
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      // A DID without a value is the same as no telephony; the web sends null to
+      // clear it, and an enabled org with a null number is refused at dial time.
       const before = await tx.organization.findUnique({
         where: { id: actor.organizationId },
-        select: { visitReminderLeadMinutes: true },
+        select: SETTINGS_SELECT,
       });
       if (before === null) throw new NotFoundException('Organization not found');
       const updated = await tx.organization.update({
         where: { id: actor.organizationId },
         data: dto,
-        select: { visitReminderLeadMinutes: true },
+        select: SETTINGS_SELECT,
       });
       await tx.auditLog.create({
         data: {
@@ -100,7 +126,7 @@ export class OrganizationsService {
           reason: `Settings changed by ${actor.email} (${actor.role})`,
         },
       });
-      return { visitReminderLeadMinutes: updated.visitReminderLeadMinutes };
+      return toSettings(updated);
     });
   }
 }

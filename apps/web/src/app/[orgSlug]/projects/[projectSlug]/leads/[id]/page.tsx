@@ -25,6 +25,7 @@ import {
 import { dateIntl } from '@paalstack/react-ui/lib';
 import { useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { ApiError } from '@/apis/client';
 import { LeadActionPanel } from '@/components/shared/LeadActionPanel';
 import { LeadFactsPanel } from '@/components/leads/lead-facts-panel';
 import { LeadMarketingConsent } from '@/components/leads/lead-marketing-consent';
@@ -37,7 +38,7 @@ import { PhoneNumber } from '@/components/shared/PhoneNumber';
 import { ModulePending } from '@/components/shared/ModulePending';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useDeleteLead, useLead, useLeadActivities } from '@/hooks/queries/crm';
-import { useLeadCalls } from '@/hooks/queries/telephony';
+import { callRefusalMessage, useLeadCalls, useStartCall } from '@/hooks/queries/telephony';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
 import { useFitViewportHeight } from '@/hooks/use-fit-viewport-height';
 import { labelFor } from '@/lib/labels';
@@ -48,7 +49,7 @@ import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
 import type { LeadDetail } from '@shadhil/api-types';
 import { LeadTimeline } from '@/components/leads/lead-timeline';
 import { LeadEditDialog } from '@/components/leads/LeadEditDialog';
-import { LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
+import { LuPhone, LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
 
 export default function LeadDetailPage() {
   const params = useParams<{ id: string }>();
@@ -63,6 +64,26 @@ export default function LeadDetailPage() {
   // Calls are their own resource and their own cache entry: the row changes on
   // the telephony webhook's schedule, not the lead's.
   const callsQuery = useLeadCalls(leadId);
+  // The dialer. Every rule (org switch, DID, the caller's agent id, whose lead
+  // this is) lives in CallsService; a refusal comes back coded and is shown as
+  // the server worded it.
+  const startCall = useStartCall();
+  const handleCall = (targetLeadId: string) => {
+    startCall.mutate(targetLeadId, {
+      onError: (error) => {
+        const code = error instanceof ApiError ? error.code : null;
+        toast.error(
+          callRefusalMessage(
+            code,
+            error instanceof Error ? error.message : 'Could not place the call',
+          ),
+        );
+      },
+      onSuccess: () => {
+        toast.success('Calling now. Your phone will ring first.');
+      },
+    });
+  };
 
   // The chat panel is sized to the live viewport: measured from its own
   // post-sticky top to 16px above the bottom, on scroll and on resize. A CSS
@@ -139,6 +160,22 @@ export default function LeadDetailPage() {
         action={
           lead !== undefined && lead !== null ? (
             <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                leftIcon={<LuPhone className="size-4" />}
+                onClick={() => handleCall(lead.id)}
+                isLoading={startCall.isPending}
+                loadingText="Calling..."
+                disabled={lead.phone === null || lead.phone.trim() === ''}
+                title={
+                  lead.phone === null || lead.phone.trim() === ''
+                    ? 'This lead has no phone number'
+                    : undefined
+                }
+                data-qa="lead-call-button"
+              >
+                Call
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

@@ -420,9 +420,20 @@ export class UsersWrites extends UsersBase {
       }
 
       // 4. Apply the update (only the provided fields).
-      const data: { name?: string; email?: string; phone?: string | null } = {};
+      const data: {
+        name?: string;
+        email?: string;
+        phone?: string | null;
+        frejunAgentId?: string | null;
+      } = {};
       if (dto.name !== undefined) data.name = dto.name;
       if (dto.email !== undefined) data.email = dto.email;
+      // '' is the clear path for the telephony identity (2026-12-11): an admin
+      // who removes a telecaller's agent id revokes dialing for that account
+      // without touching the rest of it.
+      if (dto.frejunAgentId !== undefined) {
+        data.frejunAgentId = dto.frejunAgentId === '' ? null : dto.frejunAgentId;
+      }
       // `null` is the erase path (ClearablePhoneSchema); undefined means
       // "omitted", which must leave the stored number untouched.
       if (dto.phone !== undefined) {

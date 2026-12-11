@@ -1311,6 +1311,8 @@ describe('list - role facet filter + server pagination (autoplan 2026-09-09)', (
           email: 'a@x',
           name: 'A',
           role: 'TELECALLER',
+          // 2026-12-11: an unprovisioned account has no telephony identity.
+          frejunAgentId: null,
           // 2026-11-24: the photo columns are always present on a list row.
           avatarKey: null,
           imageUrl: null,
