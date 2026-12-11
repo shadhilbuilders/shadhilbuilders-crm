@@ -81,11 +81,17 @@ export function toCallDto(row: CallRowShape): CallDto {
   };
 }
 
-/** Postgres unique violation, whichever layer surfaces it. */
-function isUniqueViolation(error: unknown): boolean {
+/**
+ * Postgres unique violation, whichever layer surfaces it. Prisma's engine
+ * reports P2002; the driver adapter used in production reports 23505 on `code`,
+ * and some paths only carry it inside the message. All three are the same
+ * event: the row already exists.
+ */
+export function isUniqueViolation(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
-  if (code === 'P2002') return true;
-  return error instanceof Error && error.message.includes('23505');
+  if (code === 'P2002' || code === '23505') return true;
+  if (!(error instanceof Error)) return false;
+  return error.message.includes('23505') || error.message.includes('duplicate key value violates');
 }
 
 @Injectable()
