@@ -60,7 +60,7 @@ import { type JwtPayload } from '@shadhil/auth';
 
 import { FrejunSignatureGuard } from './frejun-signature.guard';
 import { SkipWaSignatureCheck, WhatsappSignatureGuard } from './whatsapp-signature.guard';
-import { CallEventsService } from '../telephony/call-events.service';
+import { CallEventsService, type AppliedCallEvent } from '../telephony/call-events.service';
 import { TELEPHONY_PROVIDER, type TelephonyProvider } from '../telephony/telephony.provider';
 import { MetaLeadgenService } from './meta-leadgen.service';
 import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
@@ -1311,8 +1311,45 @@ export class WebhooksController {
       },
     });
 
-    await this.callEvents.apply(organizationId, parsed);
+    const applied = await this.callEvents.apply(organizationId, parsed);
+    if (applied !== null) {
+      await this.alertMissedCall(organizationId, applied);
+    }
     return { ok: true };
+  }
+
+  /**
+   * A customer rang and nobody picked up, so the lead's owner is the only person
+   * with a claim on the call. Everything else about the delivery already
+   * succeeded, so a notification failure is logged and swallowed: a non-2xx here
+   * makes FreJun re-send an event we have already applied, and the retry storm
+   * buries the deliveries that do matter.
+   */
+  private async alertMissedCall(organizationId: string, applied: AppliedCallEvent): Promise<void> {
+    if (this.notifications === undefined) return;
+    if (applied.direction !== 'INBOUND' || !applied.becameMissed) return;
+
+    const recipient = applied.assigneeId === '' ? applied.userId : applied.assigneeId;
+    if (recipient === null || recipient === '') {
+      this.logger.warn(`Missed inbound call ${applied.callId} has no owner to alert`);
+      return;
+    }
+
+    try {
+      await this.notifications.emit(recipient, {
+        type: 'call.missed',
+        title: 'Missed call',
+        body: 'A customer called your number and the call went unanswered.',
+        leadId: applied.leadId,
+        organizationId,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Missed-call notification for ${applied.callId} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**

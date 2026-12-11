@@ -115,3 +115,51 @@ Still open outside the dialer:
 - The `Call` update policy lets an agent update their own row. That exists only
   so placement can write `providerCallId` / `FAILED`; staff never change call
   state otherwise.
+
+## Inbound calls, missed-call alerts, and the trial's real limit (2026-12-11)
+
+Three things changed after slice 1 was in production.
+
+**Inbound calls now become rows.** Before, the webhook only ever updated a call
+that already existed, so a call from a customer produced nothing: the row was
+created by placement, and an inbound call has no placement. The first event now
+creates the `Call`, matches the caller to a lead by `phoneE164`, and attributes
+it to that lead's owner. A caller who matches no lead is logged and dropped,
+because `Call.leadId` is required and a webhook should not invent a lead.
+
+**A missed inbound call alerts the lead's owner.** Only the transition into
+missed, and only for inbound calls: a telecaller whose outbound call went
+unanswered already knows. A notification failure is logged and swallowed,
+because a non-2xx makes FreJun re-send an event that has already been applied.
+
+**The cron context needs SELECT on `Call`.** Postgres applies the SELECT policy
+to the `RETURNING` clause of every INSERT and UPDATE. Slice 1 shipped the cron
+insert and update arms but not the select arm, so every ingest would have died
+with `42501 new row violates row-level security policy for table "Call"` while
+the policy read as correct. Migration `20261211110000_call_select_cron_service`
+adds it.
+
+### What the FreJun number actually allows
+
+The account is on the **Instant Trial**: outbound calls are permitted only to
+destination numbers verified by OTP in the FreJun dashboard, five of them. The
+`400 Number not verified for outbound calls` was about the _destination_, not
+our DID. Placement itself works, as long as the DID is sent as `+91XXXXXXXXXX`
+(`8645625049` and the virtual-number id are both rejected with
+`Invalid virtual number for the user`).
+
+For the pilot that cap is the blocker, not the code: either the client verifies
+each number they intend to dial during a demo, or the account moves to the
+Unrestricted Trial, which needs a short KYC.
+
+### Running the suites locally
+
+`DATABASE_URL` in `.env` goes through pgbouncer on 6432, and pgbouncer's
+`[databases]` list has no `shadhil_crm_test`, so the isolation layer cannot
+route a test connection. Point the test run at Postgres directly:
+
+    DATABASE_URL="postgresql://shadhil_app:...@localhost:5432/shadhil_crm?schema=public" \
+      pnpm --filter @shadhil/backend test
+
+CI already connects that way, which is why the same commit is green there and
+red locally.
