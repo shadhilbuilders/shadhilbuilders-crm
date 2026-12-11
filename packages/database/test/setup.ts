@@ -38,6 +38,15 @@ import { beforeAll, afterAll } from 'vitest';
 
 import { isolateTestDatabase } from '../src/test-db-isolation';
 
+// The repo `.env` says NODE_ENV=development, and the loader below would hand
+// that to a test process. Everything keyed on 'test' then takes the wrong
+// branch: resolveTenantToken reads a token out of the environment for the DEV
+// database instead of the test database's TenantKey row, app_org_id() answers
+// NULL, and every RLS insert fails 42501 "new row violates row-level security
+// policy" - which reads like a broken policy, and is green in CI where no .env
+// is loaded at all.
+process.env['NODE_ENV'] = 'test';
+
 const rootEnv = resolve(__dirname, '..', '..', '..', '.env');
 
 if (existsSync(rootEnv)) {
