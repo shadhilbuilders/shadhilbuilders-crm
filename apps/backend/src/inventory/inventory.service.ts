@@ -622,13 +622,25 @@ export class InventoryService {
       });
       // Real unit count per option: how many units in this project use
       // the value. Facing is a string field; BHK is stored as an int.
+      //
+      // A BHK option is meant to hold a bare number ("3"), but a hand-entered
+      // "3 BHK" is already in the wild. Number('3 BHK') is NaN, and Prisma
+      // rejects a NaN Int filter with a validation error, which took down the
+      // WHOLE list (500 on GET /inventory/options) and left the BHK picker
+      // empty. One bad row must not do that: count it as zero and return the
+      // option so it stays visible and deletable.
       const counts = await Promise.all(
         rows.map(async (r) => {
-          const where =
-            r.type === 'FACING'
-              ? { facing: r.value, phase: { projectId: r.projectId } }
-              : { bhk: Number(r.value), phase: { projectId: r.projectId } };
-          return (tx as unknown as PrismaClient).unit.count({ where });
+          if (r.type === 'FACING') {
+            return (tx as unknown as PrismaClient).unit.count({
+              where: { facing: r.value, phase: { projectId: r.projectId } },
+            });
+          }
+          const bhk = Number(r.value);
+          if (!Number.isInteger(bhk)) return 0;
+          return (tx as unknown as PrismaClient).unit.count({
+            where: { bhk, phase: { projectId: r.projectId } },
+          });
         }),
       );
       return rows.map((r, i) => ({

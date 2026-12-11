@@ -18,14 +18,30 @@ import { useCreateProjectOption } from '@/hooks/queries/inventory';
 
 const FORM_ID = 'project-option-manage-form';
 
-const optionFormSchema = z.object({
-  value: z
-    .string()
-    .trim()
-    .min(1, 'Value is required')
-    .max(40, 'Value must be 40 characters or fewer'),
-});
-type OptionFormValues = z.infer<typeof optionFormSchema>;
+/**
+ * A BHK option is the bedroom count on its own. The unit picker labels it
+ * "<value> BHK" and the unit form parses it as a number, so "3 BHK" used to
+ * produce a "3 BHK BHK" label and an unsaveable unit. Validate it here as well
+ * as on the server so the field explains itself instead of failing a round trip.
+ */
+function optionFormSchemaFor(type: OptionType) {
+  return z.object({
+    value: z
+      .string()
+      .trim()
+      .min(1, 'Value is required')
+      .max(40, 'Value must be 40 characters or fewer')
+      .refine(
+        (v) => {
+          if (type !== 'BHK') return true;
+          const n = Number(v);
+          return Number.isInteger(n) && n >= 1 && n <= 10;
+        },
+        { message: 'Enter the bedroom count on its own, 1 to 10 (e.g. 3). Do not type "BHK".' },
+      ),
+  });
+}
+type OptionFormValues = z.infer<ReturnType<typeof optionFormSchemaFor>>;
 
 export type OptionType = 'FACING' | 'BHK';
 
@@ -91,7 +107,7 @@ export function ProjectOptionManageDialog({
   const label = typeLabel(type);
 
   const form = useForm<OptionFormValues>({
-    resolver: zodResolver(optionFormSchema),
+    resolver: zodResolver(optionFormSchemaFor(type)),
     defaultValues: { value: '' },
     mode: 'onSubmit',
   });

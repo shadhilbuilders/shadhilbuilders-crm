@@ -355,6 +355,13 @@ export function UnitEditDialog({
     const seen = new Set<string>();
     const opts: { value: string; label: string }[] = [];
     const push = (v: string) => {
+      // The option stores the bare count and this list supplies the " BHK"
+      // label, so anything that is not a whole number ("3 BHK", "three") would
+      // read as "3 BHK BHK" and fail the form's integer check on submit. Such a
+      // row is skipped here; the API now refuses to create one, and the list
+      // endpoint no longer 500s on a legacy one.
+      const n = Number(v);
+      if (!Number.isInteger(n)) return;
       if (!seen.has(v)) {
         seen.add(v);
         opts.push({ value: v, label: `${v} BHK` });

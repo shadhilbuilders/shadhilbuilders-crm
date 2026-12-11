@@ -29,6 +29,7 @@ import {
   CreateUnitDtoSchema,
   UpdateUnitDtoSchema,
   UnitFilterDtoSchema,
+  CreateProjectOptionDtoSchema,
   ChatConversationsQuerySchema,
   MarkChatReadDtoSchema,
   SendContactMessageDtoSchema,
@@ -786,5 +787,38 @@ describe('SendContactMessageDto', () => {
       leadId: 'abc123defg',
     });
     expect(parsed).not.toHaveProperty('leadId');
+  });
+});
+
+describe('@shadhil/api-types - project option DTO', () => {
+  const projectId = 'cmwnv0lar003s01rurz0x9oko';
+
+  it('accepts a BHK option that is a bare bedroom count', () => {
+    const parsed = CreateProjectOptionDtoSchema.parse({ projectId, type: 'BHK', value: ' 3 ' });
+    expect(parsed.value).toBe('3');
+  });
+
+  it('rejects a BHK option that spells out the unit ("3 BHK")', () => {
+    // The picker appends " BHK" itself, and the unit form parses the value as
+    // a number; "3 BHK" produced an unsaveable unit and a 500 on the list
+    // endpoint's per-option unit count.
+    expect(() =>
+      CreateProjectOptionDtoSchema.parse({ projectId, type: 'BHK', value: '3 BHK' }),
+    ).toThrow(/bedroom count on its own/);
+    expect(() =>
+      CreateProjectOptionDtoSchema.parse({ projectId, type: 'BHK', value: '0' }),
+    ).toThrow();
+    expect(() =>
+      CreateProjectOptionDtoSchema.parse({ projectId, type: 'BHK', value: '11' }),
+    ).toThrow();
+  });
+
+  it('does not constrain a FACING value to a number', () => {
+    const parsed = CreateProjectOptionDtoSchema.parse({
+      projectId,
+      type: 'FACING',
+      value: 'North-East',
+    });
+    expect(parsed.value).toBe('North-East');
   });
 });

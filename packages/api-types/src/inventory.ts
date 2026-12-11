@@ -259,12 +259,32 @@ export type ProjectOptionFilterDto = z.infer<typeof ProjectOptionFilterDtoSchema
 /**
  * POST /api/inventory/options body. Adds a value to a project's option
  * set. MANAGER/ADMIN/OWNER only (service guard).
+ *
+ * A BHK option stores the bare bedroom count ("3"), not "3 BHK": the unit
+ * picker appends " BHK" itself and the unit form parses the value as a number,
+ * so "3 BHK" produced a "3 BHK BHK" label and a value the unit form refused.
+ * It also made GET /inventory/options fail for the whole list (the unit count
+ * filters on `bhk: Number(value)`, and Prisma rejects a NaN Int), which is how
+ * a single bad option emptied the picker. Rejected here, at the door.
  */
-export const CreateProjectOptionDtoSchema = z.object({
-  projectId: z.string().min(1),
-  type: ProjectOptionTypeSchema,
-  value: z.string().trim().min(1, 'Value is required').max(40),
-});
+export const CreateProjectOptionDtoSchema = z
+  .object({
+    projectId: z.string().min(1),
+    type: ProjectOptionTypeSchema,
+    value: z.string().trim().min(1, 'Value is required').max(40),
+  })
+  .superRefine((option, ctx) => {
+    if (option.type !== 'BHK') return;
+    const bedrooms = Number(option.value);
+    if (!Number.isInteger(bedrooms) || bedrooms < 1 || bedrooms > 10) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message:
+          'A BHK option is the bedroom count on its own (1-10), e.g. "3". Do not type "BHK".',
+      });
+    }
+  });
 export type CreateProjectOptionDto = z.infer<typeof CreateProjectOptionDtoSchema>;
 
 /**

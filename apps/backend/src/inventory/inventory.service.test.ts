@@ -1235,6 +1235,42 @@ describe('options - list a project option set', () => {
       expect.objectContaining({ where: expect.objectContaining({ projectId: 'proj-1' }) }),
     );
   });
+
+  it('counts a non-numeric BHK option as zero instead of failing the whole list', async () => {
+    // A hand-entered "3 BHK" row made Number(value) NaN, Prisma rejected the
+    // Int filter and the whole GET /inventory/options 500'd - the BHK picker
+    // went empty for every project that held one bad row.
+    const { service, client } = makeService();
+    client.projectOption.findMany.mockResolvedValue([
+      {
+        id: 'opt-bad',
+        projectId: 'proj-1',
+        type: 'BHK',
+        value: '3 BHK',
+        createdAt: new Date('2026-01-01T00:00:00Z'),
+      },
+      {
+        id: 'opt-ok',
+        projectId: 'proj-1',
+        type: 'BHK',
+        value: '4',
+        createdAt: new Date('2026-01-02T00:00:00Z'),
+      },
+    ]);
+    client.unit.count.mockResolvedValue(2);
+
+    const result = await service.options(makeActor(), { projectId: 'proj-1' });
+
+    expect(result.map((r) => [r.value, r.unitCount])).toEqual([
+      ['3 BHK', 0],
+      ['4', 2],
+    ]);
+    // Only the numeric option reaches the database.
+    expect(client.unit.count).toHaveBeenCalledTimes(1);
+    expect(client.unit.count).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ bhk: 4 }) }),
+    );
+  });
 });
 
 // ─── createOption - manager+ + audit row ─────────────────────────────
