@@ -32,10 +32,12 @@ import { LeadNotes } from '@/components/leads/lead-notes';
 import { LeadChatPane } from '@/components/shared/LeadChatPane';
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
 import { LeadVisitPanel } from '@/components/shared/LeadVisitPanel';
+import { CallHistory } from '@/components/leads/call-history';
 import { PhoneNumber } from '@/components/shared/PhoneNumber';
 import { ModulePending } from '@/components/shared/ModulePending';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useDeleteLead, useLead, useLeadActivities } from '@/hooks/queries/crm';
+import { useLeadCalls } from '@/hooks/queries/telephony';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
 import { useFitViewportHeight } from '@/hooks/use-fit-viewport-height';
 import { labelFor } from '@/lib/labels';
@@ -58,6 +60,9 @@ export default function LeadDetailPage() {
 
   const leadQuery = useLead(leadId);
   const activitiesQuery = useLeadActivities(leadId);
+  // Calls are their own resource and their own cache entry: the row changes on
+  // the telephony webhook's schedule, not the lead's.
+  const callsQuery = useLeadCalls(leadId);
 
   // The chat panel is sized to the live viewport: measured from its own
   // post-sticky top to 16px above the bottom, on scroll and on resize. A CSS
@@ -228,6 +233,7 @@ export default function LeadDetailPage() {
             <LeadFactsPanel leadId={lead.id} />
             <LeadActionPanel lead={lead} />
             <LeadVisitPanel lead={lead} />
+            <CallHistory calls={callsQuery.data} isLoading={callsQuery.isLoading} />
             <LeadTimeline
               leadName={lead.name}
               activities={activities}

@@ -44,6 +44,12 @@ export interface CallDto {
   durationSec: number | null;
   recordingStatus: RecordingStatusDto;
   recordingAvailable: boolean;
+  /**
+   * Same-origin BFF path for the archived audio, or null when there is nothing
+   * to play. Built server-side by the media display policy so the browser never
+   * invents a storage key or talks to the provider.
+   */
+  recordingUrl: string | null;
   failureReason: string | null;
 }
 

@@ -54,6 +54,13 @@ vi.mock('@/hooks/queries/crm', () => ({
   useRecordLeadConsent: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
 
+// Telephony (2026-12-11): the page now renders CallHistory, which reads calls
+// through its own hook. Same reasoning as the facts panel above: the calls list
+// has its own suite, so this one only needs a hook that resolves.
+vi.mock('@/hooks/queries/telephony', () => ({
+  useLeadCalls: vi.fn(() => ({ data: [], isLoading: false })),
+}));
+
 vi.mock('@/components/shared/LeadActionPanel', () => ({
   LeadActionPanel: () => null,
   EditLeadForm: () => null,

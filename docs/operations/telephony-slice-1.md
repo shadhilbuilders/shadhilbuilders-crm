@@ -61,18 +61,50 @@ Once that clears:
 Two numbers still unknown and worth capturing then: the DID's concurrent-call
 cap, and the sticky-agent fallback when the owner is busy.
 
-## 5. NOT built (deliberately, in this branch)
+## 5. The UI: history shipped, dialer blocked on FreJun
 
-- **The UI.** No Call button, no softphone host, no recording player. The SDK
-  choice is recorded (`@frejun/softphone-web-sdk`) but not installed. This is the
-  next task: `TelephonyProvider` at shell level, `CallButton` in
-  `LeadActionPanel`, `InCallBar`, `RecordingPlayer` on the timeline.
+Shipped (2026-12-11): a `Calls` card on the lead page, below the visits panel and
+above the timeline. `apps/web/src/components/leads/call-history.tsx` renders one
+row per call with a status dot, direction, duration in tabular numerals, the
+customer's number and, when the archive job has the bytes, a native `<audio>`
+player pointed at the authenticated BFF path. `recordingUrl` is computed on the
+server through `storage/media-display.ts`, so the browser never handles a storage
+key and a recording can never leak as a public URL.
+
+NOT shipped, and the reason is a vendor gate rather than time:
+
+- **No Call button.** FreJun's browser calling is the **Dialer Widget**, an
+  iframe at `https://dialer.frejun.com/` driven by `postMessage`
+  (`ready` -> `authorize` -> `initiate-call`). It needs an OAuth **access token**
+  plus the agent's FreJun email. FreJun OAuth is a per-user consent flow
+  (authorize URL -> `code` -> token exchange); our current integration uses the
+  API key, which the widget does not accept. Placing a call through the API
+  without the widget means the customer's phone rings with no audio path at our
+  end, which is worse than no button, so the button is not wired.
+- **No in-call bar** (timer, mute, hang up). Those controls live inside the
+  widget's own UI until we drive the iframe.
+- **No call transfer.** Vendor supports it; slice 1 is not.
+
+To finish the dialer, in this order:
+
+1. Decide the consent model: one FreJun account authorising the app (simplest,
+   all agents share `contact@shadhilbuilders.in`) or per-agent OAuth (each
+   telecaller authorises once, and the token belongs to them).
+2. Add the token exchange to the backend and store refresh tokens per user,
+   encrypted, next to `User.frejunAgentId`.
+3. Host the iframe in a `TelephonyProvider` at app shell level, send
+   `authorize` on every `ready`, and route `incoming-call` to a visible panel.
+4. Then wire the Call button: our `POST /api/telephony/calls` still creates the
+   row and takes the two locks, and the widget's `initiate-call` carries our
+   `transaction_id` so the webhook lands on the same row.
+
+Still open outside the dialer:
+
 - **Missed-call notification.** The event arrives and the row updates, but
-  nobody is notified. `Notification` insert policy is owner-scoped and the
+  nobody is notified. The `Notification` insert policy is owner-scoped and the
   webhook runs as CRON_SERVICE, so this needs its own policy or a service path
   (the review's Task 6 remainder).
-- **Call transfer.** Vendor supports it on Pro; out of scope for slice 1.
-- **Transcription.** Not bought; not wired.
+- **Transcription.** Not bought, not wired.
 
 ## 6. Watch items
 

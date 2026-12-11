@@ -23,6 +23,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { CallDto } from '@shadhil/api-types';
+
+import { bffMediaPath } from '../storage/media-display';
 import type { JwtPayload } from '@shadhil/auth';
 import { rlsContextFrom, withRlsContext } from '@shadhil/database';
 
@@ -68,6 +70,13 @@ export function toCallDto(row: CallRowShape): CallDto {
     // The player may only be offered when our copy exists. A key without bytes
     // would 404 in the media route and look like a broken recording.
     recordingAvailable: row.recordingKey !== null && row.recordingStatus === 'READY',
+    // A recording is private audio, never a public CDN image, so it always
+    // takes the authenticated BFF path. Same policy module as chat attachments
+    // and avatars: one derivation, so a list and a detail view cannot disagree.
+    recordingUrl:
+      row.recordingKey !== null && row.recordingStatus === 'READY'
+        ? bffMediaPath(row.recordingKey)
+        : null,
     failureReason: row.failureReason,
   };
 }
