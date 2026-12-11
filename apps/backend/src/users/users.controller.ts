@@ -22,6 +22,7 @@ import {
   ChangePasswordDtoSchema,
   ChangeRoleDtoSchema,
   CreateUserDtoSchema,
+  MarketingProjectDtoSchema,
   UpdateProfileDtoSchema,
   UpdateUserDtoSchema,
   UserFilterDtoSchema,
@@ -29,6 +30,8 @@ import {
   type ChangePasswordDto,
   type ChangeRoleDto,
   type CreateUserDto,
+  type MarketingProjectDto,
+  type MarketingProjectGrants,
   type UpdateProfileDto,
   type UpdateUserDto,
   type UserDetail,
@@ -273,6 +276,52 @@ export class UsersController {
     @Param('projectId') projectId: string,
   ): Promise<CreatedUser[]> {
     return this.users.projectSalesExecs(req.user!, projectId);
+  }
+
+  /**
+   * GET /api/users/:id/marketing-projects - the projects a marketing manager
+   * may read (2026-12-11). OWNER/ADMIN only, same as the writes below.
+   *
+   * Declared BEFORE `@Get(':id')` for the same reason as `team` and
+   * `project/:projectId/sales-execs`: Nest matches in declaration order, and
+   * although these paths carry a second segment today, keeping every
+   * `:id/<literal>` route above the bare `:id` is the rule that has already
+   * prevented one shadowing bug in this file.
+   */
+  @Get(':id/marketing-projects')
+  @ApiOperation({
+    summary: 'List the projects granted to a MARKETING_MANAGER (OWNER/ADMIN).',
+  })
+  async listMarketingProjects(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+  ): Promise<MarketingProjectGrants> {
+    return this.users.listMarketingGrants(req.user!, id);
+  }
+
+  @Post(':id/marketing-projects')
+  @ApiOperation({
+    summary: 'Grant a MARKETING_MANAGER the leads of one project (OWNER/ADMIN). Idempotent.',
+  })
+  async grantMarketingProject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<MarketingProjectGrants> {
+    const dto: MarketingProjectDto = parseBody(MarketingProjectDtoSchema, body);
+    return this.users.grantMarketingProject(req.user!, id, dto.projectId);
+  }
+
+  @Delete(':id/marketing-projects/:projectId')
+  @ApiOperation({
+    summary: 'Revoke one project from a MARKETING_MANAGER (OWNER/ADMIN).',
+  })
+  async revokeMarketingProject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('projectId') projectId: string,
+  ): Promise<MarketingProjectGrants> {
+    return this.users.revokeMarketingProject(req.user!, id, projectId);
   }
 
   /**

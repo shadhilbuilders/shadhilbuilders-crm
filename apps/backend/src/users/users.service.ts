@@ -57,6 +57,7 @@ import type {
   LoginIdentifierDto,
   LoginIdentifierResult,
   UpdateProfileDto,
+  MarketingProjectGrants,
   UpdateUserDto,
   UserDetail,
   UserFilterDto,
@@ -69,6 +70,7 @@ import { UsersDirectoryList } from './users.directory.list';
 import { UsersDirectoryScoped } from './users.directory.scoped';
 import { UsersLoginLookup } from './users.login-lookup';
 import { UsersManager } from './users.manager';
+import { UsersMarketing } from './users.marketing';
 import { UsersProfile } from './users.profile';
 import { UsersWrites } from './users.writes';
 
@@ -85,6 +87,7 @@ export class UsersService {
   private readonly writes: UsersWrites;
   private readonly profile: UsersProfile;
   private readonly manager: UsersManager;
+  private readonly marketing: UsersMarketing;
   private readonly detail: UsersDirectoryDetail;
   private readonly listView: UsersDirectoryList;
   private readonly scoped: UsersDirectoryScoped;
@@ -116,6 +119,7 @@ export class UsersService {
     this.writes = new UsersWrites(deps);
     this.profile = new UsersProfile(deps);
     this.manager = new UsersManager(deps);
+    this.marketing = new UsersMarketing(deps);
     this.detail = new UsersDirectoryDetail(deps);
     this.listView = new UsersDirectoryList(deps);
     this.scoped = new UsersDirectoryScoped(deps);
@@ -182,5 +186,28 @@ export class UsersService {
 
   async teamMembers(actor: JwtPayload, projectId?: string): Promise<CreatedUser[]> {
     return this.scoped.teamMembers(actor, projectId);
+  }
+
+  async listMarketingGrants(
+    actor: JwtPayload,
+    targetUserId: string,
+  ): Promise<MarketingProjectGrants> {
+    return this.marketing.listGrants(actor, targetUserId);
+  }
+
+  async grantMarketingProject(
+    actor: JwtPayload,
+    targetUserId: string,
+    projectId: string,
+  ): Promise<MarketingProjectGrants> {
+    return this.marketing.grantProject(actor, targetUserId, projectId);
+  }
+
+  async revokeMarketingProject(
+    actor: JwtPayload,
+    targetUserId: string,
+    projectId: string,
+  ): Promise<MarketingProjectGrants> {
+    return this.marketing.revokeProject(actor, targetUserId, projectId);
   }
 }

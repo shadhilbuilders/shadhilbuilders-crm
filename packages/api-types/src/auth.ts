@@ -312,6 +312,36 @@ export const ChangeRoleDtoSchema = z.object({
 export type ChangeRoleDto = z.infer<typeof ChangeRoleDtoSchema>;
 
 /**
+ * Marketing-manager project grants (2026-12-11).
+ *
+ * A MARKETING_MANAGER owns no team and no lead, so the ONLY thing that gives it
+ * leads is a `ProjectStaffRole kind='MARKETING'` row, written here by an
+ * OWNER/ADMIN. The grant is the whole access model: revoke every row and the
+ * role sees an empty workspace.
+ */
+export const MarketingProjectDtoSchema = z.object({
+  projectId: z.string().min(1).max(64),
+});
+export type MarketingProjectDto = z.infer<typeof MarketingProjectDtoSchema>;
+
+/** One granted project, as the user page lists it. */
+export const MarketingProjectGrantSchema = z.object({
+  projectId: z.string(),
+  name: z.string(),
+  slug: z.string(),
+});
+export type MarketingProjectGrant = z.infer<typeof MarketingProjectGrantSchema>;
+
+/**
+ * GET/POST/DELETE response: the grant list AFTER the write, so the page can
+ * re-render from one round trip instead of refetching and racing itself.
+ */
+export const MarketingProjectGrantsSchema = z.object({
+  projects: z.array(MarketingProjectGrantSchema),
+});
+export type MarketingProjectGrants = z.infer<typeof MarketingProjectGrantsSchema>;
+
+/**
  * PATCH /api/users/:id - edit a user name/email/phone (autoplan 2026-09-09;
  * phone 2026-11-18). Hierarchy-gated in the service: the actor must strictly
  * outrank the target (no self-edit, OWNER protected). Fields are optional so a

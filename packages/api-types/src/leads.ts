@@ -381,3 +381,26 @@ export const LeadActivitiesResponseSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 export type LeadActivitiesResponse = z.infer<typeof LeadActivitiesResponseSchema>;
+
+/**
+ * Lead import (2026-12-11). One CSV upload, parsed row by row.
+ *
+ * The cap is a budget, not a UI preference: each row is its own transaction so a
+ * bad row does not roll back the good ones, which means 10,000 rows would be
+ * 10,000 round trips inside one HTTP request.
+ */
+export const LEAD_IMPORT_MAX_ROWS = 1000;
+
+/** `line` is the 1-based line in the uploaded file, header included. */
+export const LeadImportRowErrorSchema = z.object({
+  line: z.number().int().positive(),
+  message: z.string(),
+});
+export type LeadImportRowError = z.infer<typeof LeadImportRowErrorSchema>;
+
+export const LeadImportResultSchema = z.object({
+  created: z.number().int(),
+  skipped: z.number().int(),
+  errors: z.array(LeadImportRowErrorSchema),
+});
+export type LeadImportResult = z.infer<typeof LeadImportResultSchema>;

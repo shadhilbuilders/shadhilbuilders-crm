@@ -75,11 +75,15 @@ import { syncVisitsToLeadState } from '../visits/sync-visits-to-lead-state';
 // rows. Before this, converted leads had phoneE164 null/'' (phone-only), so
 // post-convert inbound never matched → the lead's chat stayed empty.
 import { leadPhoneColumns, phoneSearchTerms, toPhoneInput } from '@shadhil/api-types';
+// 2026-12-11: CSV import/export. The row cap and the source enum come from the
+// same api-types file the BFF validates against, so the two cannot disagree.
+import { LEAD_IMPORT_MAX_ROWS, LeadSourceSchema, type LeadImportResult } from '@shadhil/api-types';
+import { parseCsv, toCsv } from './csv';
 
 // 2026-12-11: the one predicate that decides whether a lead's phone, email and
 // notes are projected. Lives in users/roles.ts so the API and the RLS policies
 // cannot disagree about which roles may hold contact details.
-import { canSeeLeadContactDetails } from '../users/roles';
+import { canExportLeads, canImportLeads, canSeeLeadContactDetails } from '../users/roles';
 
 import {
   decodeActivityCursor,
@@ -581,7 +585,181 @@ export class LeadsService {
    * rest - each bucket MOST RECENT ACTIVITY first (`updatedAt DESC`, tie-broken
    * by `createdAt DESC`). When the page passes `sortBy`, that wins. Enforced
    * server-side so pagination returns a consistent order (T-SRVPG).
+   *
+   * `list` is the last method in this group, so the import/export methods added
+   * 2026-12-11 sit between its docstring and its declaration.
    */
+  /**
+   * POST /api/leads/import - CSV import into one project (2026-12-11).
+   *
+   * One transaction per row, deliberately: a malformed phone on line 340 must
+   * not throw away the 339 good leads above it, and it must not leave a partial
+   * file behind either. The row cap exists because 1,000 rows is 1,000 round
+   * trips inside one request.
+   *
+   * The owner is NOT taken from the file. RLS requires ownerId to differ from the
+   * caller and teamId to be one of the project's teams, so the import files each
+   * row into a team the project actually has and lets the ordinary create path
+   * pick the telecaller. A file that names its owner would be a way to write into
+   * someone else's queue.
+   */
+  async importLeads(
+    actor: JwtPayload,
+    projectId: string,
+    csvText: string,
+  ): Promise<LeadImportResult> {
+    if (!canImportLeads(actor.role as Role)) {
+      throw new ForbiddenException('Your role cannot import leads.');
+    }
+
+    const table = parseCsv(csvText);
+    if (table.header.length === 0 || table.rows.length === 0) {
+      throw new BadRequestException(
+        'The file is empty. The first row must be a header, for example: name,phone',
+      );
+    }
+
+    const missing = ['name', 'phone'].filter((name) => !table.header.includes(name));
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `The file needs a ${missing.join(' and ')} column in its first row.`,
+      );
+    }
+
+    if (table.rows.length > LEAD_IMPORT_MAX_ROWS) {
+      throw new BadRequestException(
+        `That file has ${table.rows.length} rows. Split it into files of ${LEAD_IMPORT_MAX_ROWS} or fewer.`,
+      );
+    }
+
+    // Without a lane there is nowhere legal to put the rows, and the failure
+    // would otherwise arrive as 1,000 identical policy errors.
+    const lanes = await this.projectTeamLanes(actor, projectId);
+    const teamId = lanes[0];
+    if (teamId === undefined) {
+      throw new BadRequestException(
+        "This project has no telecaller on any of its teams. Add one to the project's team before importing.",
+      );
+    }
+
+    const column = (row: string[], name: string): string => {
+      const at = table.header.indexOf(name);
+      return at === -1 ? '' : (row[at] ?? '').trim();
+    };
+
+    const errors: LeadImportResult['errors'] = [];
+    let created = 0;
+    let skipped = 0;
+
+    for (const [offset, row] of table.rows.entries()) {
+      // The header is line 1, so the first data row is line 2.
+      const line = offset + 2;
+      const name = column(row, 'name');
+      const phone = column(row, 'phone');
+
+      if (name === '' || phone === '') {
+        skipped += 1;
+        errors.push({ line, message: 'name and phone are both required' });
+        continue;
+      }
+
+      const parsedSource = LeadSourceSchema.safeParse(column(row, 'source').toUpperCase());
+      const email = column(row, 'email');
+      const notes = column(row, 'notes');
+
+      try {
+        await this.create(actor, {
+          name,
+          phone,
+          source: parsedSource.success ? parsedSource.data : 'OTHER',
+          projectId,
+          teamId,
+          ...(email === '' ? {} : { email }),
+          ...(notes === '' ? {} : { notes }),
+        });
+        created += 1;
+      } catch (error) {
+        skipped += 1;
+        errors.push({
+          line,
+          message: error instanceof Error ? error.message : 'this row was rejected',
+        });
+      }
+    }
+
+    return { created, skipped, errors };
+  }
+
+  /**
+   * GET /api/leads/export.csv - the visible leads with their phone numbers.
+   *
+   * Gated on `canExportLeads` rather than on the list projection: a marketing
+   * manager may read leads, but the export column set includes the phone, which
+   * is precisely what the role must never hold.
+   *
+   * RLS decides the rows, so this cannot widen anyone's visibility; the explicit
+   * LIMIT is a guard against a 200k-row response, not a security boundary.
+   */
+  async exportLeadsCsv(actor: JwtPayload, projectId?: string): Promise<string> {
+    if (!canExportLeads(actor.role as Role)) {
+      throw new ForbiddenException('Lead export is limited to owner, admin and manager.');
+    }
+
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          name: string;
+          phone: string;
+          email: string | null;
+          status: string;
+          source: string;
+          created_at: string;
+        }>
+      >(Prisma.sql`
+        SELECT l."id",
+               l."name",
+               l."phone",
+               l."email",
+               l."status"::text AS status,
+               l."source"::text AS source,
+               l."createdAt"::text AS created_at
+          FROM "Lead" l
+         WHERE l."deletedAt" IS NULL
+           AND (${projectId ?? null}::text IS NULL OR l."projectId" = ${projectId ?? null}::text)
+         ORDER BY l."createdAt" DESC
+         LIMIT 5000
+      `);
+
+      return toCsv(
+        ['id', 'name', 'phone', 'email', 'status', 'source', 'created_at'],
+        rows.map((row) => [
+          row.id,
+          row.name,
+          row.phone,
+          row.email ?? '',
+          row.status,
+          row.source,
+          row.created_at,
+        ]),
+      );
+    });
+  }
+
+  /**
+   * The teams that work a project, from the same SECURITY DEFINER helper the
+   * marketing policies use. Empty when the project has no telecaller whose team
+   * is linked to it, which is the one case an import cannot satisfy.
+   */
+  private async projectTeamLanes(actor: JwtPayload, projectId: string): Promise<string[]> {
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ team_id: string }>>(
+        Prisma.sql`SELECT DISTINCT team_id FROM marketing_project_telecallers(${projectId}::text)`,
+      );
+      return rows.map((row) => row.team_id);
+    });
+  }
+
   async list(actor: JwtPayload, dto: LeadFilterDto): Promise<LeadListResult> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       // 2026-12-11: a role without contact rights gets nulls in the projection.

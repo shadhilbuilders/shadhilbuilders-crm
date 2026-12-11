@@ -17,6 +17,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Inject,
   Param,
   Patch,
@@ -39,6 +40,7 @@ import {
   type LeadActivitiesResponse,
   type LeadDetail,
   type LeadFilterDto,
+  type LeadImportResult,
   type LeadStateTransitionDto,
   type ReassignLeadDto,
   type SetLeadCoOwnerDto,
@@ -48,6 +50,17 @@ import { z } from 'zod';
 
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
 import { LeadsService, type LeadListResult, type LeadRow } from './leads.service';
+
+/**
+ * POST /api/leads/import body (2026-12-11). The CSV travels as text, so the
+ * schema's job is to bound it: `projectId` picks the one project the rows are
+ * filed into, and `csv` is capped well under the 25mb body limit so a wrong file
+ * (a zip, a video) fails as a 400 with a readable message instead of a 413.
+ */
+const LeadImportBodySchema = z.object({
+  projectId: z.string().min(1).max(64),
+  csv: z.string().min(1).max(5_000_000),
+});
 
 /**
  * Parse a request body with a shared Zod schema; a ZodError becomes a 400
@@ -186,6 +199,46 @@ export class LeadsController {
   async create(@Req() req: AuthedRequest, @Body() body: unknown): Promise<LeadRow> {
     const dto: CreateLeadDto = parseBody(CreateLeadDtoSchema, body);
     return this.leads.create(req.user!, dto);
+  }
+
+  /**
+   * POST /api/leads/import - CSV import into one project (2026-12-11).
+   *
+   * JSON with the file as TEXT, not multipart: the browser already has the file
+   * contents and this app has no upload middleware anywhere else, so adding one
+   * for this route alone would be the largest part of the change. The 25mb body
+   * limit in main.ts covers a full 1,000-row file with room to spare.
+   *
+   * Declared above the `:id/...` routes: those carry a second segment so they
+   * cannot capture `import` today, but keeping literals above params is the rule
+   * this file already documents on `badge`.
+   */
+  @Post('import')
+  @ApiOperation({
+    summary:
+      'Import leads from a CSV file (header: name,phone[,email,source,notes]) into one project.',
+  })
+  async importCsv(@Req() req: AuthedRequest, @Body() body: unknown): Promise<LeadImportResult> {
+    const dto = parseBody(LeadImportBodySchema, body);
+    return this.leads.importLeads(req.user!, dto.projectId, dto.csv);
+  }
+
+  /**
+   * GET /api/leads/export.csv - every lead the caller can see, with its phone.
+   *
+   * ROUTE ORDER IS LOAD-BEARING: `export.csv` contains a dot but is still ONE
+   * segment, so `@Get(':id')` below would capture it as a lead id and answer 404.
+   * `badge` sits above it for exactly this reason.
+   */
+  @Get('export.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="leads.csv"')
+  @ApiOperation({ summary: 'Export the visible leads as CSV (owner/admin/manager only).' })
+  async exportCsv(
+    @Req() req: AuthedRequest,
+    @Query('projectId') projectId?: string,
+  ): Promise<string> {
+    return this.leads.exportLeadsCsv(req.user!, projectId ?? undefined);
   }
 
   @Patch(':id')
