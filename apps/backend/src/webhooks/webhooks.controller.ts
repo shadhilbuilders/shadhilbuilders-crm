@@ -1301,20 +1301,26 @@ export class WebhooksController {
       parsed.rawStatus ?? '',
     ].join(':');
 
-    const seen = await barePrisma.webhookEvent.findUnique({
-      where: { externalId },
-      select: { id: true },
-    });
+    const seen = await withRlsContext(barePrisma, cronContextFor(organizationId), (tx) =>
+      tx.webhookEvent.findUnique({ where: { externalId }, select: { id: true } }),
+    );
     if (seen !== null) return { ok: true, duplicate: true };
 
-    await barePrisma.webhookEvent.create({
-      data: {
-        source: 'FREJUN',
-        organizationId,
-        externalId,
-        payload: body as object,
-      },
-    });
+    // The dedup row needs the same tenant context as the read: WebhookEvent is
+    // row-level secured with a CRON_SERVICE policy, and the handler has no actor,
+    // so a bare create is rejected by the policy (or, worse, silently inserted
+    // once the table is only ENABLE-secured for its owner). The cron service
+    // context is the one this table documents for exactly this caller.
+    await withRlsContext(barePrisma, cronContextFor(organizationId), (tx) =>
+      tx.webhookEvent.create({
+        data: {
+          source: 'FREJUN',
+          organizationId,
+          externalId,
+          payload: body as object,
+        },
+      }),
+    );
 
     const applied = await this.callEvents.apply(organizationId, parsed);
     if (applied !== null) {
@@ -1364,20 +1370,32 @@ export class WebhooksController {
    */
   private async resolveTelephonyOrg(virtualNumber: string | null): Promise<string | null> {
     if (virtualNumber === null) return null;
-    const matches = await barePrisma.organization.findMany({
-      where: { telephonyDid: virtualNumber },
-      select: { id: true },
-      take: 2,
-    });
-    if (matches.length !== 1) {
-      if (matches.length > 1) {
-        this.logger.error(
-          `DID ${virtualNumber} is configured on more than one organisation; refusing to guess`,
-        );
+    // Organization is FORCE ROW LEVEL SECURITY, so a bare findMany without a
+    // tenant context reads zero rows and every delivery looks like an unknown
+    // number whatever the payload says. The lookup was not comparing strings,
+    // it was reading nothing. Ask each tenant the way the crons do - inside
+    // that tenant's own context - and take the organisation whose DID it is.
+    const organizationIds = await listOrganizationIds(barePrisma);
+    const matches: string[] = [];
+    for (const organizationId of organizationIds) {
+      const found = await withRlsContext(barePrisma, cronContextFor(organizationId), (tx) =>
+        tx.organization.findFirst({
+          where: { telephonyDid: virtualNumber },
+          select: { id: true },
+        }),
+      );
+      if (found !== null) {
+        matches.push(found.id);
+        if (matches.length > 1) break;
       }
+    }
+    if (matches.length > 1) {
+      this.logger.error(
+        `DID ${virtualNumber} is configured on more than one organisation; refusing to guess`,
+      );
       return null;
     }
-    return matches[0]?.id ?? null;
+    return matches[0] ?? null;
   }
 }
 

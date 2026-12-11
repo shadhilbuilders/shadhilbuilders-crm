@@ -16,7 +16,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   webhookEventFindUnique: vi.fn(),
   webhookEventCreate: vi.fn(),
-  orgFindMany: vi.fn(),
+  orgFindFirst: vi.fn(),
+  listOrgIds: vi.fn(),
   emit: vi.fn(),
   apply: vi.fn(),
   parseEvent: vi.fn(),
@@ -28,9 +29,35 @@ vi.mock('@shadhil/database', () => ({
       findUnique: mocks.webhookEventFindUnique,
       create: mocks.webhookEventCreate,
     },
-    organization: { findMany: mocks.orgFindMany },
   },
-  withRlsContext: vi.fn(),
+  // The handler asks each tenant, inside that tenant's context, whether the
+  // DID is its own: Organization is FORCE RLS, so there is no context-free read.
+  withRlsContext: vi.fn(
+    async (
+      _client: unknown,
+      _ctx: unknown,
+      fn: (tx: {
+        organization: { findFirst: unknown };
+        webhookEvent: { findUnique: unknown; create: unknown };
+      }) => Promise<unknown>,
+    ) =>
+      fn({
+        organization: { findFirst: mocks.orgFindFirst },
+        webhookEvent: {
+          findUnique: mocks.webhookEventFindUnique,
+          create: mocks.webhookEventCreate,
+        },
+      }),
+  ),
+}));
+
+vi.mock('../common/cron-orgs', () => ({
+  listOrganizationIds: mocks.listOrgIds,
+  cronContextFor: (organizationId: string) => ({
+    userId: 'cron-service',
+    role: 'CRON_SERVICE',
+    organizationId,
+  }),
 }));
 
 import { NotificationsService } from '../notifications/notifications.service';
@@ -69,7 +96,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.webhookEventFindUnique.mockResolvedValue(null);
   mocks.webhookEventCreate.mockResolvedValue({ id: 'evt-1' });
-  mocks.orgFindMany.mockResolvedValue([{ id: ORG }]);
+  mocks.listOrgIds.mockResolvedValue([ORG]);
+  mocks.orgFindFirst.mockResolvedValue({ id: ORG });
   mocks.parseEvent.mockReturnValue({
     providerCallId: 'pcall-1',
     transactionId: null,
@@ -142,8 +170,48 @@ describe('POST /webhooks/frejun', () => {
     expect(mocks.apply).not.toHaveBeenCalled();
   });
 
+  it('finds the organisation by asking each tenant, never by a context-free read', async () => {
+    // Organization is FORCE RLS. `prisma.organization.findMany` with no tenant
+    // context reads zero rows, so the old lookup answered "unknown virtual
+    // number" for every delivery no matter what the payload said. This pins the
+    // route to the tenant-scoped read: the mock has no context-free model at
+    // all, so going back to one throws here instead of failing quietly in prod.
+    mocks.listOrgIds.mockResolvedValue(['org-a', 'org-b']);
+    mocks.orgFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: ORG });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.listOrgIds).toHaveBeenCalled();
+    expect(mocks.orgFindFirst).toHaveBeenCalledTimes(2);
+    expect(mocks.apply).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({ eventName: 'call.status' }),
+    );
+  });
+
+  it('refuses to pick an organisation when two claim the same DID', async () => {
+    mocks.listOrgIds.mockResolvedValue(['org-a', 'org-b']);
+    mocks.orgFindFirst.mockResolvedValue({ id: 'org-a' });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.apply).not.toHaveBeenCalled();
+  });
+
+  it('writes the dedup row inside the tenant context the table policy wants', async () => {
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.webhookEventCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ organizationId: ORG }) }),
+    );
+  });
+
   it('accepts a delivery for a DID no organisation owns, and applies nothing', async () => {
-    mocks.orgFindMany.mockResolvedValue([]);
+    mocks.orgFindFirst.mockResolvedValue(null);
     const controller = await build();
 
     await expect(controller.frejunInbound({ event: 'call.status' })).resolves.toEqual({ ok: true });
