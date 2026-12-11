@@ -1,5 +1,7 @@
 'use client';
 
+import type { ReactNode } from 'react';
+
 // Call history for one lead: every call the CRM knows about, with its recording.
 //
 // Presentational on purpose. The page owns the query (useLeadCalls) and passes
@@ -43,14 +45,24 @@ const DOT_CLASS: Record<'neutral' | 'positive' | 'negative', string> = {
 export function CallHistory({
   calls,
   isLoading,
+  action,
 }: {
   calls: CallDto[] | undefined;
   isLoading: boolean;
+  /**
+   * Optional control pinned to the card header - the lead page puts the dial
+   * button here. A slot rather than a prop per action, so this card keeps
+   * knowing nothing about telephony, permissions or mutations.
+   */
+  action?: ReactNode;
 }) {
   if (isLoading) {
     return (
       <div className="space-y-3">
-        <div className="border-border text-xs font-semibold tracking-wide uppercase">Calls</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="border-border text-xs font-semibold tracking-wide uppercase">Calls</div>
+          {action}
+        </div>
         <Skeleton variant="list" count={2} />
       </div>
     );
@@ -60,13 +72,14 @@ export function CallHistory({
 
   return (
     <Card data-qa="lead-calls">
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="text-base">
           Calls
           {rows.length > 0 ? (
             <span className="text-muted-foreground ml-2 text-sm font-normal">{rows.length}</span>
           ) : null}
         </CardTitle>
+        {action}
       </CardHeader>
       <CardContent>
         {rows.length === 0 ? (

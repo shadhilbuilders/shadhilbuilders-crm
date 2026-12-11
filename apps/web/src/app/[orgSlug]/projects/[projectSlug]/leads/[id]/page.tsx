@@ -161,22 +161,6 @@ export default function LeadDetailPage() {
           lead !== undefined && lead !== null ? (
             <div className="flex items-center gap-2">
               <Button
-                size="sm"
-                leftIcon={<LuPhone className="size-4" />}
-                onClick={() => handleCall(lead.id)}
-                isLoading={startCall.isPending}
-                loadingText="Calling..."
-                disabled={lead.phone === null || lead.phone.trim() === ''}
-                title={
-                  lead.phone === null || lead.phone.trim() === ''
-                    ? 'This lead has no phone number'
-                    : undefined
-                }
-                data-qa="lead-call-button"
-              >
-                Call
-              </Button>
-              <Button
                 variant="outline"
                 size="sm"
                 leftIcon={<LuPencil className="size-4" />}
@@ -270,7 +254,28 @@ export default function LeadDetailPage() {
             <LeadFactsPanel leadId={lead.id} />
             <LeadActionPanel lead={lead} />
             <LeadVisitPanel lead={lead} />
-            <CallHistory calls={callsQuery.data} isLoading={callsQuery.isLoading} />
+            <CallHistory
+              calls={callsQuery.data}
+              isLoading={callsQuery.isLoading}
+              action={
+                <Button
+                  size="sm"
+                  leftIcon={<LuPhone className="size-4" />}
+                  onClick={() => handleCall(lead.id)}
+                  isLoading={startCall.isPending}
+                  loadingText="Calling..."
+                  disabled={lead.phone === null || lead.phone.trim() === ''}
+                  title={
+                    lead.phone === null || lead.phone.trim() === ''
+                      ? 'This lead has no phone number to call'
+                      : 'Your phone rings first, then you are connected'
+                  }
+                  data-qa="lead-call-button"
+                >
+                  Call
+                </Button>
+              }
+            />
             <LeadTimeline
               leadName={lead.name}
               activities={activities}
