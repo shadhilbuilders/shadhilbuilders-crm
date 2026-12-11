@@ -10,6 +10,7 @@ import { Module } from '@nestjs/common';
 import { ChatModule } from '../chat/chat.module';
 import { LeadsModule } from '../leads/leads.module';
 import { PublicLeadsModule } from '../public-leads/public-leads.module';
+import { TelephonyModule } from '../telephony/telephony.module';
 import { WhatsAppClient } from '../whatsapp/whatsapp.client';
 
 import {
@@ -28,7 +29,12 @@ import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
   // LeadsModule (2026-11-28): a customer's RESCHEDULE reply moves the lead
   // through the real state machine. NotificationsService is @Global, so the
   // confirm arm needs no import here.
-  imports: [ChatModule, LeadsModule, PublicLeadsModule],
+  // TelephonyModule (2026-12-11): the FreJun route needs CallEventsService and
+  // TELEPHONY_PROVIDER. Both are @Optional() on the controller, so a missing
+  // import does not fail at boot - it fails at the first real delivery with
+  // 503 "Telephony is not wired in this process", which is exactly what
+  // production did before this line existed. webhooks.module.test.ts pins it.
+  imports: [ChatModule, LeadsModule, PublicLeadsModule, TelephonyModule],
   controllers: [WebhooksController],
   providers: [
     // Construct once from env (same factory the WhatsappModule uses) so the
