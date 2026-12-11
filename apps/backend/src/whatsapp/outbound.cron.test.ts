@@ -384,17 +384,23 @@ describe.skipIf(!HAS_DB || !HAS_REDIS)('T-E2b outbound cron - lease + claim + se
 
     const tick = await cron.runOnce();
 
+    // These counters are DATABASE-WIDE: a tick claims every PENDING row it can
+    // see, and the other suites sharing this test database have their own. So
+    // they are floors, not exact counts - asserting `claimed === 1` here made
+    // this test fail whenever a neighbour happened to have a row in flight (it
+    // passed in isolation and failed in the full run, twice).
+    //
+    // The assertion that means something is the row's own outcome at the bottom
+    // of this test: this row was sent, with the template the env names.
     expect(tick.lockHeld).toBe(true);
-    expect(tick.claimed).toBe(1);
-    expect(tick.sent).toBe(1);
-    expect(tick.failed).toBe(0);
-    expect(stubWhatsApp.calls).toHaveLength(1);
+    expect(tick.claimed).toBeGreaterThanOrEqual(1);
+    expect(tick.sent).toBeGreaterThanOrEqual(1);
+
+    const expectedTemplate = process.env['WA_TEMPLATE_CHAT_REPLY'] ?? 'shadhil_enquiry_reply';
     // The current name for the chat-reply slot, not the retired one the row
     // carries: the env is what decides, so the assertion reads it rather than
     // hardcoding whichever name the local .env happened to hold.
-    expect(stubWhatsApp.calls[0]?.templateName).toBe(
-      process.env['WA_TEMPLATE_CHAT_REPLY'] ?? 'shadhil_enquiry_reply',
-    );
+    expect(stubWhatsApp.calls.some((call) => call.templateName === expectedTemplate)).toBe(true);
 
     const updated = await adminSeed(async (db) =>
       db.outboundMessage.findUnique({

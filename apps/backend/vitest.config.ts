@@ -64,6 +64,14 @@ export default defineConfig({
     // failure as packages/database (maxWorkers: 1); backend tests use unique
     // fixture ids so a small amount of file parallelism is still safe.
     maxWorkers: 4,
+    // 2026-12-11: serialised, like packages/database/vitest.config.ts. Unique
+    // fixture ids make parallel files safe for their OWN rows, but not for suites
+    // that assert on whole-table state: `whatsapp/outbound.cron.test.ts` runs a
+    // real cron tick, which claims every PENDING outbound row in the database, so
+    // `claimed === 1` was really "no other file has a row in flight right now".
+    // It passed alone and failed twice in the full run. Correctness of the
+    // assertion beats the wall-clock gain, and the counts stay meaningful.
+    fileParallelism: false,
     passWithNoTests: true,
   },
 });
