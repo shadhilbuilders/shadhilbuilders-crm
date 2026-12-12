@@ -128,6 +128,30 @@ export class PushService {
   }
 
   /**
+   * DELETE /api/push/subscription - the user turned push OFF for this device.
+   *
+   * WHY IT IS SCOPED BY userId AND NOT JUST THE ENDPOINT: the endpoint is the
+   * unique key, but one endpoint string can only belong to one account. Deleting
+   * by endpoint alone would let any signed-in user silence another person's
+   * device if they ever learned the URL. The row must be the caller's own; when it
+   * is not, the answer is still "removed: true" - telling a stranger that an
+   * endpoint exists under somebody else's account is a leak, and the caller's
+   * intent (no pushes to me) is satisfied either way.
+   *
+   * Returns `removed` so the client can tell "we had a row" from "there was
+   * nothing to remove", without pretending the browser subscription was dropped:
+   * that call belongs to the browser and happens before this request.
+   */
+  async unsubscribe(actor: JwtPayload, endpoint: string): Promise<{ removed: boolean }> {
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const result = await (tx as unknown as PrismaClient).pushSubscription.deleteMany({
+        where: { endpoint, userId: actor.sub },
+      });
+      return { removed: result.count > 0 };
+    });
+  }
+
+  /**
    * GET /api/push/status - does the server still hold THIS endpoint, under the
    * key it signs with now? The client's own `getSubscription()` only proves the
    * browser has a subscription object; it says nothing about whether the server

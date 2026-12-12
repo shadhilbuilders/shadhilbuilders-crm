@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   Button,
@@ -182,6 +182,36 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
     seatAgentId.trim() !== (initial.telephonySeatAgentId ?? '').trim() ||
     seatEmail.trim() !== (initial.telephonySeatEmail ?? '').trim();
 
+  // Re-seed from the server when the SAVED values change: a settings read that
+  // lands after this card mounted, another tab saving, or this card's own save
+  // response. Skipped while the form is dirty, so a background refetch can never
+  // wipe half-typed input - which is also why the DID field looked empty when the
+  // numbers arrived a beat after the first paint (owner report, 2026-12-12).
+  const savedSnapshot = [
+    initial.telephonyEnabled,
+    savedDid,
+    initial.telephonySeatAgentId ?? '',
+    initial.telephonySeatEmail ?? '',
+  ].join('|');
+  const lastSeeded = useRef(savedSnapshot);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    if (lastSeeded.current === savedSnapshot) return;
+    lastSeeded.current = savedSnapshot;
+    if (dirtyRef.current) return;
+    setEnabled(initial.telephonyEnabled);
+    setDid(savedDid);
+    setSeatAgentId(initial.telephonySeatAgentId ?? '');
+    setSeatEmail(initial.telephonySeatEmail ?? '');
+  }, [
+    savedSnapshot,
+    initial.telephonyEnabled,
+    savedDid,
+    initial.telephonySeatAgentId,
+    initial.telephonySeatEmail,
+  ]);
+
   function save(): void {
     const nextDid = did.trim() === '' ? null : did.trim();
     const invalid = telephonySettingsError({ enabled, did: did.trim() });
@@ -263,16 +293,6 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
           )}
         </div>
 
-        <Button
-          onClick={save}
-          isLoading={update.isPending}
-          loadingText="Saving..."
-          disabled={!dirty}
-          data-qa="telephony-save"
-        >
-          Save telephony settings
-        </Button>
-
         <div className="space-y-4 border-t pt-5">
           <div className="space-y-1">
             <Label htmlFor="telephony-seat-agent">Shared FreJun account</Label>
@@ -308,6 +328,24 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
           <p className="text-muted-foreground text-sm">
             The agent id is the <code>user_id</code> FreJun shows for that account. The email is
             what FreJun uses to find it, so the rota cannot move the seat without both.
+          </p>
+        </div>
+
+        {/* One commit for the whole section (owner, 2026-12-12): every field above
+            is saved by this button, so it sits at the end of the box rather than
+            between the number and the account it belongs to. */}
+        <div className="flex items-center gap-3 border-t pt-5">
+          <Button
+            onClick={save}
+            isLoading={update.isPending}
+            loadingText="Saving..."
+            disabled={!dirty}
+            data-qa="telephony-save"
+          >
+            Save telephony settings
+          </Button>
+          <p className="text-muted-foreground text-sm">
+            {dirty ? 'Unsaved changes.' : 'Everything above is saved.'}
           </p>
         </div>
       </CardContent>

@@ -49,6 +49,7 @@ vi.mock('@paalstack/react-ui', async (importOriginal) => {
 });
 
 import { InstallPrompt } from './install-prompt';
+import { resetInstallStoreForTests } from '@/lib/pwa-install';
 
 const SHOWN_KEY = 'shadhil:install-prompt-shown';
 const INSTALLED_KEY = 'shadhil:install-prompt-installed';
@@ -135,6 +136,9 @@ async function fireInstallPrompt(
 }
 
 beforeEach(() => {
+  // The install store is module-level (it has to outlive the toast), so each test
+  // starts from a clean slate instead of inheriting the previous event.
+  resetInstallStoreForTests();
   // Fail loudly if the global polyfill from src/test/idb-setup.ts ever goes
   // missing, rather than letting the component's safeGet silently no-op.
   expect(requireLocalStorage()).toBeDefined();
@@ -233,12 +237,16 @@ describe('InstallPrompt - dedupe', () => {
 
     await fireInstallPrompt();
     const rendered = await renderLastToastContent();
-    const dismiss = rendered.querySelector('button[aria-label="Dismiss"]');
+    // The visible control is an X, the accessible name is the decision it makes.
+    const dismiss = rendered.querySelector('button[aria-label="Not now"]');
     expect(dismiss).not.toBeNull();
     await act(async () => {
       dismiss?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(mocks.toast.dismiss).toHaveBeenCalled();
+    // Durable, not session-scoped: "Not now" is remembered on this device, which is
+    // what lets the Settings page own the offer from then on.
+    expect(window.localStorage.getItem('shadhil:install-prompt-dismissed')).toBe('1');
 
     await fireInstallPrompt();
 

@@ -110,6 +110,12 @@ export type PushCapability = {
   needsRepair: boolean;
   /** User-initiated: request permission (if needed) + subscribe + register. */
   enablePush: () => Promise<boolean>;
+  /**
+   * User-initiated: turn push OFF for this device. Drops the browser
+   * subscription and the server's row, in that order, so the person stops
+   * receiving alerts even if one of the two calls fails.
+   */
+  disablePush: () => Promise<boolean>;
   /** User-initiated: drop whatever the browser holds and register against the current key. */
   reRegister: () => Promise<boolean>;
 };
@@ -390,5 +396,45 @@ export function usePushSubscription(): PushCapability {
     }
   }, []);
 
-  return { isSupported, isSubscribed, checked, permission, needsRepair, enablePush, reRegister };
+  /**
+   * Turn push OFF for this device.
+   *
+   * ORDER MATTERS: the browser subscription is dropped first, then the server's
+   * row. If the DELETE fails the row is orphaned, and the very next send to that
+   * endpoint answers 410, which `deliver()` prunes - so the person ends up silent
+   * either way, which is what they asked for. Doing it the other way round would
+   * leave a live browser subscription pointed at a row we no longer have, and the
+   * device would look enabled while receiving nothing.
+   */
+  const disablePush = useCallback(async (): Promise<boolean> => {
+    try {
+      const reg = await swReadyOrNull();
+      const existing = (await reg?.pushManager.getSubscription()) ?? subRef.current;
+      if (existing !== null) {
+        const { endpoint } = existing;
+        await existing.unsubscribe().catch(() => undefined);
+        await api<{ removed: boolean }>(
+          `/push/subscription?endpoint=${encodeURIComponent(endpoint)}`,
+          { method: 'DELETE' },
+        ).catch(() => undefined);
+      }
+      subRef.current = null;
+      setIsSubscribed(false);
+      setNeedsRepair(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  return {
+    isSupported,
+    isSubscribed,
+    checked,
+    permission,
+    needsRepair,
+    enablePush,
+    disablePush,
+    reRegister,
+  };
 }

@@ -11,6 +11,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Post,
@@ -74,5 +75,26 @@ export class PushController {
   async subscribe(@Req() req: AuthedRequest, @Body() body: unknown): Promise<PushSubscribeResult> {
     const dto: RegisterPushDto = parseBody(RegisterPushDtoSchema, body);
     return this.push.subscribe(req.user!, dto);
+  }
+
+  /**
+   * Turn push OFF for this device. The browser unsubscribes first (the client
+   * does that), then this removes the server's copy so nothing is sent to an
+   * endpoint the person has switched away from.
+   *
+   * DELETE with the endpoint as a query param, not a body: a body on DELETE is
+   * legal but frequently stripped by proxies, and a silently empty DELETE would
+   * look like success while leaving the row in place.
+   */
+  @Delete('subscription')
+  @ApiQuery({ name: 'endpoint', required: true, description: 'The browser push endpoint.' })
+  @ApiOperation({ summary: 'Remove this device’s push subscription for the current user.' })
+  async unsubscribe(
+    @Req() req: AuthedRequest,
+    @Query('endpoint') endpoint?: string,
+  ): Promise<{ removed: boolean }> {
+    const value = endpoint?.trim();
+    if (!value) throw new BadRequestException('endpoint: required');
+    return this.push.unsubscribe(req.user!, value);
   }
 }

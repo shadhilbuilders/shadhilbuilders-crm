@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   usePushSubscription: vi.fn(),
   enablePush: vi.fn(),
+  disablePush: vi.fn(),
+  reRegister: vi.fn(),
   useProjects: vi.fn(),
   api: vi.fn(),
   setTheme: vi.fn(),
@@ -133,6 +135,10 @@ const pushAvailable = {
   isSubscribed: false,
   permission: 'default',
   enablePush: mocks.enablePush,
+  // T-PUSH-TOGGLE (2026-12-12): the same control turns push off, so every
+  // fixture that reaches for the hook has to carry the pair.
+  disablePush: mocks.disablePush,
+  reRegister: mocks.reRegister,
 };
 
 beforeEach(() => {
@@ -474,11 +480,16 @@ describe('SettingsPage - organization is read-only by ruling', () => {
 });
 
 describe('SettingsPage - notifications tells the truth', () => {
-  it('offers Enable only when push is actually available', async () => {
+  it('offers the switch only when push is actually available', async () => {
     await mount();
     const badge = document.querySelector('[data-push-state]');
     expect(badge?.getAttribute('data-push-state')).toBe('available');
-    expect(document.querySelector('[data-qa="settings-push-enable"]')).not.toBeNull();
+    // The control is a switch now, not an Enable button: one affordance for both
+    // directions, so nobody has to hunt for a "turn it off" that never existed.
+    const toggle = document.querySelector('[data-qa="settings-push-toggle"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.hasAttribute('disabled')).toBe(false);
+    expect(document.querySelector('[data-qa="settings-push-enable"]')).toBeNull();
   });
 
   it('reports a browser-level block and withholds Enable (it could not work)', async () => {
@@ -490,7 +501,12 @@ describe('SettingsPage - notifications tells the truth', () => {
     const badge = document.querySelector('[data-push-state]');
     expect(badge?.getAttribute('data-push-state')).toBe('denied');
     expect(document.body.textContent ?? '').toContain('Blocked in this browser');
-    expect(document.querySelector('[data-qa="settings-push-enable"]')).toBeNull();
+    // Still shown, but inert: a denied permission can never be re-prompted from
+    // the page, so an operable control would be a promise nobody can keep.
+    // Base UI marks it aria-disabled rather than with a native disabled attribute.
+    const toggle = document.querySelector('[data-qa="settings-push-toggle"]');
+    expect(toggle?.getAttribute('aria-disabled')).toBe('true');
+    expect(toggle?.getAttribute('data-disabled')).not.toBeNull();
   });
 
   it('reports an unsupported browser without offering a broken button', async () => {
@@ -551,18 +567,54 @@ describe('SettingsPage - notifications tells the truth', () => {
     expect(reRegister).toHaveBeenCalledTimes(1);
   });
 
+  it('turns push off for this device when the switch is flipped off', async () => {
+    // T-PUSH-TOGGLE (2026-12-12): the ask was a switch, not an Enable button -
+    // "if user doesn't want notification they can simply on/off".
+    mocks.usePushSubscription.mockReturnValue({
+      ...pushAvailable,
+      isSubscribed: true,
+      permission: 'granted',
+    });
+    mocks.disablePush.mockResolvedValue(true);
+    await mount();
+
+    const toggle = document.querySelector('[data-qa="settings-push-toggle"]');
+    await act(async () => {
+      (toggle as HTMLElement).click();
+    });
+
+    expect(mocks.disablePush).toHaveBeenCalledTimes(1);
+    expect(mocks.enablePush).not.toHaveBeenCalled();
+  });
+
+  it('turns push on for this device when the switch is flipped on', async () => {
+    mocks.enablePush.mockResolvedValue(true);
+    await mount();
+
+    const toggle = document.querySelector('[data-qa="settings-push-toggle"]');
+    await act(async () => {
+      (toggle as HTMLElement).click();
+    });
+
+    expect(mocks.enablePush).toHaveBeenCalledTimes(1);
+    expect(mocks.disablePush).not.toHaveBeenCalled();
+  });
+
   it('renders NO quiet-hours / per-trigger switches (v1.1, no backend)', async () => {
     await mount();
     const text = document.body.textContent ?? '';
     // The section names the gap instead of faking a control.
     expect(text).toContain('not available yet');
-    // The ONLY switch on the page is dark mode. Base UI's Switch renders a
-    // `<span role="switch">` (verified by dumping the real DOM - it is NOT a
-    // `<button>`, and `aria-label` passes through to that span).
+    // Two switches, both about the person's own comfort: dark mode, and push
+    // on/off for this device (owner, 2026-12-12). Nothing per-trigger.
+    // Base UI's Switch renders a `<span role="switch">` (verified by dumping the
+    // real DOM - it is NOT a `<button>`; aria-label passes through to that span).
     const switches = document.querySelectorAll('[role="switch"]');
-    expect(switches).toHaveLength(1);
-    expect(switches[0]?.getAttribute('data-qa')).toBe('settings-dark-mode');
-    expect(switches[0]?.getAttribute('aria-label')).toBe('Dark mode');
+    expect(switches).toHaveLength(2);
+    const qa = Array.from(switches).map((node) => node.getAttribute('data-qa'));
+    // Notifications sits above Appearance in the page order.
+    expect(qa).toEqual(['settings-push-toggle', 'settings-dark-mode']);
+    expect(switches[1]?.getAttribute('aria-label')).toBe('Dark mode');
   });
 
   it('links the inbox with a real project slug, not a null segment', async () => {

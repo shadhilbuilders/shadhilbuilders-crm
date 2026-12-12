@@ -64,6 +64,7 @@ import { api } from '@/apis/client';
 import { authClient } from '@/lib/auth-client';
 import { pickDefaultProject, useProjects } from '@/hooks/queries';
 import { AvatarUpload } from '@/components/shared/AvatarUpload';
+import { InstallAppRow } from '@/components/install-app-row';
 import { useUpdateProfile, useUser } from '@/hooks/queries/users';
 import { usePushSubscription } from '@/hooks/use-push-subscription';
 import { needsIosHomeScreenInstall } from '@/lib/push-install-guidance';
@@ -748,16 +749,21 @@ function NotificationsSection() {
     }
   }
 
-  // Whether the Enable button can achieve anything.
-  //
-  // `permission === 'denied'` is excluded deliberately: the badge in that state
-  // reads "Blocked in this browser", and offering a button next to it would
-  // both contradict the message and promise something the browser will not
-  // honour (a denied permission can never be re-prompted from the page - the
-  // user must change it in the browser's site settings). Caught by the page
-  // test, which asserted the button is withheld in that state.
-  const canOfferEnable =
-    push.checked && push.isSupported && !push.isSubscribed && push.permission !== 'denied';
+  // The on/off switch (owner, 2026-12-12): "if user doesn't want notification they
+  // can simply on/off". One control, both directions. OFF is not "ask the browser
+  // for a new permission" - it drops this device's subscription and the server's
+  // row, so the choice holds across reloads and other tabs.
+  async function toggle(next: boolean): Promise<void> {
+    if (next) {
+      await enable();
+      return;
+    }
+    setPending(true);
+    const ok = await push.disablePush();
+    setPending(false);
+    if (ok) toast.success('Push notifications turned off for this device');
+    else toast.error('Could not turn notifications off on this device');
+  }
 
   return (
     <Card data-qa="settings-notifications">
@@ -815,17 +821,22 @@ function NotificationsSection() {
               >
                 {pending ? 'Re-registering...' : 'Re-register'}
               </Button>
-            ) : canOfferEnable ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void enable()}
-                disabled={pending}
-                data-qa="settings-push-enable"
-              >
-                {pending ? 'Enabling...' : 'Enable'}
-              </Button>
             ) : null}
+            {/* One switch for both directions. Unavailable states (no service
+                worker, iOS tab, permission denied) keep it off and disabled rather
+                than hiding it: the badge beside it says why. */}
+            <Switch
+              id="settings-push-switch"
+              checked={push.isSubscribed}
+              disabled={
+                !push.checked || !push.isSupported || push.permission === 'denied' || pending
+              }
+              onCheckedChange={(next) => void toggle(next)}
+              aria-label={
+                push.isSubscribed ? 'Turn push notifications off' : 'Turn push notifications on'
+              }
+              data-qa="settings-push-toggle"
+            />
           </div>
         </div>
 
@@ -857,6 +868,10 @@ function NotificationsSection() {
             </p>
           )}
         </div>
+
+        <Separator />
+
+        <InstallAppRow />
 
         <Separator />
 
