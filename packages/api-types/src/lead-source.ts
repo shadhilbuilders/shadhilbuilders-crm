@@ -34,6 +34,10 @@ export const LEAD_SOURCES = [
   // leads without a form, so "how many arrive on WhatsApp" and "route them to
   // this team" are both real questions the source has to answer.
   'WHATSAPP',
+  // A number that RANG the business and was not a lead yet (2026-12-12).
+  // Same reasoning as WHATSAPP: a caller who was never a lead still needs an
+  // owner, and "how many arrive by phone" is a question the source answers.
+  'PHONE_CALL',
 ] as const;
 
 export const LeadSourceSchema = z.enum(LEAD_SOURCES);
@@ -99,6 +103,15 @@ const SOURCE_ALIASES: Record<string, LeadSource> = {
   wa_inbound: 'WHATSAPP',
   whatsapp_inbound: 'WHATSAPP',
   wa_chat: 'WHATSAPP',
+  // Inbound call (2026-12-12): a caller who had no lead yet. Same shape as the
+  // WhatsApp tokens above, so a rule written for one reads the same for the
+  // other.
+  phone_call: 'PHONE_CALL',
+  'phone-call': 'PHONE_CALL',
+  call: 'PHONE_CALL',
+  inbound_call: 'PHONE_CALL',
+  'inbound-call': 'PHONE_CALL',
+  ivr: 'PHONE_CALL',
   // Explicit catch-all
   other: 'OTHER',
   unknown: 'OTHER',

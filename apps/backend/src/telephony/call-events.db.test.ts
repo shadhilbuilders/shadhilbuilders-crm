@@ -25,7 +25,15 @@ const CALLER_E164 = '919445450410';
 
 describe.skipIf(!HAS_DB)('CallEventsService (live database)', () => {
   const prisma = runtimePrisma as PrismaClient;
-  const service = new CallEventsService({ $client: prisma } as never);
+  // The lead factory is stubbed to null: this suite proves the RLS behaviour of
+  // the row write, and creating a real lead would drag project resolution and
+  // the assignment engine into it. The lead-creating path has its own unit test.
+  const service = new CallEventsService(
+    { $client: prisma } as never,
+    {
+      ensureLead: async () => null,
+    } as never,
+  );
   const notifications = new NotificationsService({ $client: prisma } as never);
 
   let tenant: TestTenant;

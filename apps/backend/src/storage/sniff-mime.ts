@@ -20,7 +20,8 @@ export type SniffedMime =
   | 'application/pdf'
   | 'video/mp4'
   | 'video/quicktime'
-  | 'audio/mpeg';
+  | 'audio/mpeg'
+  | 'audio/wav';
 
 function startsWithBytes(buf: Buffer, bytes: readonly number[]): boolean {
   if (buf.length < bytes.length) return false;
@@ -70,16 +71,15 @@ export function sniffMime(buf: Buffer): SniffedMime | null {
   if (startsWithBytes(buf, GIF87A) || startsWithBytes(buf, GIF89A)) return 'image/gif';
   if (startsWithBytes(buf, PDF_SIGNATURE)) return 'application/pdf';
 
-  // RIFF....WEBP - "RIFF" at 0, "WEBP" at 8.
-  if (
-    buf.length >= 12 &&
-    startsWithBytes(buf, [0x52, 0x49, 0x46, 0x46]) && // "RIFF"
-    buf[8] === 0x57 &&
-    buf[9] === 0x45 &&
-    buf[10] === 0x42 &&
-    buf[11] === 0x50 // "WEBP"
-  ) {
-    return 'image/webp';
+  // RIFF containers. The FOURCC at offset 8 decides which one, and getting
+  // this wrong is not cosmetic: FreJun hands back 8 kHz mono WAV under an
+  // .mp3 name, so a WAV served as audio/mpeg is a lie that only survives
+  // because browsers sniff. A recorder that trusts the declared type does not.
+  if (buf.length >= 12 && startsWithBytes(buf, [0x52, 0x49, 0x46, 0x46])) {
+    // "RIFF"
+    const fourcc = buf.subarray(8, 12).toString('latin1');
+    if (fourcc === 'WAVE') return 'audio/wav';
+    if (fourcc === 'WEBP') return 'image/webp';
   }
 
   // ISO base media: size(4) + "ftyp" at offset 4. The brand at offset 8

@@ -304,6 +304,7 @@ const LEAD_SOURCE_LABELS: Record<LeadSource, string> = {
   WALK_IN: 'Walk-in',
   WEBSITE: 'Website',
   WHATSAPP: 'WhatsApp',
+  PHONE_CALL: 'Phone call',
 };
 
 /**

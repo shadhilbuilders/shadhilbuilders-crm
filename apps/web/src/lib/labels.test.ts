@@ -214,6 +214,7 @@ describe('lib/labels', () => {
         WALK_IN: 'Walk-in',
         WEBSITE: 'Website',
         WHATSAPP: 'WhatsApp',
+        PHONE_CALL: 'Phone call',
       };
       for (const [enumValue, expected] of Object.entries(expectations)) {
         expect(labelFor('source', enumValue)).toBe(expected);

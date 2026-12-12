@@ -8,9 +8,11 @@
 
 import { Module } from '@nestjs/common';
 
+import { PublicLeadsModule } from '../public-leads/public-leads.module';
 import { CallEventsService } from './call-events.service';
 import { CallsService } from './calls.service';
 import { FreJunCredentialsService } from './frejun-credentials.service';
+import { InboundCallLeadService } from './inbound-call-lead.service';
 import { FREJUN_OAUTH, FreJunOAuthClient } from './frejun-oauth.client';
 import { FrejunProvider } from './frejun.provider';
 import { RecordingArchiveService } from './recording-archive.service';
@@ -18,10 +20,14 @@ import { TelephonyController } from './telephony.controller';
 import { TELEPHONY_PROVIDER } from './telephony.provider';
 
 @Module({
+  // PublicLeadsModule owns the lead-creation path a caller with no lead goes
+  // through (project resolution, assignment engine, duplicate-phone rule).
+  imports: [PublicLeadsModule],
   controllers: [TelephonyController],
   providers: [
     CallsService,
     CallEventsService,
+    InboundCallLeadService,
     RecordingArchiveService,
     FreJunCredentialsService,
     { provide: TELEPHONY_PROVIDER, useClass: FrejunProvider },

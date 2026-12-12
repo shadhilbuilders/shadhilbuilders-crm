@@ -126,6 +126,44 @@ describe('FrejunProvider.parseEvent', () => {
     expect(provider.parseEvent({ event: 'call.status' })?.virtualNumber).toBeNull();
   });
 
+  it('names the CALLER as the from-number on an inbound call, not the agent', () => {
+    // The exact shape of the first real inbound call. candidate_number is the
+    // customer who rang us; creator_number is the agent's own mobile, the phone
+    // FreJun bridged to. Reading creator_number as the caller is how that
+    // customer matched the agent's number, found no lead and vanished.
+    const parsed = provider.parseEvent({
+      event: 'call.status',
+      call_id: 'Xw06A6w',
+      call_status: 'Inbound call initiated',
+      call_type: 'inbound',
+      candidate_number: '+919876500410',
+      creator_number: '+919876501508',
+      virtual_number: '+918645625049',
+      metadata: {},
+    });
+
+    expect(parsed!.direction).toBe('INBOUND');
+    expect(parsed!.fromNumber).toBe('+919876500410');
+    expect(parsed!.toNumber).toBe('+918645625049');
+  });
+
+  it('keeps the outbound reading: the dialled customer is the to-number', () => {
+    const parsed = provider.parseEvent({
+      event: 'call.status',
+      call_id: 'cs_out',
+      call_status: 'Call completed',
+      call_type: 'outbound',
+      candidate_number: '+919876500410',
+      creator_number: '+919876501508',
+      virtual_number: '+918645625049',
+      metadata: {},
+    });
+
+    expect(parsed!.direction).toBe('OUTBOUND');
+    expect(parsed!.fromNumber).toBe('+918645625049');
+    expect(parsed!.toNumber).toBe('+919876500410');
+  });
+
   it('ignores anything that is not a call event', () => {
     expect(provider.parseEvent({ event: 'contact.updated' })).toBeNull();
     expect(provider.parseEvent({})).toBeNull();

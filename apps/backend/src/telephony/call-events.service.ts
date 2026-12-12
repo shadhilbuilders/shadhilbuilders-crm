@@ -14,16 +14,23 @@
 // the first delivery creates one. The row is attached to the lead whose phone
 // matches the caller and owned by that lead's owner, which is what makes
 // "a customer calls back and it belongs to their telecaller" true in the data
-// before any notification is sent. A caller who matches no lead is logged and
-// dropped: Call.leadId is required, and inventing a lead from a phone number is
-// a product decision, not something a webhook should do silently.
-
+// before any notification is sent.
+//
+// UNKNOWN CALLER (2026-12-12): this used to be a dead end - a caller who
+// matched no lead was logged and dropped, and the first real inbound call
+// produced four deliveries and zero rows. That caller now BECOMES a lead
+// (InboundCallLeadService, source PHONE_CALL) and the call is attached to it,
+// so the call exists in the lead's history with an owner who can ring back.
+// The lead is created outside the event's transaction on purpose: it goes
+// through PublicLeadsService, which opens its own RLS context and its own
+// transaction, and nesting one inside the other would deadlock the row locks.
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { withRlsContext } from '@shadhil/database';
 
 import { cronContextFor } from '../common/cron-orgs';
 import { PrismaService } from '../prisma/prisma.module';
 import { isUniqueViolation } from './calls.service';
+import { InboundCallLeadService } from './inbound-call-lead.service';
 import type { ParsedCallEvent } from './telephony.provider';
 
 /** What the caller (the webhook route) needs to notify the right person. */
@@ -44,6 +51,18 @@ export interface AppliedCallEvent {
   becameMissed: boolean;
 }
 
+/**
+ * What one delivery produced.
+ *
+ * `unknown-caller` is deliberately not a null: it is the one outcome that has
+ * to leave the transaction and create a lead, and squashing it into null would
+ * make "matched no lead" indistinguishable from "not our call at all".
+ */
+type Outcome =
+  | { kind: 'applied'; event: AppliedCallEvent }
+  | { kind: 'unknown-caller'; phoneE164: string; callerNumber: string | null }
+  | { kind: 'ignored' };
+
 const TERMINAL = new Set(['COMPLETED', 'MISSED', 'FAILED', 'BUSY']);
 
 /**
@@ -59,11 +78,17 @@ export function toLeadPhoneE164(raw: string | null): string | null {
   return null;
 }
 
+/** The transaction handle withRlsContext hands the callback. */
+type Tx = Parameters<Parameters<typeof withRlsContext>[2]>[0];
+
 @Injectable()
 export class CallEventsService {
   private readonly logger = new Logger(CallEventsService.name);
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(InboundCallLeadService) private readonly inboundLeads: InboundCallLeadService,
+  ) {}
 
   async apply(organizationId: string, event: ParsedCallEvent): Promise<AppliedCallEvent | null> {
     if (event.providerCallId === null && event.transactionId === null) {
@@ -71,61 +96,89 @@ export class CallEventsService {
       return null;
     }
 
-    return withRlsContext(this.prisma.$client, cronContextFor(organizationId), async (tx) => {
-      // Correlate on the provider id first, then on ours (placement passes our
-      // Call id as transaction_id).
-      const lookup =
-        event.providerCallId !== null
-          ? { providerCallId: event.providerCallId }
-          : { id: event.transactionId as string };
+    const outcome = await withRlsContext(
+      this.prisma.$client,
+      cronContextFor(organizationId),
+      (tx) => this.resolve(tx, organizationId, event),
+    );
 
-      const existing = await tx.call.findFirst({
-        where: { ...lookup, organizationId },
-        select: {
-          id: true,
-          leadId: true,
-          userId: true,
-          status: true,
-          recordingStatus: true,
-          direction: true,
-        },
-      });
+    if (outcome.kind === 'applied') return outcome.event;
+    if (outcome.kind === 'ignored') return null;
 
-      if (existing === null) {
-        return this.createInbound(tx, organizationId, event);
-      }
+    // A caller who is not a lead yet. Make them one, then attach the call.
+    const leadId = await this.inboundLeads.ensureLead({
+      organizationId,
+      phoneE164: outcome.phoneE164,
+      callerNumber: outcome.callerNumber,
+    });
+    if (leadId === null) return null;
 
-      const status = event.status ?? existing.status;
-      const isRecordingEvent = event.eventName === 'call.recording';
-      // A recording event means the archive job has something to fetch. Do NOT
-      // mark PENDING on a terminal status alone: a call that was never recorded
-      // would leave a row retrying five times and then parking as FAILED.
-      const recordingStatus =
-        isRecordingEvent && existing.recordingStatus === 'NONE'
-          ? 'PENDING'
-          : existing.recordingStatus;
+    const attached = await withRlsContext(
+      this.prisma.$client,
+      cronContextFor(organizationId),
+      (tx) => this.attachToLead(tx, organizationId, event, leadId),
+    );
+    return attached;
+  }
 
-      const updated = await tx.call.update({
-        where: { id: existing.id },
-        data: {
-          status,
-          answeredAt: event.answeredAt ?? undefined,
-          endedAt: event.endedAt ?? undefined,
-          durationSec: event.durationSec ?? undefined,
-          recordingStatus,
-          ...(TERMINAL.has(status) && event.endedAt !== null && event.durationSec === null
-            ? { durationSec: 0 }
-            : {}),
-        },
-        select: { id: true, leadId: true, userId: true, status: true, direction: true },
-      });
+  /** Correlate, then update or create. Everything inside one RLS transaction. */
+  private async resolve(tx: Tx, organizationId: string, event: ParsedCallEvent): Promise<Outcome> {
+    // Correlate on the provider id first, then on ours (placement passes our
+    // Call id as transaction_id).
+    const lookup =
+      event.providerCallId !== null
+        ? { providerCallId: event.providerCallId }
+        : { id: event.transactionId as string };
 
-      const owner = await tx.lead.findFirst({
-        where: { id: updated.leadId, organizationId },
-        select: { ownerId: true },
-      });
+    const existing = await tx.call.findFirst({
+      where: { ...lookup, organizationId },
+      select: {
+        id: true,
+        leadId: true,
+        userId: true,
+        status: true,
+        recordingStatus: true,
+        direction: true,
+      },
+    });
 
-      return {
+    if (existing === null) {
+      return this.createInbound(tx, organizationId, event);
+    }
+
+    const status = event.status ?? existing.status;
+    const isRecordingEvent = event.eventName === 'call.recording';
+    // A recording event means the archive job has something to fetch. Do NOT
+    // mark PENDING on a terminal status alone: a call that was never recorded
+    // would leave a row retrying five times and then parking as FAILED.
+    const recordingStatus =
+      isRecordingEvent && existing.recordingStatus === 'NONE'
+        ? 'PENDING'
+        : existing.recordingStatus;
+
+    const updated = await tx.call.update({
+      where: { id: existing.id },
+      data: {
+        status,
+        answeredAt: event.answeredAt ?? undefined,
+        endedAt: event.endedAt ?? undefined,
+        durationSec: event.durationSec ?? undefined,
+        recordingStatus,
+        ...(TERMINAL.has(status) && event.endedAt !== null && event.durationSec === null
+          ? { durationSec: 0 }
+          : {}),
+      },
+      select: { id: true, leadId: true, userId: true, status: true, direction: true },
+    });
+
+    const owner = await tx.lead.findFirst({
+      where: { id: updated.leadId, organizationId },
+      select: { ownerId: true },
+    });
+
+    return {
+      kind: 'applied',
+      event: {
         callId: updated.id,
         leadId: updated.leadId,
         userId: updated.userId,
@@ -133,8 +186,8 @@ export class CallEventsService {
         status: updated.status,
         direction: updated.direction,
         becameMissed: updated.status === 'MISSED' && existing.status !== 'MISSED',
-      };
-    });
+      },
+    };
   }
 
   /**
@@ -143,21 +196,21 @@ export class CallEventsService {
    * was written, and inventing one would hide that.
    */
   private async createInbound(
-    tx: Parameters<Parameters<typeof withRlsContext>[2]>[0],
+    tx: Tx,
     organizationId: string,
     event: ParsedCallEvent,
-  ): Promise<AppliedCallEvent | null> {
+  ): Promise<Outcome> {
     if (event.direction !== 'INBOUND') {
       this.logger.log(
         `FreJun ${event.eventName} for unknown call ${event.providerCallId ?? event.transactionId}; stored only`,
       );
-      return null;
+      return { kind: 'ignored' };
     }
 
     const phoneE164 = toLeadPhoneE164(event.fromNumber);
     if (phoneE164 === null) {
       this.logger.warn(`FreJun inbound call with no usable caller number; stored only`);
-      return null;
+      return { kind: 'ignored' };
     }
 
     const lead = await tx.lead.findFirst({
@@ -165,10 +218,34 @@ export class CallEventsService {
       select: { id: true, ownerId: true },
     });
     if (lead === null) {
-      this.logger.log(`FreJun inbound call from ${phoneE164} matches no lead; stored only`);
-      return null;
+      return { kind: 'unknown-caller', phoneE164, callerNumber: event.fromNumber };
     }
 
+    const created = await this.createRow(tx, organizationId, event, lead);
+    return created === null ? { kind: 'ignored' } : { kind: 'applied', event: created };
+  }
+
+  /** Attach an inbound call to a lead created for its caller a moment ago. */
+  private async attachToLead(
+    tx: Tx,
+    organizationId: string,
+    event: ParsedCallEvent,
+    leadId: string,
+  ): Promise<AppliedCallEvent | null> {
+    const lead = await tx.lead.findFirst({
+      where: { id: leadId, organizationId },
+      select: { id: true, ownerId: true },
+    });
+    if (lead === null) return null;
+    return this.createRow(tx, organizationId, event, lead);
+  }
+
+  private async createRow(
+    tx: Tx,
+    organizationId: string,
+    event: ParsedCallEvent,
+    lead: { id: string; ownerId: string | null },
+  ): Promise<AppliedCallEvent | null> {
     const status = event.status ?? 'RINGING';
     try {
       const created = await tx.call.create({
@@ -193,7 +270,7 @@ export class CallEventsService {
         callId: created.id,
         leadId: lead.id,
         userId: lead.ownerId,
-        assigneeId: lead.ownerId,
+        assigneeId: lead.ownerId ?? '',
         status: created.status,
         direction: 'INBOUND',
         becameMissed: created.status === 'MISSED',

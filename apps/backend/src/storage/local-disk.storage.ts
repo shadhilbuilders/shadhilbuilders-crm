@@ -154,7 +154,16 @@ export class LocalDiskStorage implements StorageProvider {
 
   async save(
     data: Buffer,
-    meta: { organizationId: string; mimeType: string; filename: string; uploadId?: string },
+    meta: {
+      organizationId: string;
+      mimeType: string;
+      filename: string;
+      uploadId?: string;
+      // Local disk has no public base at all: every read goes through the API,
+      // so `private` is already true of everything stored here. Accepted and
+      // ignored so the interface stays one shape.
+      private?: boolean;
+    },
   ): Promise<StoredFile> {
     // A server-issued uploadId (verified by the caller) names the folder, so a
     // record can later prove the bytes sit where the grant said they would.

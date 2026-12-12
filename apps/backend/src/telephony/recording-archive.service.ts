@@ -20,9 +20,16 @@ import { withRlsContext } from '@shadhil/database';
 
 import { cronContextFor, listOrganizationIds } from '../common/cron-orgs';
 import { PrismaService } from '../prisma/prisma.module';
+import { sniffMime } from '../storage/sniff-mime';
 import { STORAGE_PROVIDER } from '../storage/storage.tokens';
 import type { StorageProvider } from '../storage/storage.provider';
 import { TELEPHONY_PROVIDER, type TelephonyProvider } from './telephony.provider';
+
+/** The extension a stored recording gets, keyed by what its bytes actually are. */
+const AUDIO_EXTENSION: Record<string, string> = {
+  'audio/wav': 'wav',
+  'audio/mpeg': 'mp3',
+};
 
 const MAX_ATTEMPTS = 5;
 /** A call older than this is not worth retrying; FreJun has expired the URL. */
@@ -122,11 +129,25 @@ export class RecordingArchiveService {
     if (!response.ok) throw new Error(`recording download failed: HTTP ${response.status}`);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0) throw new Error('recording download was empty');
+    const sniffed = sniffMime(bytes);
+    // Only audio is accepted. A provider that starts answering with an HTML
+    // error page, or returns a video, must not be archived as if it were the
+    // call: the row would claim READY and play nothing.
+    const mimeType = sniffed !== null && sniffed.startsWith('audio/') ? sniffed : 'audio/mpeg';
 
     const stored = await this.storage.save(bytes, {
       organizationId,
-      mimeType: 'audio/mpeg',
-      filename: `${callId}.mp3`,
+      // THE BYTES DECIDE THE TYPE, NOT THE VENDOR'S FILENAME (2026-12-12).
+      // FreJun names every recording `.mp3` and its dashboard serves them as
+      // audio/vnd.wave; the first archived call stored a 50.8 s RIFF/WAVE under
+      // an .mp3 name, so /api/media answered audio/mpeg for WAV bytes. Chrome
+      // sniffs and copes, a stricter client does not.
+      mimeType,
+      filename: `${callId}.${AUDIO_EXTENSION[mimeType] ?? 'mp3'}`,
+      // A recording is a customer conversation. Public by URL means public to
+      // anyone who ever sees the link, forever, so it is stored private and
+      // read only through the authenticated media route.
+      private: true,
     });
 
     await withRlsContext(this.prisma.$client, ctx, (tx) =>

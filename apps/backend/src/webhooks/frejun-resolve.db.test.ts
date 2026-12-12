@@ -123,7 +123,12 @@ describe.skipIf(!HAS_DB)('POST /webhooks/frejun (live database)', () => {
       providers: [
         {
           provide: CallEventsService,
-          useValue: new CallEventsService({ $client: prisma } as never),
+          useValue: new CallEventsService(
+            { $client: prisma } as never,
+            {
+              ensureLead: async () => null,
+            } as never,
+          ),
         },
         {
           provide: NotificationsService,

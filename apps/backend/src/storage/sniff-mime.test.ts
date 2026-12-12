@@ -70,13 +70,15 @@ describe('sniffMime', () => {
     expect(sniffMime(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
   });
 
-  it('requires "WEBP" at offset 8, not just RIFF', () => {
-    const wavLike = Buffer.concat([
+  it('reads the RIFF FOURCC, so a WAV is not mistaken for a WEBP', () => {
+    // FreJun records 8 kHz mono WAV and names every file .mp3, which is how
+    // the first archived call ended up served as audio/mpeg for WAV bytes.
+    const wav = Buffer.concat([
       Buffer.from('RIFF', 'binary'),
       Buffer.from([0x24, 0x00, 0x00, 0x00]),
       Buffer.from('WAVE', 'binary'),
     ]);
-    expect(sniffMime(wavLike)).toBeNull();
+    expect(sniffMime(wav)).toBe('audio/wav');
   });
 });
 

@@ -90,7 +90,13 @@ export class ImageKitStorage implements StorageProvider {
 
   async save(
     data: Buffer,
-    meta: { organizationId: string; mimeType: string; filename: string; uploadId?: string },
+    meta: {
+      organizationId: string;
+      mimeType: string;
+      filename: string;
+      uploadId?: string;
+      private?: boolean;
+    },
   ): Promise<StoredFile> {
     const id = meta.uploadId ?? randomBytes(12).toString('hex');
     const safeName = sanitizeFilename(meta.filename || 'file');
@@ -101,6 +107,10 @@ export class ImageKitStorage implements StorageProvider {
       fileName: safeName,
       folder: `/${meta.organizationId}/${id}`,
       useUniqueFileName: true,
+      // A private object 403s without `ik-s`, which read()/readStream() add.
+      // Verified against the live CDN: the bare URL of a private file is not
+      // fetchable at all, so a leaked key is not a leaked recording.
+      isPrivateFile: meta.private === true,
     });
     const key = upload.filePath;
     this.logger.debug(`[media] imagekit upload filePath=${key} name=${safeName}`);

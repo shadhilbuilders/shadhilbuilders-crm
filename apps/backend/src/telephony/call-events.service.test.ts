@@ -35,7 +35,8 @@ const ORG = 'ceid01lpfe1esm8jwsxid41k28';
 const LEAD = 'lead-1';
 const OWNER = 'user-owner-1';
 
-const service = new CallEventsService({ $client: {} } as never);
+const inboundLeads = { ensureLead: vi.fn() };
+const service = new CallEventsService({ $client: {} } as never, inboundLeads as never);
 
 const event = (over: Partial<ParsedCallEvent> = {}): ParsedCallEvent => ({
   providerCallId: 'pcall-1',
@@ -105,9 +106,35 @@ describe('CallEventsService.apply - inbound', () => {
     });
   });
 
-  it('drops a caller who matches no lead rather than inventing one', async () => {
+  it('makes a lead for a caller who has none, then attaches the call to it', async () => {
+    // Real evidence that this matters: the first inbound call produced four
+    // webhook deliveries and zero rows, because its caller was not a lead.
+    mocks.callFindFirst.mockResolvedValueOnce(null);
+    mocks.leadFindFirst.mockResolvedValueOnce(null); // no lead matches the caller
+    inboundLeads.ensureLead.mockResolvedValueOnce(LEAD);
+    mocks.leadFindFirst.mockResolvedValueOnce({ id: LEAD, ownerId: OWNER }); // attach lookup
+    mocks.callCreate.mockResolvedValueOnce({ id: 'call-1', status: 'RINGING' });
+
+    const applied = await service.apply(ORG, event());
+
+    expect(inboundLeads.ensureLead).toHaveBeenCalledWith({
+      organizationId: ORG,
+      phoneE164: '919445450410',
+      // Whatever the parser produced, unchanged: this is what the caller rang from.
+      callerNumber: event().fromNumber,
+    });
+    expect(mocks.callCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ leadId: LEAD, direction: 'INBOUND' }),
+      }),
+    );
+    expect(applied).toMatchObject({ leadId: LEAD, direction: 'INBOUND' });
+  });
+
+  it('still writes nothing when the caller could not be made a lead', async () => {
     mocks.callFindFirst.mockResolvedValueOnce(null);
     mocks.leadFindFirst.mockResolvedValueOnce(null);
+    inboundLeads.ensureLead.mockResolvedValueOnce(null);
 
     expect(await service.apply(ORG, event())).toBeNull();
     expect(mocks.callCreate).not.toHaveBeenCalled();

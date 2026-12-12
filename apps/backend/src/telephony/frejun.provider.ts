@@ -156,6 +156,28 @@ export class FrejunProvider implements TelephonyProvider {
     const metadata = asRecord(payload['metadata']);
     const durationMs = typeof payload['duration'] === 'number' ? payload['duration'] : null;
     const callType = asString(payload['call_type'])?.toUpperCase() ?? null;
+    const direction =
+      callType === 'INBOUND' ? 'INBOUND' : callType === 'OUTBOUND' ? 'OUTBOUND' : null;
+
+    // WHICH NUMBER IS THE CALLER DEPENDS ON THE DIRECTION (2026-12-12).
+    //
+    // Verified against a real inbound payload:
+    //   call_type=inbound, candidate_number=+919****0410 (the customer who
+    //   rang us), creator_number=+917****1508 (the agent's own phone, the one
+    //   FreJun bridged the call to), virtual_number=+918****5049 (our DID).
+    //
+    // Reading creator_number as the caller is how a customer calling back
+    // matched the AGENT's mobile, found no lead, and vanished. For an outbound
+    // call the same fields mean the opposite: the agent created it, and the
+    // candidates are the people being dialled.
+    const creator = asString(payload['creator_number']);
+    const candidate = asString(payload['candidate_number']);
+    const virtual = normaliseWebhookNumber(asString(payload['virtual_number']));
+    const fromNumber = direction === 'INBOUND' ? (candidate ?? creator) : (virtual ?? creator);
+    const toNumber =
+      direction === 'INBOUND'
+        ? (asString(payload['virtual_number']) ?? creator)
+        : (candidate ?? creator);
 
     return {
       providerCallId: asString(payload['call_id']),
@@ -163,11 +185,11 @@ export class FrejunProvider implements TelephonyProvider {
       eventName,
       status: mapFrejunStatus(asString(payload['call_status'])),
       rawStatus: asString(payload['call_status']),
-      direction: callType === 'INBOUND' ? 'INBOUND' : callType === 'OUTBOUND' ? 'OUTBOUND' : null,
+      direction,
       creatorEmail: asString(payload['call_creator']),
-      virtualNumber: normaliseWebhookNumber(asString(payload['virtual_number'])),
-      fromNumber: asString(payload['creator_number']) ?? asString(payload['candidate_number']),
-      toNumber: asString(payload['candidate_number']) ?? asString(payload['creator_number']),
+      virtualNumber: virtual,
+      fromNumber,
+      toNumber,
       startedAt: asDate(payload['start_time']),
       answeredAt: asDate(payload['answer_time']),
       endedAt: asDate(payload['end_time']),

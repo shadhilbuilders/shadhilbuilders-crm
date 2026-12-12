@@ -105,7 +105,22 @@ export interface StorageProvider {
    */
   save(
     data: Buffer,
-    meta: { organizationId: string; mimeType: string; filename: string; uploadId?: string },
+    meta: {
+      organizationId: string;
+      mimeType: string;
+      filename: string;
+      uploadId?: string;
+      /**
+       * Store the object so its URL alone is not enough to read it.
+       *
+       * Chat attachments may be public (the CDN URL of a photo in a sales
+       * thread is not a secret). A RECORDING is different: it is a customer
+       * conversation, and a permanent URL that anyone can fetch - from a log,
+       * a forwarded message, a screenshot - is a leak that never expires. The
+       * recording archive sets this; nothing else has needed it yet.
+       */
+      private?: boolean;
+    },
   ): Promise<StoredFile>;
 
   /**
