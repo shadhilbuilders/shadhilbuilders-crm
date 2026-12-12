@@ -358,8 +358,11 @@ export function ChatThreadPanel({
                     );
                   })}
                 </MessageScrollerContent>
-                <MessageScrollerButton direction="end" />
               </MessageScrollerViewport>
+              {/* Outside the viewport: see LeadChatPane - the resting
+                  position of this button adds scrollable overflow, which
+                  paints a scrollbar on a thread that fits. */}
+              <MessageScrollerButton direction="end" />
             </MessageScroller>
           </MessageScrollerProvider>
         )}

@@ -12,14 +12,60 @@
 //     void queryClient.invalidateQueries({ queryKey: ['chat', leadId] });
 //   });
 //
-// The connection is opened once per (channel) value; changing the
-// channel (e.g. navigating to a different lead) closes the old stream
-// and opens a new one. Cleanup on unmount is automatic.
+// ONE STREAM PER CHANNEL (2026-12-12). The same channel is subscribed from
+// more than one component - `notifications` is mounted by the header bell AND
+// by the notifications page - and each mount used to open its own EventSource.
+// Two streams mean two tickets, two reconnect loops and two sets of
+// invalidations for one state change. Connections are now shared per channel
+// and reference counted: the first subscriber opens the stream, later ones
+// join it, and the stream closes when the last one unmounts.
 import { useEffect, useRef } from 'react';
 
 import { ssePathForChannel } from '@shadhil/api-types';
 
 import { openStream } from '@/lib/sse';
+
+type Listener = () => void;
+
+type SharedStream = {
+  listeners: Set<Listener>;
+  close: () => void;
+};
+
+/** Open streams for THIS tab, keyed by channel. */
+const streams = new Map<string, SharedStream>();
+
+/** Join (or open) the shared stream for `channel`. Returns the leave function. */
+function subscribe(channel: string, listener: Listener): () => void {
+  let entry = streams.get(channel);
+  if (entry === undefined) {
+    const listeners = new Set<Listener>();
+    const close = openStream<unknown>({
+      // The channel -> URL mapping lives in @shadhil/api-types so the hook and
+      // the SSE service cannot drift. Before 2026-11-21 this hand-rolled
+      // `chat:${id}` -> `/chat/${id}` and had no case for contact threads.
+      path: ssePathForChannel(channel),
+      channel,
+      onMessage: () => {
+        // Snapshot: a listener may leave while the loop runs.
+        for (const current of Array.from(listeners)) current();
+      },
+    });
+    entry = { listeners, close };
+    streams.set(channel, entry);
+  }
+  const opened = entry;
+  opened.listeners.add(listener);
+
+  return () => {
+    opened.listeners.delete(listener);
+    if (opened.listeners.size > 0) return;
+    // Only drop the entry if it is still the one we opened - a leave that
+    // races a re-subscribe must not close the newer stream.
+    if (streams.get(channel) === opened) streams.delete(channel);
+    opened.close();
+  };
+}
 
 export function useRealtimeChannel(channel: string | null, onMessage: () => void): void {
   // Keep the latest callback in a ref so the effect doesn't re-run
@@ -39,16 +85,8 @@ export function useRealtimeChannel(channel: string | null, onMessage: () => void
     // behavior - tests still exercise the query/mutation paths, and the
     // browser gets the live stream.
     if (typeof EventSource === 'undefined') return;
-    const cleanup = openStream<unknown>({
-      // The channel -> URL mapping lives in @shadhil/api-types so the hook and
-      // the SSE service cannot drift. Before 2026-11-21 this hand-rolled
-      // `chat:${id}` -> `/chat/${id}` and had no case for contact threads.
-      path: ssePathForChannel(channel),
-      channel,
-      onMessage: () => {
-        onMessageRef.current();
-      },
+    return subscribe(channel, () => {
+      onMessageRef.current();
     });
-    return cleanup;
   }, [channel]);
 }

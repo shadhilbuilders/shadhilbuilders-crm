@@ -844,8 +844,19 @@ export function LeadChatPane({
                       );
                     })}
                   </MessageScrollerContent>
-                  <MessageScrollerButton direction="end" />
                 </MessageScrollerViewport>
+                {/* OUTSIDE the viewport (2026-12-12). The button rests at
+                    `bottom-4` translated a full height down when it is
+                    inactive, i.e. just past the bottom edge. Inside the
+                    scroll viewport that overhang counts as scrollable
+                    overflow, so a thread of ONE message still reported
+                    scrollHeight 380 against clientHeight 368 and painted a
+                    scrollbar - "the scroll shows even though there is only one
+                    message". The scroller root is `relative` + `overflow-hidden`,
+                    so anchoring it there clips the resting position instead of
+                    growing the scroll area. It reads its state from the
+                    provider, not from the viewport, so it works the same here. */}
+                <MessageScrollerButton direction="end" />
               </MessageScroller>
             </MessageScrollerProvider>
           )}

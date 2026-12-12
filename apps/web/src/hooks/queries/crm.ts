@@ -17,6 +17,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { api, apiDownload, qs } from '@/apis/client';
 import { useRealtimeChannel } from '@/hooks/use-realtime-channel';
@@ -709,6 +710,48 @@ export function useRescheduleVisit() {
  */
 const CHAT_MESSAGES_POLL_MS = 60_000;
 
+/**
+ * How long a burst of realtime frames is collapsed into one refetch round.
+ *
+ * Frames arrive ONE PER ROW. A backlog, an import, or an admin marking a
+ * thousand notifications read can hand the browser a hundred of them inside a
+ * second, and invalidating per frame fires the same refetches a hundred times -
+ * the report was literally "these two APIs are called multiple times,
+ * repeatedly" while the count on screen did not change. The state is what
+ * matters, not how many rows described it, so a burst gets one trailing flush.
+ */
+const REALTIME_INVALIDATE_MS = 400;
+
+/**
+ * Wrap the invalidation a realtime channel performs so a burst of frames runs
+ * it once. Leading calls are dropped on purpose: the first frame and the
+ * hundredth describe the same "something changed", and a 400ms delay is
+ * invisible next to the round trip it saves.
+ */
+function useCoalescedInvalidator(run: () => void): () => void {
+  const runRef = useRef(run);
+  useEffect(() => {
+    runRef.current = run;
+  }, [run]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    [],
+  );
+  return useCallback(() => {
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      runRef.current();
+    }, REALTIME_INVALIDATE_MS);
+  }, []);
+}
+
 export function useMessages(leadId: string | null, kind: 'CUSTOMER' | 'INTERNAL' = 'CUSTOMER') {
   return useQuery({
     queryKey: ['chat', leadId, kind] as const,
@@ -802,11 +845,15 @@ export function useMessagesRealtime(
   kind: 'CUSTOMER' | 'INTERNAL' = 'CUSTOMER',
 ): void {
   const queryClient = useQueryClient();
-  useRealtimeChannel(leadId !== null && leadId.length > 0 ? leadChatChannel(leadId) : null, () => {
+  // One flush per burst, not one per frame: opening a thread replays its
+  // history over the stream and every frame used to refetch the thread, its
+  // state and the inbox list.
+  const flush = useCoalescedInvalidator(() => {
     if (leadId !== null && leadId.length > 0) {
       invalidateChatSideEffects(queryClient, leadId, kind);
     }
   });
+  useRealtimeChannel(leadId !== null && leadId.length > 0 ? leadChatChannel(leadId) : null, flush);
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,12 +1059,13 @@ export function useContactMessages(contactId: string | null) {
  */
 export function useContactMessagesRealtime(contactId: string | null): void {
   const queryClient = useQueryClient();
+  const flush = useCoalescedInvalidator(() => {
+    void queryClient.invalidateQueries({ queryKey: ['chat-contact', contactId] });
+    void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+  });
   useRealtimeChannel(
     contactId !== null && contactId.length > 0 ? contactChatChannel(contactId) : null,
-    () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-contact', contactId] });
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
-    },
+    flush,
   );
 }
 
@@ -1311,22 +1359,28 @@ export function useNotifications(
 // T-E2 (Week 6): the notifications list is kept fresh by the SSE
 // realtime channel instead of 60s polling. The subscription lives in
 // useNotificationsRealtime() below so hooks stay pure queries.
+//
+// T-NOTIF-BURST (2026-12-12): the channel emits one frame per notification
+// row, so connecting used to fire this invalidation once per unread row -
+// hundreds of GET /notifications + GET /leads/badge pairs from a single page
+// load. The flush below collapses a burst into one round; the server no longer
+// replays history to a fresh connection either.
 export function useNotificationsRealtime(): void {
   const queryClient = useQueryClient();
-  useRealtimeChannel('notifications', () => {
+  const flush = useCoalescedInvalidator(() => {
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
     // T-LEAD-AUDIENCE (2026-12-10): a notification means somebody changed
     // something. The bell alone refreshing leaves the manager reading a stale
     // dashboard until the 15-30s stale time expires, which is the whole gap the
     // owner described as "the manager should see the changes instantly".
     // Lead, dashboard, visit and booking views share the event, so they are
-    // invalidated together. Cheap: notifications per user arrive in ones and
-    // twos, not in a stream.
+    // invalidated together.
     void queryClient.invalidateQueries({ queryKey: ['leads'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     void queryClient.invalidateQueries({ queryKey: ['visits'] });
     void queryClient.invalidateQueries({ queryKey: ['bookings'] });
   });
+  useRealtimeChannel('notifications', flush);
 }
 
 export function useMarkNotificationsRead() {
@@ -1398,7 +1452,8 @@ export function useAuditLog(
 // the list without a manual refresh.
 export function useAuditLogRealtime(enabled: boolean = true): void {
   const queryClient = useQueryClient();
-  useRealtimeChannel(enabled ? 'audit' : null, () => {
+  const flush = useCoalescedInvalidator(() => {
     void queryClient.invalidateQueries({ queryKey: ['audit'] });
   });
+  useRealtimeChannel(enabled ? 'audit' : null, flush);
 }

@@ -93,6 +93,20 @@ const SSE_HEADERS: Record<string, string | number> = {
  */
 const DEDUPE_WINDOW = 200;
 
+/**
+ * How far behind "now" a FRESH stream starts, in milliseconds.
+ *
+ * A fresh connection (no Last-Event-ID) is not a resume: the browser has just
+ * loaded the same state over REST, so replaying the channel's whole history
+ * costs the client one invalidation callback per row. A 1,800-row notification
+ * backlog therefore arrived as 1,800 rounds of the same refetches - the report
+ * was "these two APIs are called multiple times, repeatedly". Starting slightly
+ * behind now closes the handshake window (a row committed while the ticket is
+ * consumed is still emitted) while leaving the history to the REST reads that
+ * already ran.
+ */
+const FRESH_STREAM_SKEW_MS = 5_000;
+
 function openSse(res: ServerResponse): void {
   res.writeHead(200, SSE_HEADERS);
   res.write(': stream-open\n\n');
@@ -161,7 +175,15 @@ async function handleStream(
   const threadId = extra === undefined ? undefined : Object.values(extra)[0];
   const lastEventId = readQueryString(req, 'lastEventId');
   // Resume position = the (createdAt, id) of the row the client last saw.
-  const startCursor = await cursorForLastEvent(prisma, opts.anchorModel, lastEventId, extra);
+  //
+  // Only a RESUME uses the stored row. A fresh connection starts just behind
+  // now (FRESH_STREAM_SKEW_MS) instead of at the epoch: the epoch anchor made
+  // every new tab replay the channel's entire history, one frame per row, and
+  // each frame costs the browser a full refetch round.
+  const startCursor: StreamCursor =
+    lastEventId === null
+      ? { createdAt: new Date(Date.now() - FRESH_STREAM_SKEW_MS), id: '' }
+      : await cursorForLastEvent(prisma, opts.anchorModel, lastEventId, extra);
   const fetcher = opts.fetcher(user, threadId);
 
   // T-PERF-2 #4: track active connections via a gauge. Increment on
