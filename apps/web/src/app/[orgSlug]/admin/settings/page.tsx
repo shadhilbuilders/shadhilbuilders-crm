@@ -39,6 +39,7 @@ import { Skeleton } from '@/components/shared/Skeleton';
 import { useOrgSettings, useUpdateOrgSettings } from '@/hooks/queries/org-settings';
 import { useSetTelephonyDuty, useTelephonyDuty } from '@/hooks/queries/telephony';
 import { useUsers } from '@/hooks/queries/users';
+import { formatMarkedAt } from '@/lib/marked-at';
 
 const FORM_ID = 'org-settings-form';
 
@@ -330,6 +331,9 @@ function SeatRotaCard() {
   const [error, setError] = useState<string | null>(null);
 
   const state = duty.data;
+  // Rendered once: a missing or unparseable timestamp drops the clause instead
+  // of printing "Invalid Date" into a sentence.
+  const markedLabel = formatMarkedAt(state?.markedAt ?? null);
   // Everyone can hold the account now: it is a login, not a phone. People with
   // their own agent id are listed too, and the server logs that their own seat
   // still wins, which is a truth worth seeing rather than hiding.
@@ -385,9 +389,7 @@ function SeatRotaCard() {
               ) : (
                 <>
                   <strong>{state.dutyUserName}</strong> is on the shared account
-                  {state.markedAt === null
-                    ? '.'
-                    : `, marked ${new Date(state.markedAt).toLocaleString()}.`}
+                  {markedLabel === null ? '.' : `, marked ${markedLabel}.`}
                 </>
               )}
             </p>
