@@ -25,8 +25,10 @@ import { TELEPHONY_PROVIDER } from './telephony.provider';
     RecordingArchiveService,
     FreJunCredentialsService,
     { provide: TELEPHONY_PROVIDER, useClass: FrejunProvider },
-    // The OAuth seam, bound to the real client. Tests bind a fake.
-    { provide: FREJUN_OAUTH, useClass: FreJunOAuthClient },
+    // useFactory, not useClass: FreJunOAuthClient's constructor takes a fetch
+    // for tests, and Nest's reflection would try to resolve it and fail at boot
+    // (it did, in CI). A factory hands it the real fetch and nothing to resolve.
+    { provide: FREJUN_OAUTH, useFactory: () => new FreJunOAuthClient() },
   ],
   exports: [CallsService, CallEventsService, FreJunCredentialsService, TELEPHONY_PROVIDER],
 })

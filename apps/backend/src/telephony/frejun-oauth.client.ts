@@ -9,8 +9,6 @@
 // That is deliberately not retried forever; a dead refresh token cannot be
 // repaired from our side, and pretending otherwise leaves someone talking into
 // a call that was never connected.
-import { Injectable } from '@nestjs/common';
-
 export type OAuthTokens = {
   accessToken: string;
   refreshToken: string;
@@ -46,7 +44,6 @@ type TokenResponse = {
   message?: string;
 };
 
-@Injectable()
 export class FreJunOAuthClient implements FreJunOAuthPort {
   constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch) {}
 
