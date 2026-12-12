@@ -38,7 +38,12 @@ import { PhoneNumber } from '@/components/shared/PhoneNumber';
 import { ModulePending } from '@/components/shared/ModulePending';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useDeleteLead, useLead, useLeadActivities } from '@/hooks/queries/crm';
-import { callRefusalMessage, useLeadCalls, useStartCall } from '@/hooks/queries/telephony';
+import {
+  callRefusalMessage,
+  useLeadCalls,
+  useStartCall,
+  useTelephonyDuty,
+} from '@/hooks/queries/telephony';
 import { useSoftphone } from '@/components/telephony/softphone-provider';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
 import { useFitViewportHeight } from '@/hooks/use-fit-viewport-height';
@@ -69,6 +74,9 @@ export default function LeadDetailPage() {
   // this is) lives in CallsService; a refusal comes back coded and is shown as
   // the server worded it.
   const startCall = useStartCall();
+  // Who the shared FreJun seat rings right now, so the success toast can name
+  // them instead of promising "your softphone" (T-FREJUN-ROTA, 2026-12-12).
+  const duty = useTelephonyDuty();
   // The dock is a display for the call the server places. It gets the lead's
   // name and number first so the strip is populated the moment it appears,
   // rather than a second later when the webhook lands.
@@ -89,9 +97,15 @@ export default function LeadDetailPage() {
         );
       },
       onSuccess: () => {
-        // The customer rings first, then the agent leg reaches this browser's
-        // softphone. The dock is already showing Connecting.
-        toast.success('Calling now. Your softphone will ring once they answer.');
+        // The customer rings first, then the agent leg reaches the phone the
+        // shared seat points at (T-FREJUN-ROTA: name it, so a telecaller is not
+        // surprised when a colleague's mobile rings).
+        const onDuty = duty.data?.dutyUserName ?? null;
+        toast.success(
+          onDuty === null
+            ? 'Calling now.'
+            : `Calling now. The shared number rings ${onDuty}, so answer that phone.`,
+        );
       },
     });
   };

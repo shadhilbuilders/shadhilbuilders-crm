@@ -26,15 +26,18 @@ import {
   Inject,
   Param,
   Post,
+  Put,
   Req,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   FreJunConnectDtoSchema,
+  SetTelephonyDutySchema,
   StartCallDtoSchema,
   type CallDto,
   type SoftphoneSessionState,
+  type TelephonyDutyState,
 } from '@shadhil/api-types';
 import { BadRequestException } from '@nestjs/common';
 
@@ -42,6 +45,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
 import { CallsService } from './calls.service';
+import { FrejunSeatService } from './frejun-seat.service';
 import { FreJunCredentialsService, NeedsReconnectError } from './frejun-credentials.service';
 import { FreJunOAuthError, buildAuthorizeUrl } from './frejun-oauth.client';
 
@@ -54,7 +58,35 @@ export class TelephonyController {
   constructor(
     @Inject(CallsService) private readonly calls: CallsService,
     @Inject(FreJunCredentialsService) private readonly credentials: FreJunCredentialsService,
+    @Inject(FrejunSeatService) private readonly seats: FrejunSeatService,
   ) {}
+
+  /**
+   * The shared seat's rota (T-FREJUN-ROTA, 2026-12-12). Read by the admin screen
+   * and by the lead page's Call copy, so both say the same name.
+   */
+  @Get('duty')
+  @ApiOperation({ summary: 'Who the shared FreJun seat rings right now' })
+  duty(@Req() req: AuthedRequest): Promise<TelephonyDutyState> {
+    return this.seats.state(req.user!);
+  }
+
+  /**
+   * Hand the shared seat to a person. Has a VENDOR side effect, which is why it
+   * is a PUT of its own rather than a settings field: the vendor is told first
+   * and nothing is saved unless it agrees.
+   */
+  @Put('duty')
+  @ApiOperation({ summary: 'Point the shared seat at a person’s mobile' })
+  setDuty(@Req() req: AuthedRequest, @Body() body: unknown): Promise<TelephonyDutyState> {
+    const parsed = SetTelephonyDutySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
+      );
+    }
+    return this.seats.setDuty(req.user!, parsed.data.userId);
+  }
 
   @Post('calls')
   @ApiOperation({ summary: 'Place one call to a lead from the org DID' })

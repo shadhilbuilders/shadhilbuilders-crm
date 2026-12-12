@@ -20,13 +20,29 @@ import {
   type StartCallResult,
   type TelephonyProvider,
   type CallStatusName,
+  type SeatTarget,
 } from './telephony.provider';
 
-/** Management API. Everything except placement lives here. */
-const API_BASE = 'https://api.frejun.com/api/v2';
 /** Placement has no v2 equivalent in the reference; this is the only path. */
-const CALL_URL = 'https://api.frejun.com/api/v1/integrations/call-to-voip/';
+const CALL_PLACEMENT_PATH = '/api/v1/integrations/call-to-voip/';
 const TIMEOUT_MS = 12_000;
+
+/**
+ * The vendor origin, overridable so the rota can be exercised against a local
+ * stub without touching the live account (T-FREJUN-ROTA, 2026-12-12). Prod
+ * leaves this unset; nothing else reads it.
+ */
+function origin(): string {
+  const override = process.env['FREJUN_API_BASE'];
+  return typeof override === 'string' && override.length > 0
+    ? override.replace(/\/+$/, '')
+    : 'https://api.frejun.com';
+}
+
+/** v2 management path. */
+function v2(path: string): string {
+  return `${origin()}/api/v2${path}`;
+}
 
 /**
  * FreJun wants a destination with the country code. `Lead.phoneE164` stores
@@ -119,7 +135,7 @@ export class FrejunProvider implements TelephonyProvider {
       transaction_id: input.callId,
     };
 
-    const response = await this.post(CALL_URL, body);
+    const response = await this.post(`${origin()}${CALL_PLACEMENT_PATH}`, body);
     const data = asRecord(response['data']);
     const providerCallId =
       asString(data['call_id']) ?? asString(response['call_id']) ?? asString(response['data']);
@@ -135,7 +151,7 @@ export class FrejunProvider implements TelephonyProvider {
     // The call-log record carries `recording_url`; there is no per-recording
     // endpoint in the v2 reference. Asking again is the documented recovery
     // when a webhook's URL has expired.
-    const url = `${API_BASE}/integrations/calls/?call_id=${encodeURIComponent(providerCallId)}`;
+    const url = `${v2('/integrations/calls/')}?call_id=${encodeURIComponent(providerCallId)}`;
     const response = await this.get(url);
     const data = asRecord(response['data']);
     const rows = Array.isArray(data['results']) ? data['results'] : [];
@@ -196,6 +212,25 @@ export class FrejunProvider implements TelephonyProvider {
       durationSec: durationMs === null ? null : Math.round(durationMs / 1000),
       recordingUrl: asString(payload['recording_url']),
     };
+  }
+
+  /**
+   * Point the shared seat at a person (T-FREJUN-ROTA, 2026-12-12).
+   *
+   * PATCH /api/v2/integrations/user/?email=... with BOTH fields every time. The
+   * seat is one account, so "whose phone" and "phone or browser" are one
+   * decision: sending the number alone leaves the browser taking the agent leg,
+   * and sending the flag alone rings whatever number was set by hand last.
+   *
+   * `status` (ONLINE/AWAY) is deliberately not touched. It governs whether the
+   * account receives calls at all, and handing the rota over is not a logout.
+   */
+  async updateSeat(target: SeatTarget): Promise<void> {
+    const url = `${v2('/integrations/user/')}?email=${encodeURIComponent(target.email)}`;
+    await this.send(url, {
+      method: 'PATCH',
+      body: JSON.stringify({ number: target.number, browser_calls: target.browserCalls }),
+    });
   }
 
   private async post(url: string, body: unknown): Promise<Record<string, unknown>> {

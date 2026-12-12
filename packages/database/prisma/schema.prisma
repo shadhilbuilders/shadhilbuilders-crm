@@ -313,6 +313,28 @@ model Organization {
   // returns TELEPHONY_NOT_CONFIGURED instead of dialling.
   telephonyDid             String?
   telephonyEnabled         Boolean  @default(false)
+  // ── Telephony: one shared FreJun seat (T-FREJUN-ROTA, 2026-12-12) ───────
+  // A FreJun user is a paid seat, and its `user_id` is what addresses the agent
+  // leg of a call. So one seat can serve the whole org only while one telecaller
+  // dials at a time, and the seat's registered mobile decides whose phone rings.
+  //
+  // `telephonySeatEmail` is not decoration: FreJun's user PATCH addresses the
+  // account BY EMAIL, so without it the rota cannot be synced.
+  //
+  // ADOPTION PATH (the reason this is four columns and not a seat table): a
+  // call resolves `User.frejunAgentId` FIRST and falls back to this seat. The
+  // day each telecaller gets their own FreJun user, an admin fills that user's
+  // agent id and that person stops using the rota. No code change, no
+  // migration, no flag to flip.
+  telephonySeatAgentId     String?
+  telephonySeatEmail       String?
+  // Whose mobile the shared seat rings right now. The rota itself.
+  telephonyDutyUserId      String?
+  telephonyDutyUser        User?    @relation("OrgTelephonyDuty", fields: [telephonyDutyUserId], references: [id], onDelete: SetNull)
+  // When the provider last CONFIRMED that the seat rings that person. Null
+  // means the rota was never synced, or the last sync failed and was rolled
+  // back; the CRM never claims a rota the vendor does not agree with.
+  telephonyDutySyncedAt    DateTime?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 
@@ -447,6 +469,11 @@ model User {
   // NULL means "not provisioned yet": placement returns AGENT_NOT_PROVISIONED
   // rather than dialling from someone else's line.
   frejunAgentId String?
+  // T-FREJUN-ROTA (2026-12-12): the orgs whose shared FreJun seat currently
+  // rings this person. At most one row in practice (one shared seat per org),
+  // but a relation rather than a scalar keeps the FK honest when the seat is
+  // handed over or the user is soft-deleted.
+  telephonyDutyFor Organization[] @relation("OrgTelephonyDuty")
   sessions Session[]
   accounts Account[]
   calls    Call[]

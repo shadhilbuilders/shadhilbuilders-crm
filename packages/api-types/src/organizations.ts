@@ -62,6 +62,19 @@ export const OrganizationSettingsSchema = z.object({
   telephonyEnabled: z.boolean(),
   /** Null until a number is assigned. Null means "no calls", same as disabled. */
   telephonyDid: TelephonyDidSchema.nullable(),
+  /**
+   * The shared FreJun seat (T-FREJUN-ROTA, 2026-12-12).
+   *
+   * `frejunAgentId` on the account, used for every call from a telecaller who
+   * has no personal agent id of their own. Null means there is no shared seat
+   * and each telecaller must be provisioned individually.
+   */
+  telephonySeatAgentId: z.string().trim().min(1).max(64).nullable(),
+  /**
+   * The FreJun account email that owns that seat. FreJun addresses a user PATCH
+   * BY EMAIL, so without this the rota cannot be synced to the vendor at all.
+   */
+  telephonySeatEmail: z.email().trim().toLowerCase().max(254).nullable(),
 });
 export type OrganizationSettings = z.infer<typeof OrganizationSettingsSchema>;
 

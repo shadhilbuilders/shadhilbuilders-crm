@@ -58,6 +58,24 @@ export interface StartCallResult {
 }
 
 /**
+ * What a shared seat needs pointed at a person (T-FREJUN-ROTA, 2026-12-12).
+ *
+ * The agent leg of a call follows the seat's registered number, so the rota is
+ * expressed to the vendor as "this account's number is now THIS mobile, and
+ * browser dialling is off". Both fields travel together: a number change alone
+ * would leave the browser taking the leg, and `browserCalls: false` alone would
+ * ring whichever number was last set by hand.
+ */
+export interface SeatTarget {
+  /** The vendor account email. FreJun addresses a user PATCH by email. */
+  email: string;
+  /** E.164 with the leading +. */
+  number: string;
+  /** Whether the vendor should ring a browser session instead of `number`. */
+  browserCalls: boolean;
+}
+
+/**
  * A webhook delivery, already parsed into our vocabulary. Null fields mean the
  * event did not carry them (FreJun omits `end_time` and `duration` on every
  * status except "completed", and `answer_time` except on answered/completed).
@@ -91,6 +109,13 @@ export interface TelephonyProvider {
   startCall(input: StartCallInput): Promise<StartCallResult>;
   /** A fresh, time-limited download URL. The provider expires them on purpose. */
   fetchRecordingUrl(providerCallId: string): Promise<{ url: string }>;
+  /**
+   * Point a shared seat at a person (T-FREJUN-ROTA, 2026-12-12). Optional on the
+   * seam: a provider without seats leaves it undefined, and the rota screen
+   * then refuses with a sentence instead of calling a method that does not
+   * exist. Rejects with TelephonyError like every other provider call.
+   */
+  updateSeat?(target: SeatTarget): Promise<void>;
   /** Null when the payload is not a call event we understand. */
   parseEvent(raw: unknown): ParsedCallEvent | null;
 }

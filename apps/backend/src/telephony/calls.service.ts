@@ -29,6 +29,7 @@ import type { JwtPayload } from '@shadhil/auth';
 import { rlsContextFrom, withRlsContext } from '@shadhil/database';
 
 import { PrismaService } from '../prisma/prisma.module';
+import { FrejunSeatService } from './frejun-seat.service';
 import { toFrejunE164 } from './frejun.provider';
 import { TELEPHONY_PROVIDER, TelephonyError, type TelephonyProvider } from './telephony.provider';
 
@@ -101,6 +102,7 @@ export class CallsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(TELEPHONY_PROVIDER) private readonly provider: TelephonyProvider,
+    @Inject(FrejunSeatService) private readonly seats: FrejunSeatService,
   ) {}
 
   /**
@@ -160,10 +162,11 @@ export class CallsService {
       });
     }
 
-    const agent = await withRlsContext(this.prisma.$client, ctx, (tx) =>
-      tx.user.findUnique({ where: { id: actor.sub }, select: { frejunAgentId: true } }),
-    );
-    const agentId = agent?.frejunAgentId ?? null;
+    // T-FREJUN-ROTA (2026-12-12): a personal agent id wins; otherwise the org's
+    // shared seat takes the call and rings whoever is on duty. One resolver, so
+    // the day everyone has a seat of their own there is nothing to change here.
+    const resolved = await this.seats.resolveAgentId(actor);
+    const agentId = resolved.agentId;
     if (agentId === null) {
       throw new ConflictException({
         code: 'AGENT_NOT_PROVISIONED',
@@ -203,6 +206,23 @@ export class CallsService {
         });
         if (busyAgent !== null) {
           throw new ConflictException({ code: 'AGENT_BUSY', message: 'You are already on a call' });
+        }
+        // T-FREJUN-ROTA: the shared seat carries ONE simultaneous call. Checking
+        // per agent is not enough on a shared seat - a colleague's live call
+        // would make the provider accept a second leg onto a line already in
+        // use, so the block is scoped to the org whenever the seat is shared.
+        if (resolved.shared) {
+          const busySeat = await tx.call.findFirst({
+            where: { status: { in: [...ACTIVE_STATUSES] } },
+            select: { id: true },
+          });
+          if (busySeat !== null) {
+            throw new ConflictException({
+              code: 'TELEPHONY_SEAT_BUSY',
+              message:
+                'Someone is already on a call through the shared number. Wait for it to end, then dial.',
+            });
+          }
         }
         await tx.call.create({
           data: {

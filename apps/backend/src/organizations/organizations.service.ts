@@ -24,12 +24,19 @@ const SETTINGS_SELECT = {
   visitReminderLeadMinutes: true,
   telephonyEnabled: true,
   telephonyDid: true,
+  // T-FREJUN-ROTA (2026-12-12): the shared seat's identity. The duty half of the
+  // rota is NOT a setting; it has a vendor side effect and lives behind
+  // PUT /api/telephony/duty, where it can be refused and rolled back.
+  telephonySeatAgentId: true,
+  telephonySeatEmail: true,
 } as const;
 
 type SettingsRow = {
   visitReminderLeadMinutes: number;
   telephonyEnabled: boolean;
   telephonyDid: string | null;
+  telephonySeatAgentId: string | null;
+  telephonySeatEmail: string | null;
 };
 
 function toSettings(row: SettingsRow): OrganizationSettings {
@@ -37,6 +44,8 @@ function toSettings(row: SettingsRow): OrganizationSettings {
     visitReminderLeadMinutes: row.visitReminderLeadMinutes,
     telephonyEnabled: row.telephonyEnabled,
     telephonyDid: row.telephonyDid,
+    telephonySeatAgentId: row.telephonySeatAgentId,
+    telephonySeatEmail: row.telephonySeatEmail,
   };
 }
 

@@ -60,6 +60,12 @@ export type CallBlockedReason =
   | 'LEAD_HAS_NO_PHONE'
   | 'LEAD_BUSY'
   | 'AGENT_BUSY'
+  /**
+   * The org's single FreJun seat is on a call, and this telecaller would be the
+   * second one dialling through it (T-FREJUN-ROTA, 2026-12-12). Distinct from
+   * AGENT_BUSY: the block is the seat, not this person.
+   */
+  | 'TELEPHONY_SEAT_BUSY'
   | 'NOT_YOUR_LEAD';
 
 // Softphone consent (2026-12-12). The browser posts back what FreJun's consent
@@ -102,3 +108,37 @@ export type SoftphoneSessionState =
       /** Written for a person; safe to show verbatim. */
       message: string;
     };
+
+// ── The shared seat's rota (T-FREJUN-ROTA, 2026-12-12) ─────────────────────
+//
+// One FreJun seat can serve the whole org only while one telecaller dials at a
+// time: whoever is "on duty" is whose mobile the seat rings. This is the shape
+// of that state. It stays meaningful only while some telecallers have no
+// personal agent id; once everyone has one, `sharedSeatInUse` goes false and
+// the screen says so instead of pretending a rota still matters.
+
+export const SetTelephonyDutySchema = z.object({
+  /** The CRM user whose mobile the shared seat should ring. */
+  userId: z.string().min(1, 'userId is required'),
+});
+export type SetTelephonyDuty = z.infer<typeof SetTelephonyDutySchema>;
+
+export interface TelephonyDutyState {
+  /** The shared seat's FreJun user id, or null when none is configured. */
+  seatAgentId: string | null;
+  seatEmail: string | null;
+  /** Who the seat rings right now, and the digits the vendor was given. */
+  dutyUserId: string | null;
+  dutyUserName: string | null;
+  dutyUserPhone: string | null;
+  /** ISO when the provider confirmed the last sync; null when never synced. */
+  syncedAt: string | null;
+  /**
+   * True when at least one active telecaller still has no `frejunAgentId`, so
+   * the rota actually routes something. False means per-person seats have taken
+   * over and this whole screen is history.
+   */
+  sharedSeatInUse: boolean;
+  /** How many active users have a personal agent id. Drives the copy. */
+  perAgentCount: number;
+}

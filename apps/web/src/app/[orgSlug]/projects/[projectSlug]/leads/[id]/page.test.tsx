@@ -62,6 +62,9 @@ vi.mock('@/hooks/queries/telephony', () => ({
   // The dial button mounts with the page, so the mock has to carry it. Its own
   // behaviour is covered by the hook test, not here.
   useStartCall: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+  // T-FREJUN-ROTA: the page names who the shared seat rings in the success
+  // toast, so the hook must resolve here too.
+  useTelephonyDuty: vi.fn(() => ({ data: undefined, isLoading: false })),
   callRefusalMessage: (_code: string | null, fallback: string) => fallback,
 }));
 

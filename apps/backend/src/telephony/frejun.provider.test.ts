@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mapFrejunStatus, toFrejunE164 } from './frejun.provider';
 import { FrejunProvider } from './frejun.provider';
@@ -168,5 +168,78 @@ describe('FrejunProvider.parseEvent', () => {
     expect(provider.parseEvent({ event: 'contact.updated' })).toBeNull();
     expect(provider.parseEvent({})).toBeNull();
     expect(provider.parseEvent(null)).toBeNull();
+  });
+});
+
+/**
+ * T-FREJUN-ROTA (2026-12-12): the shared seat is moved with a PATCH that must
+ * carry BOTH the number and the browser flag, and its refusal must keep the
+ * vendor's own sentence - that sentence is the only thing that explains why an
+ * admin's rota change did not take.
+ */
+describe('FrejunProvider.updateSeat', () => {
+  function withFetch(responder: (url: string, init: RequestInit) => Response): {
+    calls: Array<{ url: string; init: RequestInit }>;
+  } {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubEnv('FREJUN_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return responder(url, init);
+    });
+    return { calls };
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('patches the user by email with the number and browser flag together', async () => {
+    const { calls } = withFetch(
+      () =>
+        new Response(JSON.stringify({ success: true, data: { user_id: '50aVB9g' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+
+    await new FrejunProvider().updateSeat({
+      email: 'contact@shadhilbuilders.in',
+      number: '+919445321010',
+      browserCalls: false,
+    });
+
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call.init.method).toBe('PATCH');
+    expect(call.url).toContain('/api/v2/integrations/user/');
+    expect(call.url).toContain('email=contact%40shadhilbuilders.in');
+    expect(JSON.parse(String(call.init.body))).toEqual({
+      number: '+919445321010',
+      // Never omitted: a bare number change leaves the browser taking the leg.
+      browser_calls: false,
+    });
+  });
+
+  it('surfaces the vendor message when it refuses', async () => {
+    withFetch(
+      () =>
+        new Response(JSON.stringify({ message: 'This number is on a DNC list' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+
+    await expect(
+      new FrejunProvider().updateSeat({
+        email: 'contact@shadhilbuilders.in',
+        number: '+919445321010',
+        browserCalls: false,
+      }),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_REJECTED',
+      providerMessage: 'This number is on a DNC list',
+    });
   });
 });

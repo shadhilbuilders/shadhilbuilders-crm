@@ -5,7 +5,7 @@
 // status changes on the webhook's schedule, not the lead's.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CallDto, SoftphoneSessionState } from '@shadhil/api-types';
+import type { CallDto, SoftphoneSessionState, TelephonyDutyState } from '@shadhil/api-types';
 
 import { api } from '@/apis/client';
 
@@ -70,6 +70,10 @@ export function callRefusalMessage(code: string | null, fallback: string): strin
       return 'This lead has no phone number to call.';
     case 'NOT_YOUR_LEAD':
       return 'This lead belongs to someone else. Ask a manager to reassign it first.';
+    // T-FREJUN-ROTA: the shared seat carries one call at a time, so a colleague
+    // being on the phone is the ordinary reason this telecaller cannot dial.
+    case 'TELEPHONY_SEAT_BUSY':
+      return 'Someone is already on a call through the shared number. Wait for it to end, then dial.';
     case 'FREJUN_RECONNECT_REQUIRED':
       return 'Reconnect FreJun to restore the softphone.';
     default:
@@ -133,6 +137,42 @@ export function useDisconnectFreJun() {
     mutationFn: () => api<{ ok: true }>('/telephony/frejun/connection', { method: 'DELETE' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['telephony', 'softphone-session'] });
+    },
+  });
+}
+
+/**
+ * Who the org's shared FreJun seat rings right now (T-FREJUN-ROTA, 2026-12-12).
+ *
+ * Read by the admin rota card and by the lead page, so the telecaller pressing
+ * Call is told whose phone will ring instead of being surprised by a colleague
+ * answering. Cheap: two counts and one row, no vendor call.
+ */
+export function useTelephonyDuty() {
+  return useQuery({
+    queryKey: ['telephony', 'duty'] as const,
+    queryFn: ({ signal }) => api<TelephonyDutyState>('/telephony/duty', { signal }),
+    // A rota changes a few times a day at most. Refetching on every focus would
+    // be a request per tab switch for a value that almost never moves.
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * Hand the shared seat to a person (PUT /api/telephony/duty).
+ *
+ * There is a vendor side effect behind this, so the mutation waits for the
+ * server's answer before the screen says "on duty": the server writes the rota
+ * only after FreJun confirms it, and a refusal arrives as a coded ApiError with
+ * the vendor's own sentence, which the caller shows verbatim.
+ */
+export function useSetTelephonyDuty() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) =>
+      api<TelephonyDutyState>('/telephony/duty', { method: 'PUT', json: { userId } }),
+    onSuccess: (state) => {
+      queryClient.setQueryData(['telephony', 'duty'], state);
     },
   });
 }
