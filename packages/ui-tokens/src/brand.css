@@ -162,3 +162,25 @@
   --sidebar-border: oklch(1 0 0 / 0.08);
   --sidebar-ring: oklch(0.922 0 0);
 }
+
+/* ── Softphone dock (2026-12-12) ──────────────────────────────────────
+ * Two tokens, because the dock is the one surface that floats above the
+ * shell rather than sitting in the page. Everything else it draws comes
+ * from the card and brand tokens above; this is not a new visual language.
+ *
+ *   --dock-strip-height  the owned chrome above FreJun's iframe. Fixed so the
+ *                        phone layout and the desktop layout cannot drift.
+ *   --dock-elevation     an upward offset shadow. Offset plus soft blur, not a
+ *                        zero-offset halo: the dock sits ON the page.
+ *
+ * Appended as a later :root so it wins over the blocks above (brand.css
+ * documents last-declaration-wins), and mirrored for .dark.
+ */
+:root {
+  --dock-strip-height: 3.5rem;
+  --dock-elevation: 0 -10px 30px -18px oklch(0.2 0.02 260 / 0.35);
+}
+
+.dark {
+  --dock-elevation: 0 -10px 30px -16px oklch(0 0 0 / 0.65);
+}

@@ -2,23 +2,10 @@ import type { NextConfig } from 'next';
 
 import withSerwistInit from '@serwist/next';
 
-const SECURITY_HEADERS = [
-  { key: 'X-Frame-Options', value: 'DENY' },
-  { key: 'X-Content-Type-Options', value: 'nosniff' },
-  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-  // `camera=(self)` and `microphone=(self)`, NOT `camera=()`: the empty allowlist
-  // denies the feature to every origin INCLUDING this one, and the site recorder
-  // calls getUserMedia from this origin. Chromium does not enforce the empty
-  // allowlist on a top-level document, which is why recording worked in the
-  // device gate while the header said it could not; Safari and Firefox do
-  // enforce it, so an iPhone would have got a permission error from our own
-  // header. `self` is still no cross-origin use.
-  {
-    key: 'Permissions-Policy',
-    value: 'camera=(self), microphone=(self), geolocation=()',
-  },
-  { key: 'X-DNS-Prefetch-Control', value: 'on' },
-];
+// The headers live in src/lib/security-headers.ts so a unit test can pin them.
+// A config file is not testable in place, and the microphone allowlist is the
+// line that decides whether the FreJun softphone dock can capture audio.
+import { SECURITY_HEADERS } from './src/lib/security-headers';
 
 /**
  * remotePatterns entry for the media CDN host, derived from env.

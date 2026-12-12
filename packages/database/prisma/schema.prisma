@@ -350,6 +350,7 @@ model Organization {
   projectStorageUsage     ProjectStorageUsage[]
   siteUpdateDeliveries    SiteUpdateDelivery[]
   tenantKey               TenantKey?
+  frejunCredentials       FreJunCredential[]
 
   @@index([slug])
 }
@@ -490,6 +491,7 @@ model User {
   invitesSent    Invite[] @relation("InviteInvitedBy")
   inviteAccepted Invite?  @relation("InviteAcceptedBy")
   invitesRevoked Invite[] @relation("InviteRevokedBy")
+  frejunCredentials FreJunCredential[]
 
   // Issue #8 slice 2: the Lead a CUSTOMER login belongs to. NULL for every
   // staff role and for a customer whose lead was deleted (SetNull), which is
@@ -1363,6 +1365,45 @@ model Call {
   @@index([leadId, createdAt])
   @@index([organizationId, status])
   @@index([recordingStatus, startedAt])
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// 8b. FreJunCredential (softphone OAuth, 2026-12-12)
+// ────────────────────────────────────────────────────────────────────────────
+
+/// One FreJun OAuth credential per (organisation, user).
+///
+/// WHY THIS IS NOT COLUMNS ON `User`: `User` is the one table in this schema with
+/// no RLS policy (policies.sql grants shadhil_app full DML on it), so a token
+/// stored there is readable by any code path that reads a user row. These tokens
+/// mint telephony on the organisation's FreJun account, so they live in their own
+/// FORCE RLS table whose policy is the caller's own row.
+///
+/// The tokens are AES-256-GCM ciphertext at rest (telephony/token-crypto.ts).
+/// Nothing selects these columns into a DTO; the only consumer is the session
+/// endpoint, which hands the browser a short-lived access token.
+model FreJunCredential {
+  id               String   @id @default(cuid())
+  // T-ORG: denormalized so RLS compares a column, like every other scoped table.
+  organizationId   String
+  userId           String
+  /// The FreJun account email that consented. The widget needs it alongside the
+  /// token, and it is not derivable from our own user row.
+  frejunEmail      String
+  /// `v1:<iv>:<tag>:<ciphertext>`, base64url parts. Never logged.
+  accessTokenEnc   String
+  refreshTokenEnc  String
+  accessExpiresAt  DateTime
+  /// Granted scopes, as FreJun returned them. Used to explain a failed refresh.
+  scope            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
 }
 
 // ────────────────────────────────────────────────────────────────────────────
