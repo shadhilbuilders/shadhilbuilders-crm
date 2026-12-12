@@ -62,9 +62,9 @@ vi.mock('@/hooks/queries/telephony', () => ({
   // The dial button mounts with the page, so the mock has to carry it. Its own
   // behaviour is covered by the hook test, not here.
   useStartCall: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
-  // T-FREJUN-ROTA: the page names who the shared seat rings in the success
-  // toast, so the hook must resolve here too.
-  useTelephonyDuty: vi.fn(() => ({ data: undefined, isLoading: false })),
+  // T-SEAT-LOCK (2026-12-12): the button reads whether the shared line is taken.
+  // Free by default here; the busy branch has its own suite.
+  useTelephonySeat: vi.fn(() => ({ data: undefined, isLoading: false })),
   callRefusalMessage: (_code: string | null, fallback: string) => fallback,
 }));
 
@@ -114,10 +114,12 @@ vi.mock('@/lib/session', () => ({
 
 import LeadDetailPage from './page';
 import { useLead, useLeadActivities } from '@/hooks/queries/crm';
+import { useTelephonySeat } from '@/hooks/queries/telephony';
 import { useSessionUser } from '@/lib/session';
 
 const mockedUseLead = vi.mocked(useLead);
 const mockedUseLeadActivities = vi.mocked(useLeadActivities);
+const mockedUseTelephonySeat = vi.mocked(useTelephonySeat);
 const mockedUseSessionUser = vi.mocked(useSessionUser);
 
 const FULL_LEAD = {
@@ -285,5 +287,77 @@ describe('LeadDetailPage - delete action', () => {
     });
     expect(html).toContain('data-qa="lead-notes"');
     expect(html).toContain('Budget: 2 Cr - 5 Cr. Prefers Chennai.');
+  });
+});
+
+// ── One call at a time (T-SEAT-LOCK, 2026-12-12) ───────────────────────────
+//
+// Value: protects=the telecaller from pressing Call and learning about a
+// colleague's live call only from a 409; fails_when=the button stays enabled
+// while the line is taken, the reason never appears, or a caller's own call is
+// reported as somebody else's.
+describe('LeadDetailPage - the shared line', () => {
+  const seatState = (over: Record<string, unknown>) =>
+    ({
+      data: {
+        busy: true,
+        callId: 'call-9',
+        userId: 'u-2',
+        userName: 'Priya',
+        leadId: 'lead-1',
+        leadName: 'Ravi Kumar',
+        direction: 'OUTBOUND',
+        since: '2026-12-12T20:00:00.000Z',
+        ...over,
+      },
+    }) as unknown;
+
+  const renderWithSeat = (seat: unknown) => {
+    mockedUseLead.mockReturnValue({ data: FULL_LEAD, isLoading: false, error: null } as never);
+    mockedUseLeadActivities.mockReturnValue({
+      data: { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] },
+      isLoading: false,
+      error: null,
+    } as never);
+    mockedUseTelephonySeat.mockReturnValue(seat as never);
+    return renderToStaticMarkup(<LeadDetailPage />);
+  };
+
+  const callButton = (html: string): string => {
+    const match = html.match(/<button[^>]*data-qa="lead-call-button"[^>]*>/);
+    return match?.[0] ?? '';
+  };
+
+  it('disables Call and names who is speaking while a colleague holds the line', () => {
+    const html = renderWithSeat(seatState({}));
+    // `\sdisabled(=|\s|>)` and not the bare word: the button's class list carries
+    // Tailwind `disabled:` variants, which are not the disabled attribute.
+    expect(callButton(html)).toMatch(/\sdisabled(=|\s|>)/);
+    expect(html).toContain('Priya is speaking to Ravi Kumar');
+    expect(html).toContain('data-qa="lead-call-seat-message"');
+  });
+
+  it('leaves Call alone when the line is free', () => {
+    const html = renderWithSeat({
+      data: {
+        busy: false,
+        callId: null,
+        userId: null,
+        userName: null,
+        leadId: null,
+        leadName: null,
+        direction: null,
+        since: null,
+      },
+    } as unknown);
+    expect(callButton(html)).not.toMatch(/\sdisabled(=|\s|>)/);
+    expect(html).not.toContain('data-qa="lead-call-seat-message"');
+  });
+
+  it('says On a call for the caller own live call, without a wait message', () => {
+    // The signed-in test user is u-1; the live call must therefore be theirs.
+    const html = renderWithSeat(seatState({ userId: 'u-1', userName: 'Me' }));
+    expect(html).toContain('On a call');
+    expect(html).not.toContain('is speaking to');
   });
 });

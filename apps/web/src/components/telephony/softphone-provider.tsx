@@ -34,6 +34,8 @@ import {
 } from '@/lib/softphone';
 import { SoftphoneDock } from './softphone-dock';
 import { useFreJunConnect } from './use-frejun-connect';
+import { useQueryClient } from '@tanstack/react-query';
+import { telephonySeatKey } from '@/hooks/queries/telephony';
 
 export type SoftphoneTarget = { number: string; name: string };
 
@@ -71,6 +73,7 @@ export function SoftphoneProvider({
   enabled?: boolean;
 }) {
   const session = useSoftphoneSession(enabled);
+  const queryClient = useQueryClient();
   const [state, setState] = useState<SoftphoneState>(INITIAL_SOFTPHONE_STATE);
   const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -105,6 +108,12 @@ export function SoftphoneProvider({
         // A new call always re-opens a collapsed dock: the strip is the only
         // indication that a customer is calling.
         if (next.since !== prev.since) setCollapsed(false);
+        // T-SEAT-LOCK (2026-12-12): the vendor just told us the call is over, so
+        // the "wait for them" message on the other tabs is already stale. Ask
+        // the seat now instead of leaving them locked out for the next poll.
+        if (next.phase === 'ended' && prev.phase !== 'ended') {
+          void queryClient.invalidateQueries({ queryKey: telephonySeatKey });
+        }
         return next;
       });
     };

@@ -42,7 +42,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
-import { tryParsePhone } from '@shadhil/api-types';
+import { tryParsePhone, SEAT_CALL_MAX_AGE_MS, type CallNotificationType } from '@shadhil/api-types';
 
 import { Public } from '../auth/public.decorator';
 import { prisma as barePrisma, withRlsContext, type PrismaClient } from '@shadhil/database';
@@ -53,6 +53,7 @@ import { InboundChatNotifierService } from '../chat/inbound-chat-notifier.servic
 import { WhatsAppClient } from '../whatsapp/whatsapp.client';
 import { parseVisitReply, type VisitReplyIntent } from '../whatsapp/visit-reply';
 import { NotificationsService } from '../notifications/notifications.service';
+import { LIVE_CALL_STATUSES } from '../telephony/frejun-seat.service';
 import { LeadsService } from '../leads/leads.service';
 import { formatVisitWhen, recordSystemActivity } from '../leads/lead-activity';
 import { resolveVisitStakeholders } from '../visits/visit-recipients';
@@ -1325,8 +1326,75 @@ export class WebhooksController {
     const applied = await this.callEvents.apply(organizationId, parsed);
     if (applied !== null) {
       await this.alertMissedCall(organizationId, applied);
+      await this.alertIncomingCall(organizationId, applied);
     }
     return { ok: true };
+  }
+
+  /**
+   * Tell the lead's assignee a customer is ringing right now (T-SEAT-LOCK,
+   * 2026-12-12).
+   *
+   * WHY ONLY ON THE RING TRANSITION: providers re-send status, and a second
+   * alert for a call already announced is a bell that cries wolf.
+   *
+   * WHY IT IS SUPPRESSED WHEN THE LINE IS TAKEN: one FreJun seat carries one
+   * browser call. If a colleague is mid-call, this ring cannot become a
+   * conversation, so an alert would promise something the account cannot do. The
+   * call still exists, and if it goes unanswered the missed-call alert reaches
+   * the same person a moment later.
+   */
+  private async alertIncomingCall(
+    organizationId: string,
+    applied: AppliedCallEvent,
+  ): Promise<void> {
+    if (this.notifications === undefined) return;
+    if (applied.direction !== 'INBOUND' || !applied.becameRinging) return;
+
+    const recipient = applied.assigneeId === '' ? applied.userId : applied.assigneeId;
+    if (recipient === null || recipient === '') {
+      this.logger.warn(`Incoming call ${applied.callId} has no owner to alert`);
+      return;
+    }
+
+    try {
+      const lineTaken = await withRlsContext(
+        barePrisma,
+        cronContextFor(organizationId),
+        async (tx) => {
+          const other = await tx.call.findFirst({
+            where: {
+              organizationId,
+              id: { not: applied.callId },
+              status: { in: [...LIVE_CALL_STATUSES] },
+              startedAt: { gte: new Date(Date.now() - SEAT_CALL_MAX_AGE_MS) },
+            },
+            select: { id: true },
+          });
+          return other !== null;
+        },
+      );
+      if (lineTaken) {
+        this.logger.log(
+          `Incoming call ${applied.callId} not announced: the shared line is already in use`,
+        );
+        return;
+      }
+
+      await this.notifications.emit(recipient, {
+        type: 'call.incoming' satisfies CallNotificationType,
+        title: 'Incoming call',
+        body: 'A customer is calling your number now. Open the lead and answer in the FreJun dialler.',
+        leadId: applied.leadId,
+        organizationId,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Incoming-call notification for ${applied.callId} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**

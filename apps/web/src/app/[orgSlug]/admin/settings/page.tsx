@@ -362,9 +362,9 @@ function SeatRotaCard() {
       <CardHeader>
         <CardTitle>Who is on the shared FreJun account</CardTitle>
         <CardDescription>
-          One FreJun account takes every call, and calls ring in its web app, not on a mobile. Mark
-          whoever has it signed in today so the team knows who is answering. Telecallers with their
-          own agent id are not affected.
+          Optional. One FreJun account takes every call, and calls ring in its web app, not on a
+          mobile. Marking someone here only tells the team who holds the login today; it never
+          blocks anyone from dialling.
         </CardDescription>
       </CardHeader>
       <CardContent className="mt-4 space-y-4">
@@ -412,7 +412,6 @@ function SeatRotaCard() {
                 {candidates.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.name}
-                    {row.phone === undefined || row.phone === null ? '' : ` - ${row.phone}`}
                   </option>
                 ))}
               </select>

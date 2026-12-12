@@ -38,6 +38,7 @@ import {
   type CallDto,
   type SoftphoneSessionState,
   type TelephonyDutyState,
+  type TelephonySeatState,
 } from '@shadhil/api-types';
 import { BadRequestException } from '@nestjs/common';
 
@@ -60,6 +61,17 @@ export class TelephonyController {
     @Inject(FreJunCredentialsService) private readonly credentials: FreJunCredentialsService,
     @Inject(FrejunSeatService) private readonly seats: FrejunSeatService,
   ) {}
+
+  /**
+   * Which call holds the shared line, for the Call button (T-SEAT-LOCK,
+   * 2026-12-12). Polled by the lead page while it is open; the answer is one
+   * indexed row and carries no phone number.
+   */
+  @Get('seat')
+  @ApiOperation({ summary: 'Which call holds the shared account right now' })
+  seat(@Req() req: AuthedRequest): Promise<TelephonySeatState> {
+    return this.seats.liveSeat(req.user!);
+  }
 
   /**
    * Who is holding the shared FreJun account (T-FREJUN-ROTA, 2026-12-12). Read

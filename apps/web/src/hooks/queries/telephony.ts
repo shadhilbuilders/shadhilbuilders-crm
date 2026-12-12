@@ -5,9 +5,46 @@
 // status changes on the webhook's schedule, not the lead's.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CallDto, SoftphoneSessionState, TelephonyDutyState } from '@shadhil/api-types';
+import type {
+  CallDto,
+  SoftphoneSessionState,
+  TelephonyDutyState,
+  TelephonySeatState,
+} from '@shadhil/api-types';
 
 import { api } from '@/apis/client';
+
+/**
+ * The seat query key, exported so the dock can invalidate it when the vendor
+ * says the call ended. A literal repeated in three files is how a cache key
+ * silently stops matching.
+ */
+const SEAT_KEY = ['telephony', 'seat'] as const;
+
+/** Exported for the dock: the vendor's call-ended event must free the button. */
+export const telephonySeatKey = SEAT_KEY;
+
+/**
+ * Which call holds the shared line right now (T-SEAT-LOCK, 2026-12-12).
+ *
+ * One FreJun account carries one browser call, so a colleague being on the phone
+ * is the ordinary reason this telecaller cannot dial. Polled rather than pushed:
+ * the answer is one indexed row, and a few seconds of lag on a queue screen is
+ * cheaper than a new SSE channel and its tests.
+ *
+ * `enabled` is false until the page asks, so a lead page that is still loading
+ * does not start a poll loop.
+ */
+export function useTelephonySeat(enabled = true) {
+  return useQuery({
+    queryKey: SEAT_KEY,
+    enabled,
+    queryFn: ({ signal }) => api<TelephonySeatState>('/telephony/seat', { signal }),
+    // Short: the whole point is that the button frees up when the call ends.
+    refetchInterval: 3_000,
+    staleTime: 0,
+  });
+}
 
 /**
  * Every call logged against one lead, newest first.
@@ -48,6 +85,14 @@ export function useStartCall() {
       api<CallDto>('/telephony/calls', { method: 'POST', json: { leadId } }),
     onSuccess: (call) => {
       void queryClient.invalidateQueries({ queryKey: ['leads', call.leadId, 'calls'] });
+      // The seat is taken now. Refetch at once so this caller's own button says
+      // "On a call" without waiting for the poll.
+      void queryClient.invalidateQueries({ queryKey: SEAT_KEY });
+    },
+    onSettled: () => {
+      // A refusal can mean someone else won the race for the line, and the poll
+      // three seconds away is three seconds of a button that lies.
+      void queryClient.invalidateQueries({ queryKey: SEAT_KEY });
     },
   });
 }
@@ -70,10 +115,10 @@ export function callRefusalMessage(code: string | null, fallback: string): strin
       return 'This lead has no phone number to call.';
     case 'NOT_YOUR_LEAD':
       return 'This lead belongs to someone else. Ask a manager to reassign it first.';
-    // T-FREJUN-ROTA: the shared seat carries one call at a time, so a colleague
-    // being on the phone is the ordinary reason this telecaller cannot dial.
-    case 'TELEPHONY_SEAT_BUSY':
-      return 'Someone is already on a call through the shared number. Wait for it to end, then dial.';
+    // T-SEAT-LOCK: no local sentence for TELEPHONY_SEAT_BUSY. The server builds
+    // it with `seatBusyMessage` and names the colleague and the lead, so the
+    // sentence after the click is the one the button should have shown. A copy
+    // here would be a second source of truth that drifts.
     case 'FREJUN_RECONNECT_REQUIRED':
       return 'Reconnect FreJun to restore the softphone.';
     default:

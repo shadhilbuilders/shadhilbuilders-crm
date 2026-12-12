@@ -146,3 +146,47 @@ export interface TelephonyDutyState {
   /** How many active users have a personal agent id. Drives the copy. */
   perAgentCount: number;
 }
+
+// ── One call at a time on the shared account (T-SEAT-LOCK, 2026-12-12) ──────
+//
+// One FreJun seat carries one browser call, so the org's Call button has to know
+// when the line is taken. This state is read through the cron policy, because a
+// telecaller's own row policy cannot see a colleague's call (call_select_team).
+//
+// Every projection here is deliberately narrow: names, ids and a direction.
+// Phone numbers never leave the call row for this screen.
+
+/**
+ * How long a call may stay in a live status before the CRM stops treating it as
+ * live. A terminal webhook can be lost; without a bound, one dropped delivery
+ * locks the whole office out of dialling with no way back in the UI.
+ */
+export const SEAT_CALL_MAX_AGE_MS = 10 * 60 * 1000;
+
+/** The call that currently holds the shared account, if any. */
+export interface TelephonySeatState {
+  busy: boolean;
+  callId: string | null;
+  /** Who is on the call. Null when the row carries no user. */
+  userId: string | null;
+  userName: string | null;
+  leadId: string | null;
+  leadName: string | null;
+  direction: 'INBOUND' | 'OUTBOUND' | null;
+  /** ISO when the call started, so the screen can show how long it has run. */
+  since: string | null;
+}
+
+/**
+ * The sentence a colleague sees while someone else holds the line.
+ *
+ * One builder for both sides: the server returns this text in its 409 and the
+ * button shows it before the click, so the two can never drift into different
+ * wording for the same situation.
+ */
+export function seatBusyMessage(seat: TelephonySeatState): string {
+  if (!seat.busy) return '';
+  const who = seat.userName ?? 'Someone';
+  if (seat.leadName === null) return `${who} is on a call. Wait for it to end, then dial.`;
+  return `${who} is speaking to ${seat.leadName}. Wait for their call to end, then dial.`;
+}

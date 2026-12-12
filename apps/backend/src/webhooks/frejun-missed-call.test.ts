@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   emit: vi.fn(),
   apply: vi.fn(),
   parseEvent: vi.fn(),
+  callFindFirst: vi.fn(),
 }));
 
 vi.mock('@shadhil/database', () => ({
@@ -39,6 +40,7 @@ vi.mock('@shadhil/database', () => ({
       fn: (tx: {
         organization: { findFirst: unknown };
         webhookEvent: { findUnique: unknown; create: unknown };
+        call: { findFirst: unknown };
       }) => Promise<unknown>,
     ) =>
       fn({
@@ -47,6 +49,9 @@ vi.mock('@shadhil/database', () => ({
           findUnique: mocks.webhookEventFindUnique,
           create: mocks.webhookEventCreate,
         },
+        // T-SEAT-LOCK: the inbound alert asks whether another call holds the
+        // line before it pages anyone.
+        call: { findFirst: mocks.callFindFirst },
       }),
   ),
 }));
@@ -116,6 +121,8 @@ beforeEach(() => {
     recordingUrl: null,
   });
   mocks.apply.mockResolvedValue(missedInbound);
+  // Default: the shared line is free, so an inbound ring is announced.
+  mocks.callFindFirst.mockResolvedValue(null);
 });
 
 describe('POST /webhooks/frejun', () => {
@@ -216,5 +223,70 @@ describe('POST /webhooks/frejun', () => {
 
     await expect(controller.frejunInbound({ event: 'call.status' })).resolves.toEqual({ ok: true });
     expect(mocks.apply).not.toHaveBeenCalled();
+  });
+});
+
+// ── Incoming call, told to the assignee only (T-SEAT-LOCK, 2026-12-12) ──────
+//
+// Value: protects=a customer ringing now reaches the lead's own staff, once, and
+// only when the line can actually take the call; fails_when=the alert fires on a
+// re-sent status, pages the whole org instead of the assignee, or promises a ring
+// while a colleague already occupies the one FreJun seat.
+describe('POST /webhooks/frejun - incoming call', () => {
+  const ringingInbound = {
+    callId: 'call-2',
+    leadId: LEAD,
+    userId: OWNER,
+    assigneeId: OWNER,
+    status: 'RINGING',
+    direction: 'INBOUND' as const,
+    becameMissed: false,
+    becameRinging: true,
+  };
+
+  it('pages the lead assignee the moment the call rings', async () => {
+    mocks.apply.mockResolvedValue(ringingInbound);
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.emit).toHaveBeenCalledWith(
+      OWNER,
+      expect.objectContaining({
+        type: 'call.incoming',
+        leadId: LEAD,
+        organizationId: ORG,
+      }),
+    );
+  });
+
+  it('says nothing a second time for the same ring', async () => {
+    mocks.apply.mockResolvedValue({ ...ringingInbound, becameRinging: false });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.emit).not.toHaveBeenCalled();
+  });
+
+  it('says nothing while a colleague already holds the line', async () => {
+    // One seat, one call: this ring cannot become a conversation, so announcing
+    // it would promise something the account cannot do. The missed-call alert
+    // still reaches the same person if nobody picks up.
+    mocks.apply.mockResolvedValue(ringingInbound);
+    mocks.callFindFirst.mockResolvedValue({ id: 'call-other' });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.emit).not.toHaveBeenCalled();
+  });
+
+  it('still answers 200 when the incoming alert throws', async () => {
+    mocks.apply.mockResolvedValue(ringingInbound);
+    mocks.emit.mockRejectedValue(new Error('inbox insert failed'));
+    const controller = await build();
+
+    await expect(controller.frejunInbound({ event: 'call.status' })).resolves.toEqual({ ok: true });
   });
 });

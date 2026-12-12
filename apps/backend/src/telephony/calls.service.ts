@@ -23,6 +23,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { CallDto } from '@shadhil/api-types';
+import { seatBusyMessage } from '@shadhil/api-types';
 
 import { bffMediaPath } from '../storage/media-display';
 import type { JwtPayload } from '@shadhil/auth';
@@ -207,20 +208,22 @@ export class CallsService {
         if (busyAgent !== null) {
           throw new ConflictException({ code: 'AGENT_BUSY', message: 'You are already on a call' });
         }
-        // T-FREJUN-ROTA: the shared seat carries ONE simultaneous call. Checking
-        // per agent is not enough on a shared seat - a colleague's live call
-        // would make the provider accept a second leg onto a line already in
-        // use, so the block is scoped to the org whenever the seat is shared.
+        // T-SEAT-LOCK (2026-12-12): the shared seat carries ONE simultaneous
+        // call, and this check used to be both racy and blind. Racy: two clicks
+        // 50ms apart both read before either insert. Blind: a TELECALLER cannot
+        // see a colleague's Call row under call_select_team, so the guard never
+        // fired for the people it protects. liveSeatInTx takes an org-scoped
+        // transaction lock and asks the SECURITY DEFINER helper, which sees the
+        // whole organization's line state without widening the row policy.
         if (resolved.shared) {
-          const busySeat = await tx.call.findFirst({
-            where: { status: { in: [...ACTIVE_STATUSES] } },
-            select: { id: true },
-          });
-          if (busySeat !== null) {
+          const seat = await this.seats.liveSeatInTx(tx, lead.organizationId);
+          if (seat.busy) {
             throw new ConflictException({
               code: 'TELEPHONY_SEAT_BUSY',
-              message:
-                'Someone is already on a call through the shared number. Wait for it to end, then dial.',
+              // One builder for the button and the refusal, so the sentence a
+              // person reads after the click is the same one they should have
+              // read before it.
+              message: seatBusyMessage(seat),
             });
           }
         }

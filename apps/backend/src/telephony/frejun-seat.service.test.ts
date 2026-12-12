@@ -17,6 +17,25 @@ vi.mock('@shadhil/database', () => ({
   rlsContextFrom: () => ({ userId: 'admin1', role: 'ADMIN', organizationId: 'org1' }),
 }));
 
+// The sweep walks every organization; here it walks one, so the assertion is
+// about what it writes, not about the walk.
+vi.mock('../common/cron-orgs', () => ({
+  forEachOrganization: async (
+    _client: unknown,
+    _logger: unknown,
+    _label: string,
+    fn: (ctx: unknown, organizationId: string) => Promise<void>,
+  ) => {
+    await fn({ userId: 'cron-service', role: 'CRON_SERVICE', organizationId: 'org1' }, 'org1');
+    return { organizations: 1, failed: 0 };
+  },
+  cronContextFor: (organizationId: string) => ({
+    userId: 'cron-service',
+    role: 'CRON_SERVICE',
+    organizationId,
+  }),
+}));
+
 import { FrejunSeatService } from './frejun-seat.service';
 
 const ADMIN = {
@@ -193,5 +212,102 @@ describe('state', () => {
       markedAt: null,
       sharedSeatInUse: false,
     });
+  });
+});
+
+// ── The seat lock (T-SEAT-LOCK, 2026-12-12) ────────────────────────────────
+//
+// Value: protects=one call at a time on a shared account, and a colleague's call
+// being visible to a telecaller who cannot read that row directly;
+// fails_when=an empty answer leaves the button enabled, the age bound is dropped
+// so an abandoned call locks the office forever, or the placement guard reads
+// without taking the lock.
+describe('liveSeat', () => {
+  const ROW = {
+    call_id: 'call-9',
+    user_id: 'u2',
+    user_name: 'Priya',
+    lead_id: 'lead-1',
+    lead_name: 'Ravi Kumar',
+    direction: 'OUTBOUND',
+    started_at: new Date('2026-12-12T20:00:00.000Z'),
+  };
+
+  function withSeat(rows: unknown[]) {
+    const queryRaw = vi.fn(async (..._args: unknown[]) => rows);
+    h.tx = { $queryRaw: queryRaw };
+    return { service: new FrejunSeatService({ $client: {} } as never), queryRaw };
+  }
+
+  it('reports the live call with the names the button needs', async () => {
+    const { service } = withSeat([ROW]);
+    await expect(service.liveSeat(TELECALLER)).resolves.toEqual({
+      busy: true,
+      callId: 'call-9',
+      userId: 'u2',
+      userName: 'Priya',
+      leadId: 'lead-1',
+      leadName: 'Ravi Kumar',
+      direction: 'OUTBOUND',
+      since: '2026-12-12T20:00:00.000Z',
+    });
+  });
+
+  it('asks the database helper, not the caller row policy', async () => {
+    // The regression this catches is the whole point of the finding: a plain
+    // findFirst under call_select_team returns null for a colleague's call, so
+    // the assertion is that the read goes through app_seat_live_call.
+    const { service, queryRaw } = withSeat([]);
+    await service.liveSeat(TELECALLER);
+    const sql = String(queryRaw.mock.calls[0]?.[0] ?? '');
+    expect(sql).toContain('app_seat_live_call');
+  });
+
+  it('says free when the helper returns nothing', async () => {
+    const { service } = withSeat([]);
+    await expect(service.liveSeat(TELECALLER)).resolves.toEqual({
+      busy: false,
+      callId: null,
+      userId: null,
+      userName: null,
+      leadId: null,
+      leadName: null,
+      direction: null,
+      since: null,
+    });
+  });
+
+  it('takes the org lock before reading, so two clicks cannot both see free', async () => {
+    const executeRaw = vi.fn(async (..._args: unknown[]) => 1);
+    const queryRaw = vi.fn(async (..._args: unknown[]) => []);
+    h.tx = { $executeRaw: executeRaw, $queryRaw: queryRaw };
+    const service = new FrejunSeatService({ $client: {} } as never);
+
+    await service.liveSeatInTx(h.tx as never, 'org1');
+
+    expect(String(executeRaw.mock.calls[0]?.[0] ?? '')).toContain('pg_advisory_xact_lock');
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      queryRaw.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
+    );
+  });
+});
+
+describe('reapAbandonedCalls', () => {
+  it('closes live rows older than the bound so a lost webhook cannot lock the office', async () => {
+    const updateMany = vi.fn(async (..._args: unknown[]) => ({ count: 1 }));
+    h.tx = { call: { updateMany } };
+    const service = new FrejunSeatService({ $client: {} } as never);
+    // forEachOrganization is mocked at the top of this file to call fn once.
+    await service.reapAbandonedCalls();
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const args = updateMany.mock.calls[0]?.[0] as {
+      where: { status: { in: string[] }; startedAt: { lt: Date } };
+      data: { status: string; failureReason: string };
+    };
+    expect(args.where.status.in).toEqual(['INITIATING', 'RINGING', 'ANSWERED']);
+    expect(args.where.startedAt.lt).toBeInstanceOf(Date);
+    expect(args.data.status).toBe('FAILED');
+    expect(args.data.failureReason).toContain('No call-end event');
   });
 });

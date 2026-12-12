@@ -17,15 +17,29 @@
 // telecaller gets their own FreJun user, an admin fills that field, the person
 // leaves the shared account, and `sharedSeatInUse` goes false on its own.
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import type { JwtPayload } from '@shadhil/auth';
-import type { TelephonyDutyState } from '@shadhil/api-types';
+import type { TelephonyDutyState, TelephonySeatState } from '@shadhil/api-types';
+import { SEAT_CALL_MAX_AGE_MS } from '@shadhil/api-types';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { rlsContextFrom, withRlsContext } from '@shadhil/database';
+import { rlsContextFrom, withRlsContext, type PrismaClient } from '@shadhil/database';
 
+import { forEachOrganization } from '../common/cron-orgs';
 import { PrismaService } from '../prisma/prisma.module';
 
 /** Call states that mean "a call is live right now". Mirrors calls.service. */
 const ACTIVE_STATUSES = ['INITIATING', 'RINGING', 'ANSWERED'] as const;
+
+/**
+ * Statuses that occupy the line (T-SEAT-LOCK, 2026-12-12). Exported so the
+ * placement guard and this service cannot drift apart on what "live" means.
+ */
+export const LIVE_CALL_STATUSES = ACTIVE_STATUSES;
+
+/** The oldest start time still counted as live. Older rows have been abandoned. */
+export function liveCutoff(now: number = Date.now()): Date {
+  return new Date(now - SEAT_CALL_MAX_AGE_MS);
+}
 
 /**
  * Which provider id a call from this actor should use, and whether it came from
@@ -46,6 +60,21 @@ const EMPTY_STATE: TelephonyDutyState = {
   markedAt: null,
   sharedSeatInUse: false,
   perAgentCount: 0,
+};
+
+/**
+ * One row of `app_seat_live_call(p_max_age_ms)`, the SECURITY DEFINER helper that
+ * answers "is the shared line taken" without depending on the caller's own call
+ * policy. Column names come back snake_case from SQL.
+ */
+type LiveSeatRow = {
+  call_id: string;
+  user_id: string | null;
+  user_name: string | null;
+  lead_id: string;
+  lead_name: string | null;
+  direction: string;
+  started_at: Date;
 };
 
 @Injectable()
@@ -111,6 +140,144 @@ export class FrejunSeatService {
         perAgentCount,
       };
     });
+  }
+
+  /**
+   * The call holding the shared account right now, if any (T-SEAT-LOCK).
+   *
+   * ASKS THE DATABASE, NOT THE ROW POLICY. `call_select_team` only lets a
+   * TELECALLER see calls on leads they own, so a plain read from the caller's
+   * context reports "free" while a colleague is mid-call - the exact blindness
+   * that would leave the Call button enabled for the people this feature is for,
+   * and leave the 409 guard blind with it. `app_seat_live_call` answers only this
+   * question, scoped to the caller's own organization, and returns names and ids
+   * with no phone number in sight.
+   */
+  async liveSeat(actor: JwtPayload): Promise<TelephonySeatState> {
+    return withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
+      // The age bound travels as an argument so SEAT_CALL_MAX_AGE_MS stays the
+      // one place that decides how long a silent call may hold the line.
+      const rows = await tx.$queryRaw<LiveSeatRow[]>`
+        SELECT * FROM app_seat_live_call(${SEAT_CALL_MAX_AGE_MS}::int)
+      `;
+      const row = rows[0];
+      if (row === undefined) {
+        return {
+          busy: false,
+          callId: null,
+          userId: null,
+          userName: null,
+          leadId: null,
+          leadName: null,
+          direction: null,
+          since: null,
+        };
+      }
+
+      return {
+        busy: true,
+        callId: row.call_id,
+        userId: row.user_id,
+        userName: row.user_name,
+        leadId: row.lead_id,
+        leadName: row.lead_name,
+        direction: row.direction === 'INBOUND' ? 'INBOUND' : 'OUTBOUND',
+        since: row.started_at.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * The same question for a caller who is about to insert a Call row.
+   *
+   * Takes the transaction so the read sees the caller's own uncommitted rows,
+   * and takes an org-scoped transaction lock first: two clicks 50ms apart would
+   * otherwise both read "free" and both dial. The lock is only about one shared
+   * line, so it disappears with the shared seat itself.
+   */
+  async liveSeatInTx(
+    tx: { $queryRaw: PrismaClient['$queryRaw'] },
+    organizationId: string,
+  ): Promise<TelephonySeatState> {
+    await (tx as unknown as PrismaClient).$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtext(${organizationId}))
+    `;
+    const rows = await tx.$queryRaw<LiveSeatRow[]>`
+      SELECT * FROM app_seat_live_call(${SEAT_CALL_MAX_AGE_MS}::int)
+    `;
+    const row = rows[0];
+    if (row === undefined) {
+      return {
+        busy: false,
+        callId: null,
+        userId: null,
+        userName: null,
+        leadId: null,
+        leadName: null,
+        direction: null,
+        since: null,
+      };
+    }
+    return {
+      busy: true,
+      callId: row.call_id,
+      userId: row.user_id,
+      userName: row.user_name,
+      leadId: row.lead_id,
+      leadName: row.lead_name,
+      direction: row.direction === 'INBOUND' ? 'INBOUND' : 'OUTBOUND',
+      since: row.started_at.toISOString(),
+    };
+  }
+
+  /**
+   * Release locks that no provider event will ever clear (T-SEAT-LOCK).
+   *
+   * The CRM can only learn that a call ended from a webhook. When one is lost -
+   * or placement half-succeeds and the browser session never rings - the row
+   * stays INITIATING/RINGING/ANSWERED forever and the whole office loses the
+   * dialler. Closing them on a timer keeps the data honest with the age bound
+   * the seat read already applies.
+   */
+  @Cron('*/5 * * * *')
+  async reapAbandonedCalls(): Promise<void> {
+    const before = liveCutoff();
+    try {
+      const result = await forEachOrganization(
+        this.prisma.$client,
+        this.logger,
+        'Abandoned-call sweep',
+        async (ctx, organizationId) => {
+          const swept = await withRlsContext(this.prisma.$client, ctx, (tx) =>
+            tx.call.updateMany({
+              where: {
+                organizationId,
+                status: { in: [...ACTIVE_STATUSES] },
+                startedAt: { lt: before },
+              },
+              data: {
+                status: 'FAILED',
+                endedAt: new Date(),
+                failureReason:
+                  'No call-end event arrived from the provider, so the shared line was released.',
+              },
+            }),
+          );
+          if (swept.count > 0) {
+            this.logger.warn(
+              `Released ${swept.count} abandoned call(s) for organization ${organizationId}`,
+            );
+          }
+        },
+      );
+      if (result.failed > 0) {
+        this.logger.error(`Abandoned-call sweep failed for ${result.failed} organization(s)`);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Abandoned-call sweep could not run: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**

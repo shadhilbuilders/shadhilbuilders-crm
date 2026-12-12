@@ -49,6 +49,12 @@ export interface AppliedCallEvent {
    * dedupe upstream keys on status, so this is the second line of defence.
    */
   becameMissed: boolean;
+  /**
+   * True only on the transition INTO ringing (T-SEAT-LOCK, 2026-12-12). A
+   * provider that re-sends the same status must not ring a second alert for a
+   * call the CRM already announced.
+   */
+  becameRinging: boolean;
 }
 
 /**
@@ -186,6 +192,7 @@ export class CallEventsService {
         status: updated.status,
         direction: updated.direction,
         becameMissed: updated.status === 'MISSED' && existing.status !== 'MISSED',
+        becameRinging: updated.status === 'RINGING' && existing.status !== 'RINGING',
       },
     };
   }
@@ -274,6 +281,7 @@ export class CallEventsService {
         status: created.status,
         direction: 'INBOUND',
         becameMissed: created.status === 'MISSED',
+        becameRinging: created.status === 'RINGING',
       };
     } catch (error) {
       // The partial unique indexes allow one active call per lead and per

@@ -65,6 +65,21 @@ export const ORG_LEVEL_NOTIFICATION_TYPES = [
 export type OrgLevelNotificationType = (typeof ORG_LEVEL_NOTIFICATION_TYPES)[number];
 
 /**
+ * Call notifications (T-SEAT-LOCK, 2026-12-12).
+ *
+ * These carry a leadId, so they are NOT org-level: the active-project filter must
+ * still narrow them. What they need is a shared name, because the backend writes
+ * the string and the web decides what to do with it, and a typo on either side
+ * fails silently - the row is written and nothing happens.
+ *
+ * `call.missed`: a customer called and nobody picked up.
+ * `call.incoming`: a customer is ringing right now; the lead's assignee is paged.
+ */
+export const CALL_NOTIFICATION_TYPES = ['call.missed', 'call.incoming'] as const;
+
+export type CallNotificationType = (typeof CALL_NOTIFICATION_TYPES)[number];
+
+/**
  * Notification types that ONLY the triage roles may be served (2026-11-21,
  * widened to MANAGER 2026-12-04).
  *

@@ -42,7 +42,7 @@ import {
   callRefusalMessage,
   useLeadCalls,
   useStartCall,
-  useTelephonyDuty,
+  useTelephonySeat,
 } from '@/hooks/queries/telephony';
 import { useSoftphone } from '@/components/telephony/softphone-provider';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
@@ -53,6 +53,7 @@ import { PageHeader } from '@/components/shared/PageHeader';
 import { projectHref } from '@/lib/nav';
 import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
 import type { LeadDetail } from '@shadhil/api-types';
+import { seatBusyMessage } from '@shadhil/api-types';
 import { LeadTimeline } from '@/components/leads/lead-timeline';
 import { LeadEditDialog } from '@/components/leads/LeadEditDialog';
 import { LuPhone, LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
@@ -74,9 +75,10 @@ export default function LeadDetailPage() {
   // this is) lives in CallsService; a refusal comes back coded and is shown as
   // the server worded it.
   const startCall = useStartCall();
-  // Who holds the shared FreJun account right now, so the success toast names
-  // them instead of promising "your softphone" (T-FREJUN-ROTA, 2026-12-12).
-  const duty = useTelephonyDuty();
+  // T-SEAT-LOCK (2026-12-12): one FreJun account carries one browser call, so a
+  // colleague on the phone is the ordinary reason this telecaller cannot dial.
+  // The button says so before the click instead of after a 409.
+  const seat = useTelephonySeat(leadId !== null);
   // The dock is a display for the call the server places. It gets the lead's
   // name and number first so the strip is populated the moment it appears,
   // rather than a second later when the webhook lands.
@@ -97,15 +99,10 @@ export default function LeadDetailPage() {
         );
       },
       onSuccess: () => {
-        // Calls ring in the FreJun web app of whoever holds the shared account,
-        // so name them: a telecaller staring at a silent screen needs to know
-        // whose browser is supposed to answer.
-        const onDuty = duty.data?.dutyUserName ?? null;
-        toast.success(
-          onDuty === null
-            ? 'Calling now. Answer in the FreJun web app.'
-            : `Calling now. It rings in the FreJun web app of ${onDuty}, who is on the shared account.`,
-        );
+        // Calls ring in whichever browser holds the shared FreJun account. Who
+        // is signed in there is not something the CRM can see, so this says only
+        // what is true: answer in the dialler.
+        toast.success('Calling now. Answer in the FreJun dialler.');
       },
     });
   };
@@ -165,6 +162,18 @@ export default function LeadDetailPage() {
         typeof entry.id === 'string' && typeof entry.name === 'string',
     );
   }, [lead]);
+
+  // Who is holding the shared line, from this tab's point of view (T-SEAT-LOCK).
+  // `null` userId means the row carries no user, so nobody can claim it is theirs.
+  const seatState = seat.data;
+  const myUserId = user?.id ?? null;
+  const lineHeldByMe =
+    seatState?.busy === true && myUserId !== null && seatState.userId === myUserId;
+  const seatMessage =
+    seatState !== undefined && seatState.busy && !lineHeldByMe ? seatBusyMessage(seatState) : null;
+  const hasPhone =
+    lead !== undefined && lead !== null && lead.phone !== null && lead.phone.trim() !== '';
+  const lineIsTaken = seatState?.busy === true;
 
   return (
     <div className="space-y-4">
@@ -283,22 +292,34 @@ export default function LeadDetailPage() {
               calls={callsQuery.data}
               isLoading={callsQuery.isLoading}
               action={
-                <Button
-                  size="sm"
-                  leftIcon={<LuPhone className="size-4" />}
-                  onClick={() => handleCall(lead.id)}
-                  isLoading={startCall.isPending}
-                  loadingText="Calling..."
-                  disabled={lead.phone === null || lead.phone.trim() === ''}
-                  title={
-                    lead.phone === null || lead.phone.trim() === ''
-                      ? 'This lead has no phone number to call'
-                      : 'Your phone rings first, then you are connected'
-                  }
-                  data-qa="lead-call-button"
-                >
-                  Call
-                </Button>
+                <div className="flex flex-col items-end gap-1">
+                  <Button
+                    size="sm"
+                    leftIcon={<LuPhone className="size-4" />}
+                    onClick={() => handleCall(lead.id)}
+                    isLoading={startCall.isPending}
+                    loadingText="Calling..."
+                    disabled={!hasPhone || lineIsTaken}
+                    title={
+                      !hasPhone
+                        ? 'This lead has no phone number to call'
+                        : lineIsTaken
+                          ? (seatMessage ?? 'The shared line is in use')
+                          : 'The customer rings first, then you are connected in the dialler'
+                    }
+                    data-qa="lead-call-button"
+                  >
+                    {lineHeldByMe ? 'On a call' : 'Call'}
+                  </Button>
+                  {seatMessage === null ? null : (
+                    <p
+                      className="text-muted-foreground max-w-[22rem] text-right text-xs"
+                      data-qa="lead-call-seat-message"
+                    >
+                      {seatMessage}
+                    </p>
+                  )}
+                </div>
               }
             />
             <LeadTimeline
