@@ -104,6 +104,10 @@ function parseFilter(query: Record<string, unknown>): LeadFilterDto {
     linkedUserId: typeof query['linkedUserId'] === 'string' ? query['linkedUserId'] : undefined,
     projectId: typeof query['projectId'] === 'string' ? query['projectId'] : undefined,
     search: typeof query['search'] === 'string' ? query['search'] : undefined,
+    // T-DASH-NEWTODAY (2026-12-12): a caller-supplied createdAt window, so the
+    // dashboard can ask for "since MY midnight" instead of the server's UTC one.
+    createdFrom: typeof query['createdFrom'] === 'string' ? query['createdFrom'] : undefined,
+    createdTo: typeof query['createdTo'] === 'string' ? query['createdTo'] : undefined,
     limit: typeof query['limit'] === 'string' ? Number.parseInt(query['limit'], 10) : undefined,
     offset: typeof query['offset'] === 'string' ? Number.parseInt(query['offset'], 10) : undefined,
     sortBy: typeof query['sortBy'] === 'string' ? query['sortBy'] : undefined,

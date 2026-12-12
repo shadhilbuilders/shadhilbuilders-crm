@@ -197,6 +197,18 @@ export const LeadFilterDtoSchema = z.object({
   // so filter strictly - a non-cuid2 value is a 400, not a silent pass.
   projectId: z.cuid2().optional(),
   search: z.string().trim().min(1).max(120).optional(),
+  /**
+   * A createdAt window (T-DASH-NEWTODAY, 2026-12-12). The dashboard's "New
+   * today" card counts against the BROWSER's day, while every server-side
+   * `date_trunc('day', now())` counts against the database's (UTC). In IST that
+   * is a five and a half hour disagreement every morning, so the caller passes
+   * the day it means and the list and the count are computed from one window.
+   *
+   * `createdFrom` is inclusive, `createdTo` exclusive - half-open, so two
+   * adjacent days cannot both count a row created on the boundary.
+   */
+  createdFrom: z.string().datetime({ offset: true }).optional(),
+  createdTo: z.string().datetime({ offset: true }).optional(),
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0),
   // Server-side sort (T-SRVPG): the DataTable sorts client-side over the

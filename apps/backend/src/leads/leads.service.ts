@@ -384,6 +384,16 @@ export class LeadsService {
     // navigates via /[projectId]/... and every list page passes the id).
     if (dto.projectId !== undefined) where['projectId'] = dto.projectId;
 
+    // T-DASH-NEWTODAY (2026-12-12): a half-open createdAt window, mirrored in
+    // `listConditions` below. Both builders feed counts (the SQL one feeds
+    // `total` / `overdueCount` / `newTodayCount`), so they must agree.
+    if (dto.createdFrom !== undefined || dto.createdTo !== undefined) {
+      where['createdAt'] = {
+        ...(dto.createdFrom !== undefined ? { gte: new Date(dto.createdFrom) } : {}),
+        ...(dto.createdTo !== undefined ? { lt: new Date(dto.createdTo) } : {}),
+      };
+    }
+
     // T-SOFT-DELETE (2026-10-01): a lead sitting on a soft-deleted project is
     // work on a project the org has removed, so it leaves the list too (product
     // decision: excluded from lists, counts and KPIs). To-one relation filter,
@@ -472,6 +482,16 @@ export class LeadsService {
     }
     if (dto.projectId !== undefined) {
       conditions.push(Prisma.sql`"projectId" = ${dto.projectId}`);
+    }
+    // T-DASH-NEWTODAY (2026-12-12): the caller's own day, half-open
+    // [createdFrom, createdTo). Sits in `conditions`, so it narrows the ROWS
+    // and the three counts identically - that is the whole point: the
+    // dashboard's "New today" card and the list under it are one query.
+    if (dto.createdFrom !== undefined) {
+      conditions.push(Prisma.sql`"createdAt" >= ${new Date(dto.createdFrom)}`);
+    }
+    if (dto.createdTo !== undefined) {
+      conditions.push(Prisma.sql`"createdAt" < ${new Date(dto.createdTo)}`);
     }
 
     // T-SOFT-DELETE (2026-10-01): exclude leads on a soft-deleted project.
@@ -770,6 +790,15 @@ export class LeadsService {
           ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
           : Prisma.empty;
 
+      // T-DASH-NEWTODAY (2026-12-12): when the caller supplies its own day, the
+      // nested "new today" clause must NOT narrow it back to the database's day
+      // (UTC) - that is exactly the drift the window exists to remove, and in
+      // IST it is 5h30m wide every morning.
+      const newTodayFrom =
+        dto.createdFrom !== undefined
+          ? Prisma.sql`${new Date(dto.createdFrom)}`
+          : Prisma.sql`date_trunc('day', now())`;
+
       const [rows, total, overdueCount, newTodayCount] = await Promise.all([
         tx.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
             SELECT "id", "name", "phone", "notes", "email", "budget", "state", "source", "ownerId",
@@ -802,7 +831,7 @@ export class LeadsService {
         tx.$queryRaw<Array<{ c: bigint }>>(Prisma.sql`
             SELECT COUNT(*) AS c FROM "Lead"
             ${conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')} AND` : Prisma.sql`WHERE`}
-              "state"='NEW' AND "createdAt" >= date_trunc('day', now())
+              "state"='NEW' AND "createdAt" >= ${newTodayFrom}
           `),
       ]);
 

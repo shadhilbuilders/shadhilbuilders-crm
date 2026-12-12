@@ -97,6 +97,15 @@ export type LeadFilterInput = {
   // ORDER BY.
   sortBy?: 'updatedAt' | 'createdAt' | 'name';
   sortDir?: 'asc' | 'desc';
+  /**
+   * Half-open createdAt window, ISO with an offset (T-DASH-NEWTODAY,
+   * 2026-12-12). The dashboard's "New today" list sends the BROWSER's day:
+   * the server's `date_trunc('day', now())` is UTC, which in IST starts the day
+   * 5h30m later, so a lead created at 02:00 would be counted as yesterday and
+   * the card would read 0 while the list showed the row.
+   */
+  createdFrom?: string;
+  createdTo?: string;
 };
 
 export function useLeads(filter: LeadFilterInput = {}) {
@@ -111,6 +120,8 @@ export function useLeads(filter: LeadFilterInput = {}) {
           teamId: filter.teamId,
           projectId: filter.projectId,
           search: filter.search,
+          createdFrom: filter.createdFrom,
+          createdTo: filter.createdTo,
           limit: filter.limit,
           offset: filter.offset,
           sortBy: filter.sortBy,
@@ -169,6 +180,8 @@ export function useLeadsEnvelope(filter: LeadFilterInput = {}): LeadsEnvelope | 
           teamId: filter.teamId,
           projectId: filter.projectId,
           search: filter.search,
+          createdFrom: filter.createdFrom,
+          createdTo: filter.createdTo,
           limit: filter.limit,
           offset: filter.offset,
           sortBy: filter.sortBy,

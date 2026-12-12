@@ -92,25 +92,58 @@ const VISITS = { current: [] as unknown[] };
 const LEADS_STATE = { isLoading: false, error: null as unknown };
 const VISITS_STATE = { isLoading: false };
 
+/**
+ * The "New today" rows, served by the page's OWN query (state NEW + the
+ * browser's day, `createdFrom` set). `null` means "use the lane fixture", which
+ * is what it is for every test that is not about that query.
+ */
+const NEW_TODAY = { current: null as unknown[] | null };
+
+/** Rows created since local midnight - the fixture-side twin of isNewToday(). */
+function mockTodayRows(rows: unknown[]): unknown[] {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return rows.filter((raw) => {
+    const row = raw as { status?: string; createdAt?: string };
+    return (
+      row.status === 'NEW' &&
+      typeof row.createdAt === 'string' &&
+      Date.parse(row.createdAt) >= start.getTime()
+    );
+  });
+}
+
 // The two lead counts on the strip come from the LEADS envelope (the same
 // response as the rows), not from /dashboard/stats, so the card and the list it
 // opens can never be computed from different predicates. Controllable here.
 const ENVELOPE = { current: { overdueCount: 2, newTodayCount: 4 } };
 
 vi.mock('@/hooks/queries/crm', () => ({
-  useLeads: vi.fn(() => ({
-    data: LEADS.current,
-    isLoading: LEADS_STATE.isLoading,
-    error: LEADS_STATE.error,
-  })),
+  // T-DASH-NEWTODAY: the page makes TWO leads calls - the lane page and the
+  // "new today" window - so this answers per filter. Anything with
+  // `createdFrom` is the day-window query.
+  useLeads: vi.fn((filter?: { createdFrom?: string }) => {
+    const isDayWindow = filter?.createdFrom !== undefined;
+    const rows = isDayWindow ? (NEW_TODAY.current ?? LEADS.current) : LEADS.current;
+    return {
+      data: rows,
+      isLoading: LEADS_STATE.isLoading,
+      error: LEADS_STATE.error,
+    };
+  }),
   // The page reads the SERVER total from the envelope (same react-query key as
   // useLeads, so in production this is one shared request) to avoid reporting the
   // loaded page as a queue size.
-  useLeadsEnvelope: vi.fn(() => ({
-    total: LEADS.current.length,
-    overdueCount: ENVELOPE.current.overdueCount,
-    newTodayCount: ENVELOPE.current.newTodayCount,
-  })),
+  useLeadsEnvelope: vi.fn((filter?: { createdFrom?: string }) => {
+    const isDayWindow = filter?.createdFrom !== undefined;
+    const rows = isDayWindow ? (NEW_TODAY.current ?? LEADS.current) : LEADS.current;
+    return {
+      total: rows.length,
+      overdueCount: ENVELOPE.current.overdueCount,
+      // The card counts the day window's OWN rows when that query is the source.
+      newTodayCount: isDayWindow ? mockTodayRows(rows).length : ENVELOPE.current.newTodayCount,
+    };
+  }),
   useVisits: vi.fn(() => ({
     data: VISITS.current,
     isLoading: VISITS_STATE.isLoading,
@@ -206,6 +239,9 @@ async function clickByQa(qa: string): Promise<void> {
 beforeEach(() => {
   ROLE.current = 'TELECALLER';
   LEADS.current = [];
+  // Reset the day-window fixture too: a test that seeds it must not leak its
+  // rows into the next one.
+  NEW_TODAY.current = null;
   VISITS.current = [];
   BOOKINGS.current = {};
   LEADS_STATE.isLoading = false;
@@ -363,6 +399,38 @@ describe('Work dashboard - one page, every action in place', () => {
     expect(out).not.toContain('Yesterday Lead');
     // The section renames itself, so the list says what it is showing.
     expect(out).toContain('New today');
+  });
+
+  it('shows the new-today lead even when the queue page does not contain it', async () => {
+    // OWNER REPORT 2026-12-12: "New today selected, but no item was shown".
+    // The card read 1 while the list was empty, because the lane page (limit
+    // 100, oldest first) held 100 older leads and today's lead was past the end
+    // of it. The list must come from its own query, not from that page.
+    LEADS.current = [
+      lead({ id: 'l-old', name: 'Old Lead', createdAt: '2026-01-05T04:00:00.000Z' }),
+    ];
+    NEW_TODAY.current = [
+      lead({
+        id: 'l-fresh',
+        name: 'Fresh Lead',
+        status: 'NEW',
+        createdAt: new Date().toISOString(),
+      }),
+    ];
+    await mount();
+
+    const card = Array.from(container?.querySelectorAll('[data-qa^="kpi-"]') ?? []).find((c) =>
+      c.textContent?.includes('New today'),
+    );
+    expect(card).toBeDefined();
+    await act(async () => {
+      (card as HTMLElement).click();
+    });
+
+    const out = html();
+    expect(out).toContain('Fresh Lead');
+    expect(out).not.toContain('Old Lead');
+    expect(out).not.toContain('No leads have come in since midnight.');
   });
 
   it('expands a row in place rather than navigating', async () => {

@@ -250,6 +250,37 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   const statsQuery = useDashboardStats(projectId ?? undefined, today);
   const stats = statsQuery.data;
 
+  /**
+   * T-DASH-NEWTODAY (2026-12-12). Owner report: "New today selected, but no
+   * item was shown" - the card read 1 and the list below it was empty.
+   *
+   * The queue is ONE PAGE of the lane (limit 100, oldest first). With 309 open
+   * leads the page holds the OLDEST hundred, so the lead created today sits past
+   * the end of it and the client-side isNewToday() filter had nothing to match.
+   * The count was right and the rows it named were never fetched. No amount of
+   * client filtering fixes that - the list has to be its own query.
+   *
+   * So the card and its list are now ONE request: state NEW, created inside the
+   * BROWSER's day (the server's day is UTC, 5h30m later than IST midnight),
+   * newest first. The card reads that response's own count, so it cannot sit
+   * above a list it disagrees with.
+   */
+  const newTodayFilter = useMemo(
+    () => ({
+      state: ['NEW'],
+      createdFrom: today.from,
+      createdTo: today.to,
+      projectId: projectId ?? undefined,
+      limit: 100,
+      sortBy: 'createdAt' as const,
+      sortDir: 'desc' as const,
+    }),
+    [today.from, today.to, projectId],
+  );
+  const newTodayQuery = useLeads(newTodayFilter);
+  // Same react-query key as `newTodayQuery`, so this is not a second request.
+  const newTodayEnvelope = useLeadsEnvelope(newTodayFilter);
+
   const visitsQuery = useVisits<VisitQueueRow>({
     from: today.from,
     to: today.to,
@@ -339,7 +370,10 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   // `newTodayCount` computed against the same WHERE as the rows it returns, so
   // each card and its list are now two fields of one response and cannot drift.
   const overdueCount = leadsEnvelope?.overdueCount ?? 0;
-  const newToday = leadsEnvelope?.newTodayCount ?? 0;
+  // T-DASH-NEWTODAY: the "New today" number and the list under it come from the
+  // SAME response now (see `newTodayFilter`), so the card cannot count rows the
+  // queue page never loaded.
+  const newToday = newTodayEnvelope?.newTodayCount ?? 0;
   // Visits: the server splits today's visits the way this page reads them, so
   // the card counts work still ahead and the completed ones are named in the
   // subtitle instead of inflating the number above a SCHEDULED-only list.
@@ -355,15 +389,32 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   // the card above it counts only the overdue ones, and a list of 40 under a
   // count of 3 is the same lie in a different costume. Same predicate as the
   // server's count (`isOverdue`, NEW + 30 minutes).
+  //
+  // "New today" is NOT here: it renders `newTodayQuery`, its own request. It
+  // used to be `ordered.filter(isNewToday)` over the lane page, which is empty
+  // whenever the lane holds more leads than one page and today's lead sits past
+  // the end of the fetched slice (owner report, 2026-12-12).
   const queueShown =
     filter === 'overdue'
       ? ordered.filter((row) => isOverdue(row as { status?: string; createdAt?: string }))
-      : filter === 'new'
-        ? // The card's own definition, imported from @shadhil/api-types: NEW and
-          // created since local midnight. Anything else here would put a list
-          // under a count that disagrees with it (owner, 2026-12-08).
-          ordered.filter((row) => isNewToday(row as { status?: string; createdAt?: string }))
-        : ordered;
+      : ordered;
+
+  // What the list under the KPI strip is rendering RIGHT NOW. One place, so the
+  // loading state, the error state and the rows can never come from different
+  // sources (a card reading the day-window query above a list reading the lane
+  // page is precisely the bug this replaced).
+  const newTodayRows = useMemo(() => {
+    const rows = Array.isArray(newTodayQuery.data) ? (newTodayQuery.data as LeadListRow[]) : [];
+    // The server already filtered to NEW + the browser's day; the shared
+    // predicate runs again so a clock-skewed row cannot slip into a list the
+    // card did not count.
+    return orderQueue(rows).filter((row) =>
+      isNewToday(row as { status?: string; createdAt?: string }),
+    );
+  }, [newTodayQuery.data]);
+  const listRows = filter === 'new' ? newTodayRows : queueShown;
+  const listLoading = filter === 'new' ? newTodayQuery.isLoading : leadsQuery.isLoading;
+  const listError = filter === 'new' ? newTodayQuery.error : leadsQuery.error;
 
   return (
     // T-DASH-MOBILE: 16px between sections on phones, 24px from 30rem up. The
@@ -504,19 +555,19 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
         <SectionCard
           title={filter === 'new' ? 'New today' : isTelecaller ? 'Call these now' : 'Queue'}
         >
-          {leadsQuery.isLoading ? (
+          {listLoading ? (
             <Skeleton variant="table" />
-          ) : leadsQuery.error !== null && leadsQuery.error !== undefined ? (
+          ) : listError !== null && listError !== undefined ? (
             <div
               role="alert"
               className="border-destructive/50 bg-destructive/5 text-destructive rounded-lg border p-4 text-sm"
             >
               <p className="font-semibold">Could not load your queue</p>
               <p className="mt-1 opacity-90">
-                {leadsQuery.error instanceof Error ? leadsQuery.error.message : 'Please try again.'}
+                {listError instanceof Error ? listError.message : 'Please try again.'}
               </p>
             </div>
-          ) : queueShown.length === 0 ? (
+          ) : listRows.length === 0 ? (
             <p className="text-muted-foreground py-6 text-center text-sm">
               {filter === 'new'
                 ? 'No leads have come in since midnight.'
@@ -524,7 +575,7 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
             </p>
           ) : (
             <ul role="list" className="space-y-2" data-qa="work-queue">
-              {queueShown.map((lead, index) => {
+              {listRows.map((lead, index) => {
                 const expanded = expandedId === lead.id;
                 return (
                   <QueueItem
