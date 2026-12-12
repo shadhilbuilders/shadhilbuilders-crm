@@ -65,6 +65,13 @@ vi.mock('@/hooks/queries/telephony', () => ({
   callRefusalMessage: (_code: string | null, fallback: string) => fallback,
 }));
 
+// Softphone (2026-12-12): the dial button now also tells the dock which lead is
+// ringing. The dock has its own suite; here it only needs a callable stub, and
+// mocking it keeps this test from needing the provider in the tree.
+vi.mock('@/components/telephony/softphone-provider', () => ({
+  useSoftphone: () => ({ showOutgoing: vi.fn(), connected: true }),
+}));
+
 vi.mock('@/components/shared/LeadActionPanel', () => ({
   LeadActionPanel: () => null,
   EditLeadForm: () => null,

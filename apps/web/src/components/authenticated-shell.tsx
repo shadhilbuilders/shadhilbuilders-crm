@@ -16,6 +16,7 @@ import { SidebarInset, SidebarProvider } from '@paalstack/react-ui';
 import { AppShell } from '@/components/app-shell';
 import { AppHeader } from '@/components/app-header';
 import { PushEnablePrompt } from '@/components/push-enable-prompt';
+import { SoftphoneProvider } from '@/components/telephony/softphone-provider';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { PageLoading } from '@/components/shared/PageLoading';
 import { usePathname, useRouter } from 'next/navigation';
@@ -60,27 +61,32 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
   if (bounceTo !== null) return <PageLoading content="Opening your portal..." />;
 
   return (
-    <SidebarProvider defaultOpen={isDesktop}>
-      <AppShell />
-      <SidebarInset className="md:peer-data-[variant=inset]:mt-0">
-        {fullBleed ? null : (
-          <Suspense fallback={<Skeleton variant="text" count={1} className="h-14 w-full" />}>
-            <AppHeader />
-          </Suspense>
-        )}
-        <main
-          className={
-            fullBleed
-              ? 'w-full flex-1'
-              : 'w-full flex-1 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
-          }
-        >
-          {children}
-        </main>
-      </SidebarInset>
-      {/* T-PUSH consent: ask the user to enable web push via an AlertDialog
+    // The softphone lives above the shell so a call survives navigation: the
+    // dock is fixed-position, and the iframe must not unmount when a route
+    // changes or the agent leg drops mid-conversation.
+    <SoftphoneProvider enabled={user !== null}>
+      <SidebarProvider defaultOpen={isDesktop}>
+        <AppShell />
+        <SidebarInset className="md:peer-data-[variant=inset]:mt-0">
+          {fullBleed ? null : (
+            <Suspense fallback={<Skeleton variant="text" count={1} className="h-14 w-full" />}>
+              <AppHeader />
+            </Suspense>
+          )}
+          <main
+            className={
+              fullBleed
+                ? 'w-full flex-1'
+                : 'w-full flex-1 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
+            }
+          >
+            {children}
+          </main>
+        </SidebarInset>
+        {/* T-PUSH consent: ask the user to enable web push via an AlertDialog
           (only when it's supported + not yet enabled + not dismissed). */}
-      <PushEnablePrompt />
-    </SidebarProvider>
+        <PushEnablePrompt />
+      </SidebarProvider>
+    </SoftphoneProvider>
   );
 }

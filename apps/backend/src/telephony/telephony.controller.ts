@@ -14,6 +14,9 @@
 // /api/media/:key like every other private object, once the archive job has
 // written the bytes and MediaAccessService knows a Call may own that key.
 
+import { Header } from '@nestjs/common';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
+import { Public } from '../auth/public.decorator';
 import {
   Body,
   ConflictException,
@@ -35,9 +38,12 @@ import {
 } from '@shadhil/api-types';
 import { BadRequestException } from '@nestjs/common';
 
+import { randomBytes } from 'node:crypto';
+
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
 import { CallsService } from './calls.service';
 import { FreJunCredentialsService, NeedsReconnectError } from './frejun-credentials.service';
+import { FreJunOAuthError, buildAuthorizeUrl } from './frejun-oauth.client';
 
 export type FreJunConnection = { frejunEmail: string; expiresAt: string };
 
@@ -70,6 +76,33 @@ export class TelephonyController {
     return this.calls.listForLead(req.user!, leadId);
   }
 
+  /**
+   * Where FreJun's consent window lands. Public, because the window carries no
+   * session of ours.
+   *
+   * It deliberately does NOT read `?code=` or `?email=`: the exchange happens
+   * server to server from the `oauth-code` message the vendor posts to the
+   * opener, and echoing a query string into a page we return would be an
+   * injection for no benefit.
+   */
+  @Get('oauth/callback')
+  @Public()
+  @ApiExcludeEndpoint()
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  oauthCallback(): string {
+    return [
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+      '<title>FreJun connected</title>',
+      '<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;',
+      'min-height:100vh;margin:0;background:#f8f9fb;color:#0f172a}',
+      'p{font-size:15px}</style></head><body><div style="text-align:center">',
+      '<p><strong>FreJun is connected.</strong></p>',
+      '<p>Close this window and go back to the CRM.</p>',
+      '</div><script>setTimeout(function(){window.close()},1200)</script>',
+      '</body></html>',
+    ].join('');
+  }
+
   /** The browser's authorization for the dialer iframe. Never the refresh token. */
   @Get('softphone-session')
   @ApiOperation({ summary: 'A short-lived FreJun access token for the softphone' })
@@ -80,6 +113,25 @@ export class TelephonyController {
       throw new ServiceUnavailableException('Telephony is not configured on this server');
     }
     return this.guardReconnect(() => this.credentials.session(req.user!));
+  }
+
+  /**
+   * Where to send the browser for consent. The state is generated here and
+   * echoed by FreJun in the `oauth-code` message, so the page can check that the
+   * code it just received is the one it asked for.
+   */
+  @Get('frejun/authorize-url')
+  @ApiOperation({ summary: 'URL for the FreJun consent window' })
+  authorizeUrl(): { url: string; state: string } {
+    const state = randomBytes(16).toString('hex');
+    try {
+      return { url: buildAuthorizeUrl(state), state };
+    } catch (error) {
+      if (error instanceof FreJunOAuthError) {
+        throw new ServiceUnavailableException(error.message);
+      }
+      throw error;
+    }
   }
 
   @Post('frejun/connect')

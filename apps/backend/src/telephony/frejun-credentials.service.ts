@@ -35,6 +35,8 @@ export type SoftphoneSession = {
   frejunEmail: string;
   /** ISO. The browser does not need it today; the dock may show a countdown. */
   expiresAt: string;
+  /** The org's single virtual number, which the widget dials out from. */
+  virtualNumber: string;
 };
 
 export class NeedsReconnectError extends Error {
@@ -115,12 +117,15 @@ export class FreJunCredentialsService {
     );
     if (row === null) throw new NeedsReconnectError('FreJun is not connected for this account');
 
+    const virtualNumber = await this.virtualNumber(actor);
+
     const now = Date.now();
     if (row.accessExpiresAt.getTime() - REFRESH_SKEW_MS > now) {
       return {
         accessToken: this.decrypt(row.accessTokenEnc),
         frejunEmail: row.frejunEmail,
         expiresAt: row.accessExpiresAt.toISOString(),
+        virtualNumber,
       };
     }
 
@@ -150,7 +155,26 @@ export class FreJunCredentialsService {
       accessToken: tokens.accessToken,
       frejunEmail: row.frejunEmail,
       expiresAt: expiresAt.toISOString(),
+      virtualNumber,
     };
+  }
+
+  /**
+   * The DID the call must appear to come from. Read here rather than accepted
+   * from the browser: "one number from the CRM" is the client's rule, and a
+   * client-supplied number would let a telecaller dial from someone else's.
+   */
+  private async virtualNumber(actor: JwtPayload): Promise<string> {
+    const org = await withRlsContext(this.prisma.$client, rlsContextFrom(actor), (tx) =>
+      tx.organization.findUnique({
+        where: { id: actor.organizationId },
+        select: { telephonyDid: true },
+      }),
+    );
+    if (org?.telephonyDid == null || org.telephonyDid === '') {
+      throw new NeedsReconnectError('This office has no telephony number configured');
+    }
+    return org.telephonyDid;
   }
 
   /** Forget the grant. The row goes, rather than being blanked: a zeroed token

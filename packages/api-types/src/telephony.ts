@@ -80,4 +80,6 @@ export interface SoftphoneSessionDto {
   accessToken: string;
   frejunEmail: string;
   expiresAt: string;
+  /** The org's single virtual number. The widget dials out FROM this. */
+  virtualNumber: string;
 }

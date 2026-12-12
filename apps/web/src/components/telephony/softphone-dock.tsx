@@ -17,6 +17,7 @@
 //   - Presentational on purpose. It renders the phase it is given and calls back;
 //     the provider above owns the FreJun postMessage state machine and the timer.
 import { useEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 
 import { cn } from '@paalstack/react-ui/lib';
 
@@ -89,9 +90,12 @@ export function SoftphoneDock({
   elapsedSec = 0,
   iframeSrc,
   iframeTitle = 'FreJun softphone',
+  iframeRef,
   errorMessage,
   onCancel,
   onCollapse,
+  onConnect,
+  connectBusy = false,
 }: {
   phase: SoftphonePhase;
   party?: SoftphoneParty | null;
@@ -99,11 +103,16 @@ export function SoftphoneDock({
   /** The vendor dialer origin. Rendered even when idle so inbound can arrive. */
   iframeSrc?: string;
   iframeTitle?: string;
+  /** The provider needs the element to post into; the dock still owns it. */
+  iframeRef?: RefObject<HTMLIFrameElement | null>;
   errorMessage?: string;
   /** Hangs up the outbound leg while it is still ringing. */
   onCancel?: () => void;
   /** Hides the dock without touching the call. */
   onCollapse?: () => void;
+  /** Offers the fix inside the failure, instead of sending someone hunting. */
+  onConnect?: () => void;
+  connectBusy?: boolean;
 }) {
   const visible = phase !== 'idle';
   const regionRef = useRef<HTMLElement | null>(null);
@@ -183,6 +192,21 @@ export function SoftphoneDock({
             {formatElapsed(elapsedSec)}
           </span>
 
+          {phase === 'error' && onConnect !== undefined && (
+            <button
+              type="button"
+              data-qa="softphone-connect"
+              onClick={onConnect}
+              disabled={connectBusy}
+              className={cn(
+                'bg-primary text-primary-foreground inline-flex h-11 min-w-11 items-center justify-center rounded-md px-3 text-sm font-medium',
+                'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60',
+              )}
+            >
+              {connectBusy ? 'Opening...' : 'Connect FreJun'}
+            </button>
+          )}
+
           {phase === 'ringing' && onCancel !== undefined && (
             <button
               type="button"
@@ -220,6 +244,7 @@ export function SoftphoneDock({
 
         {iframeSrc !== undefined && (
           <iframe
+            ref={iframeRef}
             src={iframeSrc}
             title={iframeTitle}
             // The parent Permissions-Policy must also name this origin

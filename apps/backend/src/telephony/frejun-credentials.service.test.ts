@@ -39,14 +39,18 @@ function harness(row: Record<string, unknown> | null = null) {
   const update = vi.fn(async () => undefined);
   const deleteMany = vi.fn(async () => ({ count: 1 }));
   const findUnique = vi.fn(async () => row);
-  h.tx = { freJunCredential: { upsert, update, deleteMany, findUnique } };
+  const orgFindUnique = vi.fn(async () => ({ telephonyDid: '+918****5049' }));
+  h.tx = {
+    freJunCredential: { upsert, update, deleteMany, findUnique },
+    organization: { findUnique: orgFindUnique },
+  };
 
   const oauth = {
     exchangeCode: vi.fn(async () => TOKENS),
     refresh: vi.fn(async () => TOKENS),
   };
   const service = new FreJunCredentialsService({ $client: {} } as never, oauth);
-  return { service, oauth, upsert, update, deleteMany, findUnique };
+  return { service, oauth, upsert, update, deleteMany, findUnique, orgFindUnique };
 }
 
 /**
@@ -107,7 +111,21 @@ describe('FreJunCredentialsService', () => {
 
     const session = await service.session(ACTOR);
     expect(session.accessToken).toBe('live-token');
+    // The DID is read from the organisation, never from the browser.
+    expect(session.virtualNumber).toBe('+918****5049');
     expect(oauth.refresh).not.toHaveBeenCalled();
+  });
+
+  it('refuses a session when the office has no number to dial from', async () => {
+    const { service, orgFindUnique } = harness({
+      frejunEmail: 'contact@shadhilbuilders.in',
+      accessTokenEnc: encrypt('live-token'),
+      refreshTokenEnc: encrypt('refresh-token'),
+      accessExpiresAt: new Date(Date.now() + 30 * 60_000),
+    });
+    orgFindUnique.mockResolvedValueOnce({ telephonyDid: null } as never);
+
+    await expect(service.session(ACTOR)).rejects.toBeInstanceOf(NeedsReconnectError);
   });
 
   it('refreshes a token that is about to expire, and re-encrypts both', async () => {

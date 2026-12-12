@@ -39,6 +39,7 @@ import { ModulePending } from '@/components/shared/ModulePending';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useDeleteLead, useLead, useLeadActivities } from '@/hooks/queries/crm';
 import { callRefusalMessage, useLeadCalls, useStartCall } from '@/hooks/queries/telephony';
+import { useSoftphone } from '@/components/telephony/softphone-provider';
 import { canDeleteLeads, useSessionUser } from '@/lib/session';
 import { useFitViewportHeight } from '@/hooks/use-fit-viewport-height';
 import { labelFor } from '@/lib/labels';
@@ -68,7 +69,15 @@ export default function LeadDetailPage() {
   // this is) lives in CallsService; a refusal comes back coded and is shown as
   // the server worded it.
   const startCall = useStartCall();
+  // The dock is a display for the call the server places. It gets the lead's
+  // name and number first so the strip is populated the moment it appears,
+  // rather than a second later when the webhook lands.
+  const softphone = useSoftphone();
   const handleCall = (targetLeadId: string) => {
+    softphone.showOutgoing({
+      name: leadQuery.data?.name ?? 'Unknown lead',
+      number: leadQuery.data?.phone ?? '',
+    });
     startCall.mutate(targetLeadId, {
       onError: (error) => {
         const code = error instanceof ApiError ? error.code : null;
@@ -80,7 +89,9 @@ export default function LeadDetailPage() {
         );
       },
       onSuccess: () => {
-        toast.success('Calling now. Your phone will ring first.');
+        // The customer rings first, then the agent leg reaches this browser's
+        // softphone. The dock is already showing Connecting.
+        toast.success('Calling now. Your softphone will ring once they answer.');
       },
     });
   };

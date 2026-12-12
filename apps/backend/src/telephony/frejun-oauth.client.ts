@@ -108,3 +108,34 @@ export class FreJunOAuthClient implements FreJunOAuthPort {
     };
   }
 }
+
+/** Where the consent window lives. Distinct from the dialer and the API. */
+export const FREJUN_CONSENT_ORIGIN = 'https://product.frejun.com';
+
+// Registered on the FreJun OAuth app itself. Changing this string without
+// changing that page gives the user a redirect mismatch instead of a consent
+// window, so it lives next to the reason it exists.
+const DEFAULT_REDIRECT = 'https://api.crm.shadhilbuilders.in/api/telephony/oauth/callback';
+
+/**
+ * The URL to open for consent.
+ *
+ * FreJun redirects back with `?code=&email=` AND posts
+ * `{eventName:'oauth-code', data:{code,email}}` to whoever opened the window,
+ * so the CRM can consume the code without a callback page. `state` rides along
+ * as an extra parameter and comes back in that message, which is the only
+ * cross-check available without a server-side redirect.
+ */
+export function buildAuthorizeUrl(state: string): string {
+  const clientId = process.env.FREJUN_CLIENT_ID;
+  if (!clientId) {
+    throw new FreJunOAuthError('FREJUN_CLIENT_ID is not set; the consent window cannot be opened');
+  }
+  const redirectUri = process.env.FREJUN_REDIRECT_URI ?? DEFAULT_REDIRECT;
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    state,
+  });
+  return `${FREJUN_CONSENT_ORIGIN}/oauth/authorize/?${params.toString()}`;
+}

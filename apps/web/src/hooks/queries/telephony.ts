@@ -5,7 +5,7 @@
 // status changes on the webhook's schedule, not the lead's.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CallDto } from '@shadhil/api-types';
+import type { CallDto, SoftphoneSessionDto } from '@shadhil/api-types';
 
 import { api } from '@/apis/client';
 
@@ -70,7 +70,69 @@ export function callRefusalMessage(code: string | null, fallback: string): strin
       return 'This lead has no phone number to call.';
     case 'NOT_YOUR_LEAD':
       return 'This lead belongs to someone else. Ask a manager to reassign it first.';
+    case 'FREJUN_RECONNECT_REQUIRED':
+      return 'Reconnect FreJun to restore the softphone.';
     default:
       return fallback;
   }
+}
+
+/**
+ * The softphone's authorization: a short-lived FreJun access token plus the
+ * account email the widget asks for. The refresh token never reaches the
+ * browser, which is the whole reason this is a server route.
+ *
+ * `retry: false` matters: a 409 here means "not connected", and retrying it just
+ * delays the dock telling the telecaller what to do.
+ */
+export function useSoftphoneSession(enabled: boolean) {
+  return useQuery({
+    queryKey: ['telephony', 'softphone-session'] as const,
+    enabled,
+    retry: false,
+    // The token is good for about an hour; asking again on every navigation
+    // would be a request per page view for nothing.
+    staleTime: 5 * 60_000,
+    refetchInterval: (query) => {
+      const data = query.state.data as SoftphoneSessionDto | undefined;
+      if (data?.expiresAt === undefined) return false;
+      // Refresh shortly before it dies so a call never starts on a dead token.
+      const msLeft = new Date(data.expiresAt).getTime() - Date.now();
+      return Math.max(60_000, msLeft - 2 * 60_000);
+    },
+    queryFn: ({ signal }) => api<SoftphoneSessionDto>('/telephony/softphone-session', { signal }),
+  });
+}
+
+/** Consent URL for the FreJun window. Fetched on demand, never prefetched. */
+export function useFreJunAuthorizeUrl() {
+  return useMutation({
+    mutationFn: () => api<{ url: string; state: string }>('/telephony/frejun/authorize-url'),
+  });
+}
+
+/** Store the grant after consent. `code` and `email` come back from FreJun. */
+export function useConnectFreJun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { code: string; email: string }) =>
+      api<{ frejunEmail: string; expiresAt: string }>('/telephony/frejun/connect', {
+        method: 'POST',
+        json: body,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['telephony', 'softphone-session'] });
+    },
+  });
+}
+
+/** Forget the grant. The dock goes back to "connect to call". */
+export function useDisconnectFreJun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ ok: true }>('/telephony/frejun/connection', { method: 'DELETE' }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['telephony', 'softphone-session'] });
+    },
+  });
 }
