@@ -138,10 +138,17 @@ export class MediaController {
     // (2) a session could read a photo hidden from them just by holding the
     // key. 404 either way - a 403 would confirm the key exists.
     await this.mediaAccess.assertReadable(req.user!, decoded);
-    // Video clips stream with byte ranges so a <video> can seek; everything else
-    // keeps the buffered path below (its Content-Type comes from the bytes).
-    if (decoded.toLowerCase().endsWith('.mp4')) {
-      await this.streamVideo(req, res, decoded);
+    // AUDIO AND VIDEO STREAM WITH RANGES (2026-12-12). This used to key on
+    // `.mp4` alone, so an archived call recording (.wav, .mp3) took the
+    // buffered path below, which answers a `Range` request with a plain 200 and
+    // no `Accept-Ranges`. Chrome then cannot compute the clip's length: the
+    // player renders, the audio plays, and the duration reads null with the
+    // playhead stuck at 0:00. Measured in production on the first two archived
+    // calls. Images and documents deliberately stay on the buffered path even
+    // when the request carries a Range, because their Content-Type is sniffed
+    // from the bytes and a phone routinely names a JPEG `.png`.
+    if (isSeekableKey(decoded)) {
+      await this.streamObject(req, res, decoded, guessMime(decoded));
       return;
     }
     const data = await this.storage.read(decoded);
@@ -163,7 +170,12 @@ export class MediaController {
   }
 
   /** Stream a clip: honours a single `Range`, answers 206/416, ends if the client leaves. */
-  private async streamVideo(req: AuthedRequest, res: Response, key: string): Promise<void> {
+  private async streamObject(
+    req: AuthedRequest,
+    res: Response,
+    key: string,
+    contentType: string,
+  ): Promise<void> {
     const parsed = parseRangeHeader(req.headers.range);
     let range;
     if (parsed.kind === 'range') range = parsed.range;
@@ -191,7 +203,7 @@ export class MediaController {
         res.status(206);
         res.setHeader('Content-Range', `bytes ${range.start}-${end}/${size}`);
         res.setHeader('Content-Length', String(end - range.start + 1));
-        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Content-Type', contentType);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'private, max-age=3600');
         try {
@@ -205,10 +217,19 @@ export class MediaController {
 
     res.status(object.status);
     for (const [name, value] of Object.entries(object.headers)) res.setHeader(name, value);
-    // Stored clips are verified MP4 at record time; the provider's type is advisory.
-    res.setHeader('Content-Type', 'video/mp4');
+    // The caller passed the type it wants; the provider's is advisory (ImageKit
+    // labels these WAVs audio/vnd.wave, which some players refuse).
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'private, max-age=3600');
+    // A length on the wire is what lets a player show a duration and a
+    // scrubber; without it Chrome plays the clip and reports `duration: null`.
+    // The provider usually sent one (copied above); ask for the size when it did
+    // not, and only for a full response - a 206 already carries its own.
+    if (object.status === 200 && object.headers['content-length'] === undefined) {
+      const size = await this.sizeOf(key, object.headers);
+      if (size !== null) res.setHeader('Content-Length', String(size));
+    }
     if (object.body === null) {
       res.end();
       return;
@@ -276,9 +297,36 @@ function guessMime(key: string): string {
       return 'application/pdf';
     case 'mp4':
       return 'video/mp4';
+    case 'webm':
+      return 'video/webm';
     case 'mp3':
       return 'audio/mpeg';
+    case 'wav':
+      return 'audio/wav';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'aac':
+      return 'audio/aac';
+    case 'ogg':
+    case 'oga':
+      return 'audio/ogg';
     default:
       return 'application/octet-stream';
   }
 }
+
+/**
+ * Whether the browser may seek this key, which decides if it is streamed with
+ * byte ranges instead of buffered.
+ *
+ * True for the extensions a media element opens. A call recording is `wav`
+ * (FreJun records 8 kHz mono WAV and the archive now names it honestly), and
+ * the older rows are `mp3`; both must take the ranged path or the player has no
+ * duration and no scrubber.
+ */
+function isSeekableKey(key: string): boolean {
+  const ext = key.split('.').pop()?.toLowerCase() ?? '';
+  return SEEKABLE_EXTENSIONS.has(ext);
+}
+
+const SEEKABLE_EXTENSIONS = new Set(['mp4', 'webm', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga']);
