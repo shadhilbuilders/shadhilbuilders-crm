@@ -683,3 +683,35 @@ account resolution, so the read path exists. Insights are a different endpoint w
 limits. Start with a daily cron into a `CampaignSpend` table rather than a live call.
 
 **Depends on:** campaign/form columns; a decision on storing spend at all.
+
+### FreJun user per telecaller, with per-agent OAuth
+
+**What:** create one FreJun user per telecaller and have each of them authorise the
+app against their own account, so the softphone leg rings only them.
+
+**Why:** the client's requirement is that a customer calling back reaches the
+telecaller assigned to that lead, not every telecaller. With one shared FreJun
+account (`50aVB9g`, contact@shadhilbuilders.in) every authorised browser can take
+the agent leg, so ring-back rings whoever happens to be open. This is the only
+work that closes that requirement.
+
+**Pros:** closes the client's inbound requirement; makes `User.frejunAgentId` a real
+per-person key rather than one shared value; call attribution stops depending on
+which browser was open.
+**Cons:** a FreJun user (and plan seat) per telecaller, an OAuth consent per person,
+token rows per user instead of one, and a webhook dedup key that can no longer rely
+on a globally unique FreJun app per deployment.
+
+**Context:** the credential table (`FreJunCredential`, FORCE RLS, encrypted at rest)
+is keyed per user from the start, so this is mostly vendor setup plus a consent flow
+per telecaller, not a schema change. `WebhookEvent.externalId` is globally unique
+today; per-agent OAuth needs an org or account component in that key or two orgs on
+one FreJun account collide. Start by creating the FreJun users in their dashboard
+and mapping `frejunAgentId` per person, which is a data job that can happen before
+any code.
+
+**Depends on:** the in-CRM softphone slice (T1 to T7 of the 2026-12-12 eng review);
+a FreJun plan that allows multiple users.
+
+**Trigger:** the client asks for ring-back targeting, a second telecaller starts
+dialling, or the first customer complaint about a call reaching the wrong person.
