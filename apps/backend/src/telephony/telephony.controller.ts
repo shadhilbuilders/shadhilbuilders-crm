@@ -62,22 +62,23 @@ export class TelephonyController {
   ) {}
 
   /**
-   * The shared seat's rota (T-FREJUN-ROTA, 2026-12-12). Read by the admin screen
-   * and by the lead page's Call copy, so both say the same name.
+   * Who is holding the shared FreJun account (T-FREJUN-ROTA, 2026-12-12). Read
+   * by the admin card and by the lead page's Call copy, so both say the same
+   * name.
    */
   @Get('duty')
-  @ApiOperation({ summary: 'Who the shared FreJun seat rings right now' })
+  @ApiOperation({ summary: 'Who is on the shared FreJun account right now' })
   duty(@Req() req: AuthedRequest): Promise<TelephonyDutyState> {
     return this.seats.state(req.user!);
   }
 
   /**
-   * Hand the shared seat to a person. Has a VENDOR side effect, which is why it
-   * is a PUT of its own rather than a settings field: the vendor is told first
-   * and nothing is saved unless it agrees.
+   * Mark who holds the shared FreJun account. No vendor call: calls ring in that
+   * account's web app, and the login is what routes them. Kept as its own PUT
+   * because it is an org-wide handover with an audit row, not a form field.
    */
   @Put('duty')
-  @ApiOperation({ summary: 'Point the shared seat at a person’s mobile' })
+  @ApiOperation({ summary: 'Mark who is on the shared FreJun account' })
   setDuty(@Req() req: AuthedRequest, @Body() body: unknown): Promise<TelephonyDutyState> {
     const parsed = SetTelephonyDutySchema.safeParse(body);
     if (!parsed.success) {

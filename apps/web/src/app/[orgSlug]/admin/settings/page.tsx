@@ -167,9 +167,9 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
   const update = useUpdateOrgSettings();
   const [enabled, setEnabled] = useState(initial.telephonyEnabled);
   const [did, setDid] = useState(initial.telephonyDid ?? '');
-  // T-FREJUN-ROTA (2026-12-12): one FreJun account can serve the whole office
-  // while one telecaller dials at a time. These two fields are how that account
-  // is named; who it rings is the rota card below, which has a vendor effect.
+  // T-FREJUN-ROTA (2026-12-12): one FreJun account serves the whole office, and
+  // calls ring in that account's web app. These two fields are how the account
+  // is named; who holds it today is the card below.
   const [seatAgentId, setSeatAgentId] = useState(initial.telephonySeatAgentId ?? '');
   const [seatEmail, setSeatEmail] = useState(initial.telephonySeatEmail ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -277,8 +277,8 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
             <Label htmlFor="telephony-seat-agent">Shared FreJun account</Label>
             <p className="text-muted-foreground text-sm">
               One FreJun login serves the whole office for now, because each FreJun user is a paid
-              seat. Telecallers without their own agent id dial through this account, and the rota
-              below decides whose phone it rings.
+              seat. Telecallers without their own agent id dial through this account, and the card
+              below records who has it signed in.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -315,13 +315,12 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
 }
 
 /**
- * Who the shared FreJun seat rings (T-FREJUN-ROTA, 2026-12-12).
+ * Who is holding the shared FreJun account (T-FREJUN-ROTA, 2026-12-12).
  *
- * Separate from the card above on purpose: saving this one has a VENDOR side
- * effect, so it commits on its own and reports the provider's refusal in the
- * provider's own words. The screen never says "on duty" unless the server
- * confirmed FreJun accepted the change, which is why the last-synced line is
- * shown rather than assumed.
+ * Separate from the card above because it is an org-wide handover with an audit
+ * row, not a form field. It no longer has a vendor effect: on this plan calls
+ * ring in the FreJun web app of whoever is signed in, so the honest thing to
+ * show is who was marked and when, never "confirmed by FreJun".
  */
 function SeatRotaCard() {
   const duty = useTelephonyDuty();
@@ -331,28 +330,29 @@ function SeatRotaCard() {
   const [error, setError] = useState<string | null>(null);
 
   const state = duty.data;
-  const candidates = (users.data?.rows ?? []).filter(
-    (row) => typeof row.phone === 'string' && row.phone.trim() !== '',
-  );
+  // Everyone can hold the account now: it is a login, not a phone. People with
+  // their own agent id are listed too, and the server logs that their own seat
+  // still wins, which is a truth worth seeing rather than hiding.
+  const candidates = users.data?.rows ?? [];
   const current = selected !== '' ? selected : (state?.dutyUserId ?? '');
 
   function save(): void {
     if (current === '') {
-      setError('Choose the person whose phone should ring.');
+      setError('Choose the person who is taking the calls.');
       return;
     }
     setError(null);
     setDuty.mutate(current, {
       onSuccess: (next) => {
         toast.success(
-          `Calls through the shared number now ring ${next.dutyUserName ?? 'the selected person'}`,
+          `${next.dutyUserName ?? 'The selected person'} is now on the shared FreJun account.`,
         );
         setSelected('');
       },
       onError: (err: unknown) => {
-        // The server's message is either its own sentence or the provider's, and
-        // both are written for a person. Shown verbatim, never paraphrased.
-        setError(err instanceof Error ? err.message : 'Could not move the shared number');
+        // The server's message is written for a person. Shown verbatim, never
+        // paraphrased.
+        setError(err instanceof Error ? err.message : 'Could not mark who is on duty');
       },
     });
   }
@@ -360,10 +360,11 @@ function SeatRotaCard() {
   return (
     <Card data-qa="org-settings-telephony-rota">
       <CardHeader>
-        <CardTitle>Who the shared number rings</CardTitle>
+        <CardTitle>Who is on the shared FreJun account</CardTitle>
         <CardDescription>
-          Calls placed through the shared FreJun account ring one mobile at a time. Set it to
-          whoever is taking calls today. Telecallers who have their own agent id are not affected.
+          One FreJun account takes every call, and calls ring in its web app, not on a mobile. Mark
+          whoever has it signed in today so the team knows who is answering. Telecallers with their
+          own agent id are not affected.
         </CardDescription>
       </CardHeader>
       <CardContent className="mt-4 space-y-4">
@@ -371,31 +372,30 @@ function SeatRotaCard() {
           <Skeleton variant="text" />
         ) : state === undefined ? (
           <p role="alert" className="text-destructive text-sm">
-            Could not read the current rota.
+            Could not read who is on the shared account.
           </p>
         ) : (
           <>
             <p className="text-sm" data-qa="telephony-duty-current">
               {state.dutyUserName === null ? (
                 <>
-                  No one is on duty yet. Until someone is, calls through the shared number have no
-                  phone to ring.
+                  Nobody is marked yet. Until someone is, calls placed through the shared account
+                  have no one waiting to answer them.
                 </>
               ) : (
                 <>
-                  Calls ring <strong>{state.dutyUserName}</strong>
-                  {state.dutyUserPhone === null ? null : ` (${state.dutyUserPhone})`}
-                  {state.syncedAt === null
+                  <strong>{state.dutyUserName}</strong> is on the shared account
+                  {state.markedAt === null
                     ? '.'
-                    : `, last confirmed by FreJun ${new Date(state.syncedAt).toLocaleString()}.`}
+                    : `, marked ${new Date(state.markedAt).toLocaleString()}.`}
                 </>
               )}
             </p>
 
             {state.sharedSeatInUse ? null : (
               <p className="text-muted-foreground text-sm">
-                Every telecaller now has their own FreJun agent id, so calls no longer route through
-                the shared account. This rota has nothing left to move.
+                Every telecaller now has their own FreJun agent id, so calls no longer go through
+                the shared account. This card has nothing left to track.
               </p>
             )}
 
@@ -417,8 +417,8 @@ function SeatRotaCard() {
                 ))}
               </select>
               <p className="text-muted-foreground text-sm">
-                Only people with a mobile saved in Users can be on duty, because that is the number
-                FreJun rings.
+                Anyone on the team can hold the account. They sign in to FreJun in their browser,
+                and calls ring there.
               </p>
             </div>
 
@@ -431,11 +431,11 @@ function SeatRotaCard() {
             <Button
               onClick={save}
               isLoading={setDuty.isPending}
-              loadingText="Moving the number..."
+              loadingText="Marking..."
               disabled={current === '' || current === state.dutyUserId}
               data-qa="telephony-duty-save"
             >
-              Put them on duty
+              Mark them on duty
             </Button>
           </>
         )}

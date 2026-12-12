@@ -118,7 +118,7 @@ export type SoftphoneSessionState =
 // the screen says so instead of pretending a rota still matters.
 
 export const SetTelephonyDutySchema = z.object({
-  /** The CRM user whose mobile the shared seat should ring. */
+  /** The CRM user taking the shared FreJun session. */
   userId: z.string().min(1, 'userId is required'),
 });
 export type SetTelephonyDuty = z.infer<typeof SetTelephonyDutySchema>;
@@ -127,12 +127,16 @@ export interface TelephonyDutyState {
   /** The shared seat's FreJun user id, or null when none is configured. */
   seatAgentId: string | null;
   seatEmail: string | null;
-  /** Who the seat rings right now, and the digits the vendor was given. */
+  /** Who holds the shared FreJun session right now. */
   dutyUserId: string | null;
   dutyUserName: string | null;
   dutyUserPhone: string | null;
-  /** ISO when the provider confirmed the last sync; null when never synced. */
-  syncedAt: string | null;
+  /**
+   * ISO when an admin marked that person on duty; null when nobody has been
+   * marked. Not a provider confirmation: the CRM makes no vendor call, because
+   * the FreJun login is what routes the call.
+   */
+  markedAt: string | null;
   /**
    * True when at least one active telecaller still has no `frejunAgentId`, so
    * the rota actually routes something. False means per-person seats have taken

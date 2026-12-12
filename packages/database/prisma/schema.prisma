@@ -313,28 +313,31 @@ model Organization {
   // returns TELEPHONY_NOT_CONFIGURED instead of dialling.
   telephonyDid             String?
   telephonyEnabled         Boolean  @default(false)
-  // ── Telephony: one shared FreJun seat (T-FREJUN-ROTA, 2026-12-12) ───────
+  // ── Telephony: one shared FreJun login (T-FREJUN-ROTA, 2026-12-12) ──────
   // A FreJun user is a paid seat, and its `user_id` is what addresses the agent
-  // leg of a call. So one seat can serve the whole org only while one telecaller
-  // dials at a time, and the seat's registered mobile decides whose phone rings.
+  // leg of a call. One seat serves the whole org only while one telecaller dials
+  // at a time.
   //
-  // `telephonySeatEmail` is not decoration: FreJun's user PATCH addresses the
-  // account BY EMAIL, so without it the rota cannot be synced.
+  // Verified against the live account: on an INR plan FreJun refuses placement
+  // unless browser calling is on, and with it on the agent leg is the browser
+  // softphone. There is no mobile agent leg to point anywhere, so the account is
+  // shared by LOGIN: whoever is on duty signs into it and takes the calls.
   //
   // ADOPTION PATH (the reason this is four columns and not a seat table): a
   // call resolves `User.frejunAgentId` FIRST and falls back to this seat. The
   // day each telecaller gets their own FreJun user, an admin fills that user's
-  // agent id and that person stops using the rota. No code change, no
+  // agent id and that person stops using the shared account. No code change, no
   // migration, no flag to flip.
   telephonySeatAgentId     String?
+  // The account's FreJun email. Kept because the user PATCH addresses the
+  // account BY EMAIL, which is what any future seat move needs.
   telephonySeatEmail       String?
-  // Whose mobile the shared seat rings right now. The rota itself.
+  // Who is holding the shared FreJun session today. The CRM's record only: it
+  // makes no vendor call, because the login is what routes the call.
   telephonyDutyUserId      String?
   telephonyDutyUser        User?    @relation("OrgTelephonyDuty", fields: [telephonyDutyUserId], references: [id], onDelete: SetNull)
-  // When the provider last CONFIRMED that the seat rings that person. Null
-  // means the rota was never synced, or the last sync failed and was rolled
-  // back; the CRM never claims a rota the vendor does not agree with.
-  telephonyDutySyncedAt    DateTime?
+  // When an admin marked that person on duty. Not a provider confirmation.
+  telephonyDutyMarkedAt    DateTime?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 

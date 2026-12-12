@@ -74,7 +74,7 @@ export default function LeadDetailPage() {
   // this is) lives in CallsService; a refusal comes back coded and is shown as
   // the server worded it.
   const startCall = useStartCall();
-  // Who the shared FreJun seat rings right now, so the success toast can name
+  // Who holds the shared FreJun account right now, so the success toast names
   // them instead of promising "your softphone" (T-FREJUN-ROTA, 2026-12-12).
   const duty = useTelephonyDuty();
   // The dock is a display for the call the server places. It gets the lead's
@@ -97,14 +97,14 @@ export default function LeadDetailPage() {
         );
       },
       onSuccess: () => {
-        // The customer rings first, then the agent leg reaches the phone the
-        // shared seat points at (T-FREJUN-ROTA: name it, so a telecaller is not
-        // surprised when a colleague's mobile rings).
+        // Calls ring in the FreJun web app of whoever holds the shared account,
+        // so name them: a telecaller staring at a silent screen needs to know
+        // whose browser is supposed to answer.
         const onDuty = duty.data?.dutyUserName ?? null;
         toast.success(
           onDuty === null
-            ? 'Calling now.'
-            : `Calling now. The shared number rings ${onDuty}, so answer that phone.`,
+            ? 'Calling now. Answer in the FreJun web app.'
+            : `Calling now. It rings in the FreJun web app of ${onDuty}, who is on the shared account.`,
         );
       },
     });

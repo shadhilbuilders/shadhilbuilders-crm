@@ -110,10 +110,12 @@ export interface TelephonyProvider {
   /** A fresh, time-limited download URL. The provider expires them on purpose. */
   fetchRecordingUrl(providerCallId: string): Promise<{ url: string }>;
   /**
-   * Point a shared seat at a person (T-FREJUN-ROTA, 2026-12-12). Optional on the
-   * seam: a provider without seats leaves it undefined, and the rota screen
-   * then refuses with a sentence instead of calling a method that does not
-   * exist. Rejects with TelephonyError like every other provider call.
+   * Move a shared seat's number and browser-calling flag (T-FREJUN-ROTA,
+   * 2026-12-12). UNUSED today: on an INR plan the vendor refuses placement with
+   * browser calling off, so the agent leg is always the browser softphone and
+   * there is no number to move. Kept on the seam, with its tests, because it is
+   * a real vendor capability and is what a paid-seat-per-person move would use.
+   * A provider without seats leaves it undefined. Rejects with TelephonyError.
    */
   updateSeat?(target: SeatTarget): Promise<void>;
   /** Null when the payload is not a call event we understand. */
