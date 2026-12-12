@@ -34,7 +34,7 @@ import {
   FreJunConnectDtoSchema,
   StartCallDtoSchema,
   type CallDto,
-  type SoftphoneSessionDto,
+  type SoftphoneSessionState,
 } from '@shadhil/api-types';
 import { BadRequestException } from '@nestjs/common';
 
@@ -103,16 +103,17 @@ export class TelephonyController {
     ].join('');
   }
 
-  /** The browser's authorization for the dialer iframe. Never the refresh token. */
+  /**
+   * The browser's authorization for the dialer iframe. Never the refresh token.
+   *
+   * Always 200: "not connected" and "not configured" are ordinary states this
+   * page asks about on every load, and a 4xx here would put an error in every
+   * visitor's console for a condition that is not an error.
+   */
   @Get('softphone-session')
-  @ApiOperation({ summary: 'A short-lived FreJun access token for the softphone' })
-  async session(@Req() req: AuthedRequest): Promise<SoftphoneSessionDto> {
-    if (!FreJunCredentialsService.cryptoReady()) {
-      // A missing key is an operator problem. Saying so beats a 500 the
-      // telecaller cannot act on.
-      throw new ServiceUnavailableException('Telephony is not configured on this server');
-    }
-    return this.guardReconnect(() => this.credentials.session(req.user!));
+  @ApiOperation({ summary: 'Softphone state, and an access token when connected' })
+  session(@Req() req: AuthedRequest): Promise<SoftphoneSessionState> {
+    return this.credentials.sessionState(req.user!);
   }
 
   /**

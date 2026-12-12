@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import type { SoftphoneSessionDto } from '@shadhil/api-types';
+import type { SoftphoneSessionState } from '@shadhil/api-types';
 
 import { useSoftphoneSession } from '@/hooks/queries/telephony';
 import {
@@ -76,7 +76,8 @@ export function SoftphoneProvider({
   const [now, setNow] = useState(() => Date.now());
   const frameRef = useRef<HTMLIFrameElement | null>(null);
 
-  const sessionData = (session.data as SoftphoneSessionDto | undefined) ?? null;
+  const sessionState = (session.data as SoftphoneSessionState | undefined) ?? null;
+  const sessionData = sessionState?.connected === true ? sessionState : null;
   // Consent is offered from the failure that needs it: press Call with no
   // grant, and the dock's error state carries the button.
   const frejun = useFreJunConnect();
@@ -135,7 +136,12 @@ export function SoftphoneProvider({
           phase: 'error',
           party,
           since: Date.now(),
-          errorMessage: CONNECT_PROMPT,
+          // The server's own words when it has them: "not configured" (an
+          // operator job) reads very differently from "connect FreJun".
+          errorMessage:
+            sessionState !== null && !sessionState.connected
+              ? sessionState.message
+              : CONNECT_PROMPT,
         });
         return;
       }
@@ -160,7 +166,10 @@ export function SoftphoneProvider({
         phase={collapsed && state.phase !== 'ringing' ? 'idle' : state.phase}
         party={state.party}
         elapsedSec={elapsedSec}
-        iframeSrc={`${FREJUN_DIALER_ORIGIN}/`}
+        // Only for a connected user: there is no softphone to show otherwise,
+        // and loading a third-party frame on every page for everyone is a
+        // needless network dependency.
+        iframeSrc={sessionData === null ? undefined : `${FREJUN_DIALER_ORIGIN}/`}
         iframeRef={frameRef}
         errorMessage={state.errorMessage}
         onCancel={() => {

@@ -16,6 +16,7 @@
 // someone talking into a call that never connected.
 import { Inject, Injectable } from '@nestjs/common';
 import type { JwtPayload } from '@shadhil/auth';
+import type { SoftphoneSessionState } from '@shadhil/api-types';
 import { rlsContextFrom, withRlsContext } from '@shadhil/database';
 
 import { PrismaService } from '../prisma/prisma.module';
@@ -25,7 +26,7 @@ import {
   type FreJunOAuthPort,
   type OAuthTokens,
 } from './frejun-oauth.client';
-import { TokenCryptoError, decryptToken, encryptToken } from './token-crypto';
+import { TokenCryptoError, decryptToken, encryptToken, tokenCryptoReady } from './token-crypto';
 
 /** Refresh this long before the token actually expires. */
 const REFRESH_SKEW_MS = 60_000;
@@ -54,13 +55,30 @@ export class FreJunCredentialsService {
     @Inject(FREJUN_OAUTH) private readonly oauth: FreJunOAuthPort,
   ) {}
 
-  /** True when a key exists, so the controller can explain a 503 up front. */
-  static cryptoReady(): boolean {
+  /**
+   * The state a page needs on load, without any of it being an error.
+   *
+   * NOT_CONFIGURED means the server has no FREJUN_TOKEN_KEY (an operator job,
+   * not the telecaller's); RECONNECT_REQUIRED means this user's grant is gone or
+   * unreadable. Both are ordinary answers here, because the dock asks on every
+   * page and a 4xx per page view would be a console error per page view.
+   */
+  async sessionState(actor: JwtPayload): Promise<SoftphoneSessionState> {
+    if (!tokenCryptoReady()) {
+      return {
+        connected: false,
+        reason: 'NOT_CONFIGURED',
+        message: 'Telephony is not configured on this server',
+      };
+    }
     try {
-      encryptToken('probe');
-      return true;
-    } catch {
-      return false;
+      const session = await this.session(actor);
+      return { connected: true, ...session };
+    } catch (error) {
+      if (error instanceof NeedsReconnectError) {
+        return { connected: false, reason: 'RECONNECT_REQUIRED', message: error.message };
+      }
+      throw error;
     }
   }
 

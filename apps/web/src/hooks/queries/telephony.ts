@@ -5,7 +5,7 @@
 // status changes on the webhook's schedule, not the lead's.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CallDto, SoftphoneSessionDto } from '@shadhil/api-types';
+import type { CallDto, SoftphoneSessionState } from '@shadhil/api-types';
 
 import { api } from '@/apis/client';
 
@@ -94,13 +94,13 @@ export function useSoftphoneSession(enabled: boolean) {
     // would be a request per page view for nothing.
     staleTime: 5 * 60_000,
     refetchInterval: (query) => {
-      const data = query.state.data as SoftphoneSessionDto | undefined;
-      if (data?.expiresAt === undefined) return false;
+      const data = query.state.data as SoftphoneSessionState | undefined;
+      if (data === undefined || !data.connected) return false;
       // Refresh shortly before it dies so a call never starts on a dead token.
       const msLeft = new Date(data.expiresAt).getTime() - Date.now();
       return Math.max(60_000, msLeft - 2 * 60_000);
     },
-    queryFn: ({ signal }) => api<SoftphoneSessionDto>('/telephony/softphone-session', { signal }),
+    queryFn: ({ signal }) => api<SoftphoneSessionState>('/telephony/softphone-session', { signal }),
   });
 }
 

@@ -77,9 +77,28 @@ export type FreJunConnectDto = z.infer<typeof FreJunConnectDtoSchema>;
  * before the call dies.
  */
 export interface SoftphoneSessionDto {
+  connected: true;
   accessToken: string;
   frejunEmail: string;
   expiresAt: string;
-  /** The org's single virtual number. The widget dials out FROM this. */
+  /** The org's single virtual number, which the widget dials out from. */
   virtualNumber: string;
 }
+
+/**
+ * The softphone's state for this user.
+ *
+ * "Nobody has connected FreJun yet" is the NORMAL case, so it is a 200 with a
+ * reason rather than a 4xx: a failing request on every page load puts an error
+ * in every visitor's console and teaches everyone to ignore console errors.
+ */
+export type SoftphoneUnavailableReason = 'NOT_CONNECTED' | 'NOT_CONFIGURED' | 'RECONNECT_REQUIRED';
+
+export type SoftphoneSessionState =
+  | SoftphoneSessionDto
+  | {
+      connected: false;
+      reason: SoftphoneUnavailableReason;
+      /** Written for a person; safe to show verbatim. */
+      message: string;
+    };

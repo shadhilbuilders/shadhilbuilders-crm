@@ -176,6 +176,36 @@ describe('FreJunCredentialsService', () => {
     await expect(service.session(ACTOR)).rejects.toBeInstanceOf(NeedsReconnectError);
   });
 
+  it('answers "not configured" instead of failing when the key is missing', async () => {
+    delete process.env.FREJUN_TOKEN_KEY;
+    const { service } = harness(null);
+    // The page asks on every load. This must be a 200 with a reason, or every
+    // visitor gets an error in their console for an operator's missing key.
+    const state = await service.sessionState(ACTOR);
+    expect(state).toMatchObject({ connected: false, reason: 'NOT_CONFIGURED' });
+  });
+
+  it('answers "reconnect" for a user with no grant, not an exception', async () => {
+    const { service } = harness(null);
+    const state = await service.sessionState(ACTOR);
+    expect(state).toMatchObject({ connected: false, reason: 'RECONNECT_REQUIRED' });
+  });
+
+  it('returns the session inline when the user is connected', async () => {
+    const { service } = harness({
+      frejunEmail: 'contact@shadhilbuilders.in',
+      accessTokenEnc: encrypt('live-token'),
+      refreshTokenEnc: encrypt('refresh-token'),
+      accessExpiresAt: new Date(Date.now() + 30 * 60_000),
+    });
+    const state = await service.sessionState(ACTOR);
+    expect(state.connected).toBe(true);
+    if (state.connected) {
+      expect(state.accessToken).toBe('live-token');
+      expect(state.virtualNumber).toBe('+918****5049');
+    }
+  });
+
   it('deletes the row on disconnect rather than blanking the tokens', async () => {
     const { service, deleteMany } = harness();
     await service.disconnect(ACTOR);
