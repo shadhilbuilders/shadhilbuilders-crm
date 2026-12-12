@@ -229,9 +229,12 @@ export class FrejunSeatService {
       await this.provider.updateSeat({
         email: target.seatEmail,
         number: target.number,
-        // The seat is a phone leg, not a browser session. Sending this with the
-        // number is what makes "whose phone rings" true rather than aspirational.
-        browserCalls: false,
+        // T-FREJUN-ROTA (2026-12-12, proven live): FreJun refuses EVERY placement
+        // on an INR plan when browser calling is off, with "Browser calling
+        // license is required for INR subscription plan and browser calling must
+        // be enabled". Clearing this flag therefore does not move the leg, it
+        // stops dialling. Keep it on until the vendor offers a mobile agent leg.
+        browserCalls: true,
       });
     } catch (error) {
       if (error instanceof TelephonyError) {

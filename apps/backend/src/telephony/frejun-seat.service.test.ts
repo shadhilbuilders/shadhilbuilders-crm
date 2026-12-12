@@ -129,7 +129,9 @@ describe('setDuty', () => {
       email: 'contact@shadhilbuilders.in',
       // The CRM stores bare digits in places; the seat needs E.164.
       number: '+919445321010',
-      browserCalls: false,
+      // Stays on: FreJun refuses placement on INR plans without it, so a
+      // transfer must never switch it off.
+      browserCalls: true,
     });
     expect(update).toHaveBeenCalled();
     expect(auditCreate).toHaveBeenCalledWith(
