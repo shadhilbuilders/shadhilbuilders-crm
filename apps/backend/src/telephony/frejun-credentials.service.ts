@@ -1,0 +1,192 @@
+// The softphone's credential lifecycle: consent, session, disconnect.
+//
+// WHAT THE BROWSER GETS AND WHAT IT NEVER GETS
+//   - session() returns a SHORT-LIVED access token for the iframe to authorize
+//     with, plus the FreJun account email the widget asks for. That is all.
+//   - The refresh token never leaves this service. It is ciphertext in Postgres
+//     and plaintext only inside this process, for the length of one HTTP call.
+//
+// WHY A REFRESH HAPPENS HERE AND NOT IN THE BROWSER: the access token expires
+// while a telecaller is mid-shift. The dock asks for a session on load; if the
+// token is near expiry this service refreshes first, so the iframe never
+// authorizes with something about to die.
+//
+// WHEN REFRESH FAILS the answer is NEEDS_RECONNECT, not a retry loop: a revoked
+// or expired grant cannot be repaired from our side, and a silent retry leaves
+// someone talking into a call that never connected.
+import { Inject, Injectable } from '@nestjs/common';
+import type { JwtPayload } from '@shadhil/auth';
+import { rlsContextFrom, withRlsContext } from '@shadhil/database';
+
+import { PrismaService } from '../prisma/prisma.module';
+import {
+  FREJUN_OAUTH,
+  FreJunOAuthError,
+  type FreJunOAuthPort,
+  type OAuthTokens,
+} from './frejun-oauth.client';
+import { TokenCryptoError, decryptToken, encryptToken } from './token-crypto';
+
+/** Refresh this long before the token actually expires. */
+const REFRESH_SKEW_MS = 60_000;
+
+export type SoftphoneSession = {
+  accessToken: string;
+  frejunEmail: string;
+  /** ISO. The browser does not need it today; the dock may show a countdown. */
+  expiresAt: string;
+};
+
+export class NeedsReconnectError extends Error {
+  readonly code = 'FREJUN_RECONNECT_REQUIRED';
+  constructor(message = 'Reconnect FreJun to restore the softphone') {
+    super(message);
+    this.name = 'NeedsReconnectError';
+  }
+}
+
+@Injectable()
+export class FreJunCredentialsService {
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(FREJUN_OAUTH) private readonly oauth: FreJunOAuthPort,
+  ) {}
+
+  /** True when a key exists, so the controller can explain a 503 up front. */
+  static cryptoReady(): boolean {
+    try {
+      encryptToken('probe');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Store the grant a telecaller just consented to. The FreJun email comes from
+   * the consent redirect (`?code=…&email=…`), not from our own user row: it is
+   * the vendor account that authorised, and they can differ.
+   */
+  async connect(
+    actor: JwtPayload,
+    code: string,
+    frejunEmail: string,
+  ): Promise<{ frejunEmail: string; expiresAt: string }> {
+    const tokens = await this.exchange(code);
+    const expiresAt = this.expiryFrom(tokens);
+
+    // Encrypt BEFORE the transaction: if the key is missing this throws and no
+    // row is ever written. A plaintext fallback is the one outcome this service
+    // must never have.
+    const accessTokenEnc = encryptToken(tokens.accessToken);
+    const refreshTokenEnc = encryptToken(tokens.refreshToken);
+
+    await withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
+      await tx.freJunCredential.upsert({
+        where: {
+          organizationId_userId: { organizationId: actor.organizationId, userId: actor.sub },
+        },
+        create: {
+          organizationId: actor.organizationId,
+          userId: actor.sub,
+          frejunEmail,
+          accessTokenEnc,
+          refreshTokenEnc,
+          accessExpiresAt: expiresAt,
+        },
+        update: { frejunEmail, accessTokenEnc, refreshTokenEnc, accessExpiresAt: expiresAt },
+      });
+    });
+
+    return { frejunEmail, expiresAt: expiresAt.toISOString() };
+  }
+
+  /**
+   * A usable access token for this user, refreshed if it is about to expire.
+   * Throws NeedsReconnectError when there is no grant or it cannot be renewed.
+   */
+  async session(actor: JwtPayload): Promise<SoftphoneSession> {
+    const row = await withRlsContext(this.prisma.$client, rlsContextFrom(actor), (tx) =>
+      tx.freJunCredential.findUnique({
+        where: {
+          organizationId_userId: { organizationId: actor.organizationId, userId: actor.sub },
+        },
+      }),
+    );
+    if (row === null) throw new NeedsReconnectError('FreJun is not connected for this account');
+
+    const now = Date.now();
+    if (row.accessExpiresAt.getTime() - REFRESH_SKEW_MS > now) {
+      return {
+        accessToken: this.decrypt(row.accessTokenEnc),
+        frejunEmail: row.frejunEmail,
+        expiresAt: row.accessExpiresAt.toISOString(),
+      };
+    }
+
+    const refreshToken = this.decrypt(row.refreshTokenEnc);
+    let tokens: OAuthTokens;
+    try {
+      tokens = await this.oauth.refresh(refreshToken);
+    } catch (error) {
+      if (error instanceof FreJunOAuthError) throw new NeedsReconnectError();
+      throw error;
+    }
+
+    const expiresAt = this.expiryFrom(tokens);
+    const accessTokenEnc = encryptToken(tokens.accessToken);
+    const refreshTokenEnc = encryptToken(tokens.refreshToken);
+
+    await withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
+      await tx.freJunCredential.update({
+        where: {
+          organizationId_userId: { organizationId: actor.organizationId, userId: actor.sub },
+        },
+        data: { accessTokenEnc, refreshTokenEnc, accessExpiresAt: expiresAt },
+      });
+    });
+
+    return {
+      accessToken: tokens.accessToken,
+      frejunEmail: row.frejunEmail,
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  /** Forget the grant. The row goes, rather than being blanked: a zeroed token
+   *  is indistinguishable from a revoked one. */
+  async disconnect(actor: JwtPayload): Promise<void> {
+    await withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
+      await tx.freJunCredential.deleteMany({
+        where: { organizationId: actor.organizationId, userId: actor.sub },
+      });
+    });
+  }
+
+  private async exchange(code: string): Promise<OAuthTokens> {
+    try {
+      return await this.oauth.exchangeCode(code);
+    } catch (error) {
+      if (error instanceof FreJunOAuthError) {
+        // A rejected code is a consent problem, not a session problem.
+        throw new NeedsReconnectError(`FreJun rejected the consent code: ${error.message}`);
+      }
+      throw error;
+    }
+  }
+
+  private expiryFrom(tokens: OAuthTokens): Date {
+    return new Date(Date.now() + tokens.expiresInSec * 1000);
+  }
+
+  private decrypt(sealed: string): string {
+    try {
+      return decryptToken(sealed);
+    } catch (error) {
+      // Wrong key or an altered row: unusable either way, and the honest answer
+      // is a reconnect rather than a 500 the telecaller cannot act on.
+      if (error instanceof TokenCryptoError) throw new NeedsReconnectError();
+      throw error;
+    }
+  }
+}

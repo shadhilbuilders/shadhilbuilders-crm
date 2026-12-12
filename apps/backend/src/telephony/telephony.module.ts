@@ -1,5 +1,5 @@
-// Telephony module: the seam's implementation, the placement service, and the
-// webhook event applier.
+// Telephony module: the seam's implementation, the placement service, the
+// webhook event applier, and the softphone's credential lifecycle.
 //
 // Dependency direction is one-way on purpose: WebhooksModule imports
 // TelephonyModule (the FreJun route needs the event applier and the parser).
@@ -10,6 +10,8 @@ import { Module } from '@nestjs/common';
 
 import { CallEventsService } from './call-events.service';
 import { CallsService } from './calls.service';
+import { FreJunCredentialsService } from './frejun-credentials.service';
+import { FREJUN_OAUTH, FreJunOAuthClient } from './frejun-oauth.client';
 import { FrejunProvider } from './frejun.provider';
 import { RecordingArchiveService } from './recording-archive.service';
 import { TelephonyController } from './telephony.controller';
@@ -21,8 +23,11 @@ import { TELEPHONY_PROVIDER } from './telephony.provider';
     CallsService,
     CallEventsService,
     RecordingArchiveService,
+    FreJunCredentialsService,
     { provide: TELEPHONY_PROVIDER, useClass: FrejunProvider },
+    // The OAuth seam, bound to the real client. Tests bind a fake.
+    { provide: FREJUN_OAUTH, useClass: FreJunOAuthClient },
   ],
-  exports: [CallsService, CallEventsService, TELEPHONY_PROVIDER],
+  exports: [CallsService, CallEventsService, FreJunCredentialsService, TELEPHONY_PROVIDER],
 })
 export class TelephonyModule {}

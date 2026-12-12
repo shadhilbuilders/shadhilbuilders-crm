@@ -61,3 +61,23 @@ export type CallBlockedReason =
   | 'LEAD_BUSY'
   | 'AGENT_BUSY'
   | 'NOT_YOUR_LEAD';
+
+// Softphone consent (2026-12-12). The browser posts back what FreJun's consent
+// window handed it: a one-time `code` and the vendor account's `email`. The
+// backend exchanges it and never returns the refresh token.
+export const FreJunConnectDtoSchema = z.object({
+  code: z.string().min(1, 'code is required'),
+  email: z.string().email('email must be the FreJun account email'),
+});
+export type FreJunConnectDto = z.infer<typeof FreJunConnectDtoSchema>;
+
+/**
+ * What GET /api/telephony/softphone-session returns. Short-lived by design: the
+ * iframe authorizes with `accessToken`, and `expiresAt` lets the dock ask again
+ * before the call dies.
+ */
+export interface SoftphoneSessionDto {
+  accessToken: string;
+  frejunEmail: string;
+  expiresAt: string;
+}
