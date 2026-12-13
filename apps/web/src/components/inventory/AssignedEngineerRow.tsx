@@ -5,7 +5,8 @@
 // ADMIN/OWNER get a searchable picker over the project's ENGINEERs (one engineer
 // per villa; "Not assigned" unassigns). MANAGER sees the name read-only. Site
 // roles see nothing: an engineer's whole product is the villas assigned to them.
-import { Combobox, toast } from '@paalstack/react-ui';
+import { toast } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 
 import { useAssignUnitEngineer, type UnitRow } from '@/hooks/queries/inventory';
 import { useUsers } from '@/hooks/queries/users';

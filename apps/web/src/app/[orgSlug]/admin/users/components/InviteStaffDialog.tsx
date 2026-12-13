@@ -20,7 +20,8 @@
 // browser chrome. Without it the result step's link block pushes the footer
 // below the fold on a landscape phone and the dialog looks like it has no way
 // out - a failure already documented on the Create dialog.
-import { Button, Combobox, Dialog, Form, Input, Label, toast } from '@paalstack/react-ui';
+import { Button, Dialog, Form, Input, Label, toast } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { FormFieldItemType } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { LuChevronRight, LuUserPlus } from '@paalstack/react-icons/lu';

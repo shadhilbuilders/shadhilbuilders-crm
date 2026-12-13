@@ -38,12 +38,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  Combobox,
   Dialog,
   Heading,
   toast,
   TypographyP,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import {
   LuFolderKanban,
   LuKeyRound,

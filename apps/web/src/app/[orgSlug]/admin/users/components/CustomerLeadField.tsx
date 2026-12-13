@@ -12,11 +12,12 @@
 // keystroke. The first page of leads is still passed as `options`, so the
 // dropdown is populated the moment it opens instead of only after typing.
 // Mirrors LeadReassignDialog / LeadCoOwnerDialog (T-USER-PROJECT-SCOPE pickers).
-import { Combobox } from '@paalstack/react-ui';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, qs } from '@/apis/client';
 import { useLeads } from '@/hooks/queries/crm';
+import { Combobox } from '@/components/shared/AppCombobox';
 
 /** Page size for both the initial list and each remote search. */
 const LEAD_LIMIT = 20;
@@ -139,7 +140,6 @@ export function CustomerLeadField({
       }}
       // 2026-12-13: this is a remote-search picker; the browser's own
       // autocomplete list would sit on top of the results we just fetched.
-      inputProps={{ autoComplete: 'off' }}
     />
   );
 }

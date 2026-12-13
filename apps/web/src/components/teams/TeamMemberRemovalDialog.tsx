@@ -10,15 +10,8 @@
 // the removal-preview's own loading/error/zero-lead/eligible-picker states
 // on top, per the design doc's interaction-state matrix.
 import { useEffect, useRef, useState } from 'react';
-import {
-  Button,
-  Combobox,
-  Dialog,
-  Form,
-  toast,
-  TypographyMuted,
-  TypographyP,
-} from '@paalstack/react-ui';
+import { Button, Dialog, Form, toast, TypographyMuted, TypographyP } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { FormFieldItemType } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';

@@ -11,7 +11,6 @@
 // Audit module (T-AUDIT) returns `{ total, rows }` - useAuditLog unwraps.
 import {
   Button,
-  Combobox,
   Pagination,
   Table,
   TableBody,
@@ -22,6 +21,7 @@ import {
   Heading,
   TypographyP,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import { LuChevronDown, LuChevronRight } from '@paalstack/react-icons/lu';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 

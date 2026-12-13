@@ -21,7 +21,6 @@ import {
   AlertDialog,
   Badge,
   Button,
-  Combobox,
   Dialog,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -32,6 +31,7 @@ import {
   toast,
   TypographyP,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import { LuEllipsis, LuPlus } from '@paalstack/react-icons/lu';
 import { canLeadPhotos, type Role } from '@shadhil/api-types';
 

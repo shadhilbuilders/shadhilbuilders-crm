@@ -33,6 +33,7 @@ import { leadSyncNoteOf, useRescheduleVisit } from '@/hooks/queries/crm';
 import { useProjectSalesExecs, useTeamMembers } from '@/hooks/queries/users';
 import { useProjectId } from '@/lib/tenant-context';
 import { isAdminLike, useSessionUser } from '@/lib/session';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 // Mirrors RescheduleVisitDtoSchema. The date/time are separate native inputs
 // (yyyy-MM-dd / HH:mm) combined into one ISO datetime, with the same
@@ -222,6 +223,7 @@ export function RescheduleVisitDialog({
             options: salesExecOptions,
             placeholder: 'Keep the current person...',
             comboboxProps: {
+              inputProps: NO_AUTOFILL_INPUT_PROPS,
               emptyOptionMessage:
                 'No sales exec or manager available - add one to a team on this project',
               'data-qa': 'reschedule-visit-sales-exec',

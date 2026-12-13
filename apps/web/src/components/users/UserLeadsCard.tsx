@@ -26,7 +26,8 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
-import { Button, Combobox, DataTable, TypographyP } from '@paalstack/react-ui';
+import { Button, DataTable, TypographyP } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
 

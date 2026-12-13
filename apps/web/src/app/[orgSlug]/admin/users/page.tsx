@@ -23,7 +23,6 @@
 import {
   Avatar,
   Button,
-  Combobox,
   DataTable,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -35,6 +34,7 @@ import {
   Tooltip,
   TypographyP,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useDebouncedValue } from '@paalstack/react-hooks';

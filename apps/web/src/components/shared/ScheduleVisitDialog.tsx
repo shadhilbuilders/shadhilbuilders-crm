@@ -39,6 +39,7 @@ import { isAdminLike, useSessionUser } from '@/lib/session';
 import { canConductVisit, coOwnerClash } from '@/lib/visit-conductor';
 import { labelFor } from '@/lib/labels';
 import { SCHEDULABLE_LEAD_STATES } from '@shadhil/api-types';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 // The lead states that can accept a site visit come from
 // `@shadhil/api-types` (SCHEDULABLE_LEAD_STATES), NOT a local copy: the server
@@ -338,6 +339,7 @@ export function ScheduleVisitDialog({
             options: leadOptions,
             placeholder: 'Search a lead...',
             comboboxProps: {
+              inputProps: NO_AUTOFILL_INPUT_PROPS,
               emptyOptionMessage: 'No schedulable leads found',
               'data-qa': 'schedule-visit-lead',
               selectOptionAsValue: true,
@@ -373,6 +375,7 @@ export function ScheduleVisitDialog({
             options: salesExecOptions,
             placeholder: 'Search a sales exec...',
             comboboxProps: {
+              inputProps: NO_AUTOFILL_INPUT_PROPS,
               emptyOptionMessage:
                 'No sales exec or manager available - add one to a team on this project',
               'data-qa': 'schedule-visit-sales-exec',

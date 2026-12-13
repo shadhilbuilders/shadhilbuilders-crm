@@ -45,6 +45,7 @@ import {
   createLeadSchema,
   type CreateLeadSchema,
 } from './new-lead-form';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 type CreatedLead = { id: string };
 
@@ -250,6 +251,7 @@ export default function NewLeadPage() {
       description:
         'Optional. Defaults to the assignment rule; pick a specific staff member to assign directly to them.',
       comboboxProps: {
+        inputProps: NO_AUTOFILL_INPUT_PROPS,
         selectOptionAsValue: true,
         emptyOptionMessage: 'No assignable staff found.',
         loadingMessage: 'Loading staff...',

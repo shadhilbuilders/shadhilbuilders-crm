@@ -9,7 +9,8 @@
 // another engineer moves to this one (that engineer is notified).
 import { useMemo, useState } from 'react';
 
-import { Alert, Button, Checkbox, Combobox, TypographyP, toast } from '@paalstack/react-ui';
+import { Alert, Button, Checkbox, TypographyP, toast } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useAssignUserUnits, useInventoryUnits, type UnitRow } from '@/hooks/queries/inventory';

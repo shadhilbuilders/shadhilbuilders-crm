@@ -54,6 +54,22 @@ describe('LeadReassignFormBody', () => {
     expect(html).toContain(`More (${ASSIGN_REASON_SUGGESTIONS.length - 3})`);
   });
 
+  it('keeps the browser autofill list off the assignee search', () => {
+    const html = renderToStaticMarkup(
+      <LeadReassignFormBody currentOwnerId="owner-1" projectId={null} onSubmit={noopSubmit} />,
+    );
+    // Chrome stops honouring autocomplete="off" once it thinks a field is an
+    // address field, and it decides that from the placeholder: "name or email"
+    // is what put the owner's saved Gmail over the results.
+    expect(html).toMatch(/autocomplete="off"/i);
+    expect(html).toContain('data-form-type="other"');
+    expect(html).not.toMatch(/placeholder="[^"]*email/i);
+    // The guard must not cost us the label: Base UI takes the input's id from
+    // `name`, so pinning a name there replaces the id and orphans the label.
+    expect(html).toContain('for="assignee"');
+    expect(html).not.toContain('name="staff-search"');
+  });
+
   it('shows the reason as required', () => {
     const html = renderToStaticMarkup(
       <LeadReassignFormBody currentOwnerId="owner-1" projectId={null} onSubmit={noopSubmit} />,

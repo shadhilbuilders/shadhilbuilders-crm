@@ -14,16 +14,8 @@
 // Reassign -> POST /api/teams/:id/reassign-members (ADMIN/OWNER; omitting
 //   userIds moves EVERY member - the one-click bulk action).
 
-import {
-  AlertDialog,
-  Button,
-  Combobox,
-  Form,
-  Label,
-  Switch,
-  toast,
-  TypographyP,
-} from '@paalstack/react-ui';
+import { AlertDialog, Button, Form, Label, Switch, toast, TypographyP } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { FormFieldItemType } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMemo, useState } from 'react';

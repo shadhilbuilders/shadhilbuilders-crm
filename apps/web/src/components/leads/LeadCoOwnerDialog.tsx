@@ -29,6 +29,7 @@ import {
 import { useProjectId } from '@/lib/tenant-context';
 import { useUsers } from '@/hooks/queries/users';
 import { isLinkableStaffRole } from '@/lib/session';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 const FORM_ID = 'lead-co-owner-form';
 
@@ -123,11 +124,12 @@ export function CoOwnerFormBody({
       name: 'assignee' as const,
       label: 'Co-owner',
       required: true,
-      placeholder: 'Search staff by name or email...',
+      placeholder: 'Search staff by name...',
       options: defaultOptions,
       description:
         'A second staff member who can work the lead. Telecallers, sales executives or managers on this project. Start typing to search them.',
       comboboxProps: {
+        inputProps: NO_AUTOFILL_INPUT_PROPS,
         fetchOptions: fetchBound,
         fetchDebounce: 300,
         loadingMessage: 'Searching staff...',
@@ -135,7 +137,6 @@ export function CoOwnerFormBody({
         selectOptionAsValue: true,
         'data-qa': 'lead-co-owner-assignee',
         className: 'min-w-0',
-        inputProps: { autoComplete: 'off' },
       },
     },
     {

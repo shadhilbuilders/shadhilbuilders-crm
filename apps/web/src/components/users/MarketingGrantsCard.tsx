@@ -21,9 +21,9 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  Combobox,
   toast,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import { LuFolderKanban, LuPlus, LuX } from '@paalstack/react-icons/lu';
 
 import { useProjects } from '@/hooks/queries/projects';

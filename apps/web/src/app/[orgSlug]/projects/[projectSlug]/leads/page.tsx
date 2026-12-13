@@ -28,7 +28,6 @@
 //   URL state (D23): search survives back-navigation via useSearchParams.
 import {
   Button,
-  Combobox,
   Input,
   TooltipContent,
   TooltipProvider,
@@ -37,6 +36,7 @@ import {
   TypographyP,
   toast,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import { AlertDialog, Checkbox, DataTable, DataTableRowActions } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { LEAD_BUDGET_BANDS, LEAD_OWNER_UNASSIGNED, type LeadBudgetBand } from '@shadhil/api-types';
@@ -1117,7 +1117,6 @@ function LeadTable({
             // A multiple Combobox renders its text input through
             // `chipsInputProps` - `inputProps` never reaches the element with the
             // caret, so the browser autocomplete would stay on.
-            chipsInputProps={{ autoComplete: 'off' }}
           />
           {canFilterByOwner ? (
             <Combobox
@@ -1130,7 +1129,6 @@ function LeadTable({
               maxSelectedChips={1}
               className="min-w-0 sm:flex-1"
               data-qa="leads-owner-filter"
-              chipsInputProps={{ autoComplete: 'off' }}
             />
           ) : null}
           {isFiltered ? (

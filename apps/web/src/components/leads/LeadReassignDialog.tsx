@@ -36,6 +36,7 @@ import { useUsers } from '@/hooks/queries/users';
 import { useProjectId } from '@/lib/tenant-context';
 import { isLinkableStaffRole } from '@/lib/session';
 import { canRoleOwnState } from '@/lib/lead-transitions';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 const FORM_ID = 'lead-reassign-form';
 
@@ -182,11 +183,14 @@ export function LeadReassignFormBody({
       name: 'assignee' as const,
       label: 'Assign to',
       required: true,
-      placeholder: 'Search staff by name or email...',
+      // No "email" here: Chrome reads the placeholder, decides this is an
+      // address field, and draws its saved-address list over the results.
+      placeholder: 'Search staff by name...',
       options: defaultOptions,
       description:
-        'Telecallers, sales executives or managers on this project are assignable. Start typing to search them.',
+        'Telecallers, sales executives or managers on this project are assignable. Name or email both work.',
       comboboxProps: {
+        inputProps: NO_AUTOFILL_INPUT_PROPS,
         fetchOptions: fetchAssigneesBound,
         fetchDebounce: 300,
         loadingMessage: 'Searching staff...',
@@ -194,7 +198,6 @@ export function LeadReassignFormBody({
         selectOptionAsValue: true,
         'data-qa': 'lead-reassign-assignee',
         className: 'min-w-0',
-        inputProps: { autoComplete: 'off' },
       },
     },
     {

@@ -9,7 +9,8 @@
 // role is TELECALLER/SALES_EXEC/ENGINEER (an admin creating staff without
 // a team = "teamId is required"). The dialog shows the Team field only for
 // staff roles.
-import { Combobox, Form, toast } from '@paalstack/react-ui';
+import { Form, toast } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { FormFieldItemType } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';

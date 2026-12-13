@@ -23,12 +23,12 @@ import {
   AlertDialog,
   Badge,
   Button,
-  Combobox,
   DataTable,
   DataTableRowActions,
   TypographyP,
   toast,
 } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { useDebouncedValue } from '@paalstack/react-hooks';
 import {
@@ -502,8 +502,6 @@ export default function BookingsPage() {
               maxSelectedChips={2}
               className="max-w-96 min-w-48"
               data-qa="bookings-status-filter"
-
-              chipsInputProps={{ autoComplete: 'off' }}
             />
           }
           showPagination

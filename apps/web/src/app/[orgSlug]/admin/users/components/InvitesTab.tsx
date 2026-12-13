@@ -12,7 +12,8 @@
 //   empty   - copy + the Invite staff CTA, so the surface is never a dead end
 //   error   - role="alert" + a retry that calls refetch
 //   filled  - the table
-import { Button, Combobox, DataTable, Loading } from '@paalstack/react-ui';
+import { Button, DataTable, Loading } from '@paalstack/react-ui';
+import { Combobox } from '@/components/shared/AppCombobox';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useMemo, useState, type ReactNode } from 'react';
 

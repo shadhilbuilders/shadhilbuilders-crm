@@ -3,10 +3,10 @@
 // UserSelect (adapted from lramos33/big-calendar to @paalstack/react-ui
 // Combobox). Filters the calendar by sales exec. Only shows execs linked
 // to the active project (derived from the project's visits).
-import { Combobox } from '@paalstack/react-ui';
 
 import { useCalendar } from '../calendar-context';
 import { useMemo } from 'react';
+import { Combobox } from '@/components/shared/AppCombobox';
 
 export function UserSelect() {
   const { users, selectedUserId, setSelectedUserId } = useCalendar();

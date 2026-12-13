@@ -47,6 +47,7 @@ import { Skeleton } from '@/components/shared/Skeleton';
 import { LuArrowLeft } from '@paalstack/react-icons/lu';
 
 import { currencyIntl, formatMoneyInput } from '@/lib/format';
+import { NO_AUTOFILL_INPUT_PROPS } from '@/lib/no-autofill';
 
 // Client-side mirror of CreateBookingDto (packages/api-types/src/bookings.ts).
 // Numeric fields are kept as strings in the form and coerced on submit
@@ -332,6 +333,7 @@ function NewBookingPageInner() {
             options: leadOptions,
             placeholder: 'Search a lead...',
             comboboxProps: {
+              inputProps: NO_AUTOFILL_INPUT_PROPS,
               emptyOptionMessage: 'No bookable leads found',
               selectOptionAsValue: true,
               'data-qa': 'booking-lead-id',
@@ -346,6 +348,7 @@ function NewBookingPageInner() {
             placeholder: 'Search an available unit...',
             description: 'Available units in this project. A booking holds the unit.',
             comboboxProps: {
+              inputProps: NO_AUTOFILL_INPUT_PROPS,
               emptyOptionMessage: 'No available units in this project',
               selectOptionAsValue: true,
               'data-qa': 'booking-unit-id',
