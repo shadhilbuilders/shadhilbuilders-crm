@@ -1172,20 +1172,96 @@ export function useSendContactMessage(contactId: string) {
   });
 }
 
+/** Clear one thread's unread count in a conversations payload, and move the total with it. */
+export function clearThreadUnread(
+  data: ChatConversationsResult | undefined,
+  thread: { leadId?: string; contactId?: string },
+): ChatConversationsResult | undefined {
+  if (data === undefined) return undefined;
+  let cleared = 0;
+  const rows = data.rows.map((row) => {
+    const isTarget =
+      thread.contactId !== undefined
+        ? row.threadKind === 'CONTACT' && row.threadId === thread.contactId
+        : row.threadKind === 'LEAD' && row.threadId === thread.leadId;
+    if (!isTarget || row.unreadCount === 0) return row;
+    cleared += row.unreadCount;
+    return { ...row, unreadCount: 0 };
+  });
+  return cleared === 0
+    ? data
+    : { ...data, rows, totalUnread: Math.max(0, data.totalUnread - cleared) };
+}
+
+/** Clear one lead's unread flag in the internal inbox, and move the total with it. */
+export function clearInternalUnread(
+  data: InternalConversationsResult | undefined,
+  leadId: string | undefined,
+): InternalConversationsResult | undefined {
+  if (data === undefined || leadId === undefined) return data;
+  let cleared = 0;
+  const rows = data.rows.map((row) => {
+    if (row.leadId !== leadId || !row.unread) return row;
+    cleared += 1;
+    return { ...row, unread: false };
+  });
+  return cleared === 0
+    ? data
+    : { ...data, rows, totalUnread: Math.max(0, data.totalUnread - cleared) };
+}
+
 /** POST /api/chat/read - clear THIS user's unread badge for a thread. */
 export function useMarkChatRead() {
   const queryClient = useQueryClient();
+  const chatKey = { queryKey: ['chat-conversations'] as const };
+  const internalKey = { queryKey: ['internal-conversations'] as const };
   return useMutation({
     // 2026-12-13: `kind` keys the read position, so reading the WhatsApp thread
     // cannot clear the internal-notes unread (and the reverse). Omitted, it
     // stays CUSTOMER for every existing caller.
     mutationFn: (thread: { leadId?: string; contactId?: string; kind?: 'CUSTOMER' | 'INTERNAL' }) =>
       api<{ ok: true }>('/chat/read', { method: 'POST', json: thread }),
-    onSuccess: (_data, thread) => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+    /**
+     * Opening a thread is a promise the list has to keep immediately.
+     *
+     * Measured before this existed: the clicked WhatsApp row kept its "1 unread"
+     * badge for 1679ms while the refetch ran (the internal list took 242ms). A
+     * count that survives the click it was answering reads as the click not
+     * registering, and the aggregate total drops while the row still disagrees
+     * with it. So row and total move together, on the click.
+     */
+    onMutate: async (thread) => {
+      await queryClient.cancelQueries(chatKey);
+      const chatSnapshots = queryClient.getQueriesData<ChatConversationsResult>(chatKey);
+      queryClient.setQueriesData<ChatConversationsResult>(chatKey, (old) =>
+        clearThreadUnread(old, thread),
+      );
+
+      let internalSnapshots: ReadonlyArray<
+        readonly [unknown, InternalConversationsResult | undefined]
+      > = [];
       if (thread.kind === 'INTERNAL') {
-        void queryClient.invalidateQueries({ queryKey: ['internal-conversations'] });
+        await queryClient.cancelQueries(internalKey);
+        internalSnapshots = queryClient.getQueriesData<InternalConversationsResult>(internalKey);
+        queryClient.setQueriesData<InternalConversationsResult>(internalKey, (old) =>
+          clearInternalUnread(old, thread.leadId),
+        );
       }
+
+      return { chatSnapshots, internalSnapshots };
+    },
+    onError: (_error, _thread, context) => {
+      // The write failed: put the counts back rather than leave a lie on screen.
+      for (const [key, data] of context?.chatSnapshots ?? []) {
+        if (data !== undefined) queryClient.setQueryData(key as readonly unknown[], data);
+      }
+      for (const [key, data] of context?.internalSnapshots ?? []) {
+        if (data !== undefined) queryClient.setQueryData(key as readonly unknown[], data);
+      }
+    },
+    onSettled: (_data, _error, thread) => {
+      void queryClient.invalidateQueries(chatKey);
+      if (thread.kind === 'INTERNAL') void queryClient.invalidateQueries(internalKey);
     },
   });
 }
