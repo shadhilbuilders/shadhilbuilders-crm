@@ -183,23 +183,33 @@ export function ChatThreadPanel({
     setPending(null);
   }, [thread.kind, thread.id]);
 
-  // Opening a thread clears THIS user's unread badge. Keyed on the thread so
-  // switching conversations marks each one as it is read.
-  // Marks the thread read when it is opened. Deliberately keyed on the thread
-  // identity only: including the mutation object would re-fire this write on
-  // every render (it is a new object each time), turning a single read-mark
-  // into a request per keystroke.
+  // Opening a thread clears THIS user's unread badge, and a message that lands
+  // while the thread is open has to clear it again: otherwise the list re-flags
+  // the row the moment the next inbound arrives and the badge starts blinking at
+  // somebody who is already reading. Keyed on the thread identity plus the
+  // newest inbound, and on nothing else - the mutation object is new on every
+  // render, so including it would turn one read-mark into a request per
+  // keystroke (the reason this was already held in a ref).
   const markReadRef = useRef(markRead);
   markReadRef.current = markRead;
-  useEffect(() => {
-    const payload = isContact ? { contactId: thread.id } : { leadId: thread.id };
-    markReadRef.current.mutate(payload);
-  }, [isContact, thread.id]);
 
   const rows = useMemo<WireMessage[]>(() => {
     const data = query.data;
     return Array.isArray(data) ? (data as WireMessage[]) : [];
   }, [query.data]);
+
+  const latestInboundId = useMemo(() => {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      if (row !== undefined && row.direction === 'IN') return row.id;
+    }
+    return null;
+  }, [rows]);
+
+  useEffect(() => {
+    const payload = isContact ? { contactId: thread.id } : { leadId: thread.id };
+    markReadRef.current.mutate(payload);
+  }, [isContact, thread.id, latestInboundId]);
 
   const grouped = useMemo(() => withDateSeparators(rows, new Date()), [rows]);
 

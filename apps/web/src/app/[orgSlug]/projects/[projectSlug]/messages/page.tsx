@@ -38,7 +38,7 @@ import {
 } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
 import { LuArrowLeft, LuMessageSquareText } from '@paalstack/react-icons/lu';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { LeadChatPane, initials } from '@/components/shared/LeadChatPane';
 import { NoteColorButtons, noteTintOf } from '@/components/shared/NoteColorButtons';
@@ -79,12 +79,18 @@ export default function MessagesPage() {
   const selected = rows.find((r) => r.leadId === selectedLeadId) ?? null;
 
   // Opening a thread is the read action: keyed on kind INTERNAL, so it clears
-  // only this inbox's count.
+  // only this inbox's count. It re-fires when the open thread's newest note
+  // changes (its `lastAt` moves), because a note that lands while you are
+  // reading would otherwise re-flag the row and put the badge back on screen.
+  // The mutation is held in a ref for the same reason ChatThreadPanel does it:
+  // the object is new on every render and would re-fire the write per keystroke.
+  const markReadRef = useRef(markRead);
+  markReadRef.current = markRead;
+  const openThreadLastAt = selected?.lastAt ?? null;
   useEffect(() => {
     if (selectedLeadId === null) return;
-    markRead.mutate({ leadId: selectedLeadId, kind: 'INTERNAL' });
-    // `markRead.mutate` is a stable identity; the open thread is the trigger.
-  }, [selectedLeadId]);
+    markReadRef.current.mutate({ leadId: selectedLeadId, kind: 'INTERNAL' });
+  }, [selectedLeadId, openThreadLastAt]);
 
   if (!mounted || sessionPending) {
     return <Skeleton variant="list" count={4} />;
