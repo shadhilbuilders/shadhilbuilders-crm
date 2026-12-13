@@ -437,6 +437,9 @@ function TransitionLeadForm({
                   loss vocabulary, not the reassignment one. */}
               <ReasonSuggestions
                 phrases={LOSS_REASON_SUGGESTIONS}
+                // Same three-then-More rule as the assign dialogs: one behaviour
+                // for the component, wherever it is mounted.
+                visibleCount={3}
                 value={reason}
                 onChange={(next) => {
                   setReason(next);

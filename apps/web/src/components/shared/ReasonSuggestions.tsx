@@ -20,7 +20,7 @@
 // would otherwise fire the mutation halfway through the form.
 import { useState } from 'react';
 
-import { Button, Popover, ScrollArea } from '@paalstack/react-ui';
+import { Button, Popover } from '@paalstack/react-ui';
 
 /**
  * What a manager tells the person taking a lead over (2026-12-13, owner's list).
@@ -35,11 +35,14 @@ import { Button, Popover, ScrollArea } from '@paalstack/react-ui';
  * status-change field, which is why they are a separate list.
  */
 export const ASSIGN_REASON_SUGGESTIONS = [
+  // Ordered by how often the theme repeats across the owner's six groups: "contact
+  // the customer" appears in four of them, "follow up" in four, site visits in
+  // three. The three most repeated are the three that show inline.
   'Please contact this lead as soon as possible.',
   'Call the customer and understand their requirements.',
-  'Connect with the customer and share the relevant property details.',
+  'Follow up with the customer and update the lead status.',
   'Please take ownership of this lead and follow up regularly.',
-  'Verify the lead details and update the CRM.',
+  'Connect with the customer and share the relevant property details.',
   "Check the customer's availability and schedule a site visit.",
   'Explain the project details and encourage a property visit.',
   'Share the latest project updates with the customer.',
@@ -135,8 +138,15 @@ export function ReasonSuggestions({
     setMoreOpen(false);
   };
 
-  const inline = visibleCount === undefined ? phrases : phrases.slice(0, visibleCount);
-  const hidden = phrases.length - inline.length;
+  // The popover is the TAIL, not a second copy of the row: anything already on
+  // screen beside the trigger would be a duplicate the operator has to skip past.
+  //
+  // Collapse only when there is a real tail to hide. A five-item list that keeps
+  // three on screen and buries two behind "More" is more clicks for less, so it
+  // stays flat; the ten-item assignment list is what the cap is for.
+  const collapse = visibleCount !== undefined && phrases.length - visibleCount > 2;
+  const inline = collapse ? phrases.slice(0, visibleCount) : phrases;
+  const hiddenPhrases = collapse ? phrases.slice(visibleCount) : [];
 
   const chip = (phrase: string, qa: string) => (
     <Button
@@ -161,27 +171,32 @@ export function ReasonSuggestions({
     >
       {inline.map((phrase) => chip(phrase, 'reassign-reason-suggestion'))}
 
-      {hidden > 0 ? (
+      {hiddenPhrases.length > 0 ? (
         <Popover
           open={moreOpen}
           onOpenChange={setMoreOpen}
           trigger={
             <Button type="button" variant="ghost" size="sm" data-qa="reassign-reason-more">
-              More ({hidden})
+              More ({hiddenPhrases.length})
             </Button>
           }
-          contentClassName="w-80 max-w-[calc(100vw-2rem)] p-2"
-          contentProps={{ align: 'start' }}
+          contentClassName="w-[22rem] max-w-[calc(100vw-2rem)] p-3"
+          // To the RIGHT of the trigger: the dialog is 500px tall in a 900px
+          // viewport, so above the button there are only ~230px - not enough for
+          // seven two-line chips, which is what clipped the last one. Beside it
+          // there is the rest of the screen.
+          contentProps={{ align: 'start', side: 'right', sideOffset: 8 }}
           content={
-            <div className="space-y-1.5">
-              <p className="text-muted-foreground px-0.5 text-xs">All suggestions</p>
-              {/* Fixed height on purpose: ScrollArea needs one to scroll, and a
-                  popover that grows with its list runs off a laptop screen. */}
-              <ScrollArea className="h-56">
-                <div className="flex flex-col gap-1.5 pr-2">
-                  {phrases.map((phrase) => chip(phrase, 'reassign-reason-more-option'))}
+            <div className="space-y-2">
+              <p className="text-muted-foreground text-xs">More suggestions</p>
+              {/* Grows with the list and stops at a cap, so seven two-line chips
+                  fit whole on a laptop and start scrolling only past ~9. A fixed
+                  height clipped the last one and looked like a broken box. */}
+              <div className="max-h-[min(60vh,20rem)] overflow-y-auto pr-1 pb-1">
+                <div className="flex flex-col gap-2">
+                  {hiddenPhrases.map((phrase) => chip(phrase, 'reassign-reason-more-option'))}
                 </div>
-              </ScrollArea>
+              </div>
             </div>
           }
         />

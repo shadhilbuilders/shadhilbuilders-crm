@@ -139,7 +139,32 @@ describe('progressive disclosure: three inline, the rest behind More', () => {
     expect(document.querySelectorAll('[data-qa="reassign-reason-more-option"]')).toHaveLength(0);
   });
 
-  it('lists every suggestion in the popover and writes the one that is picked', async () => {
+  it('lists only the suggestions that are NOT already on screen', async () => {
+    const host = await mount(
+      <ReasonSuggestions
+        value=""
+        onChange={vi.fn()}
+        phrases={ASSIGN_REASON_SUGGESTIONS}
+        visibleCount={3}
+      />,
+    );
+
+    await click(host, '[data-qa="reassign-reason-more"]');
+
+    const inline = [...host.querySelectorAll('[data-qa="reassign-reason-suggestion"]')].map(
+      (c) => c.textContent,
+    );
+    const options = [...document.querySelectorAll('[data-qa="reassign-reason-more-option"]')];
+    const popover = options.map((o) => o.textContent);
+
+    // The tail, in order - not a second copy of the row beside the trigger.
+    expect(popover).toEqual([...ASSIGN_REASON_SUGGESTIONS.slice(3)]);
+    expect(popover.some((phrase) => inline.includes(phrase))).toBe(false);
+    // Together the two lists cover the vocabulary exactly once.
+    expect([...inline, ...popover]).toEqual([...ASSIGN_REASON_SUGGESTIONS]);
+  });
+
+  it('writes the phrase picked from the popover and closes it', async () => {
     const onChange = vi.fn();
     const host = await mount(
       <ReasonSuggestions
@@ -151,17 +176,27 @@ describe('progressive disclosure: three inline, the rest behind More', () => {
     );
 
     await click(host, '[data-qa="reassign-reason-more"]');
-
     const options = [...document.querySelectorAll('[data-qa="reassign-reason-more-option"]')];
-    expect(options.map((o) => o.textContent)).toEqual([...ASSIGN_REASON_SUGGESTIONS]);
-
     const last = ASSIGN_REASON_SUGGESTIONS[ASSIGN_REASON_SUGGESTIONS.length - 1];
     const target = options.find((o) => o.textContent === last) as HTMLButtonElement;
+
     await act(async () => {
       target.click();
     });
 
     expect(onChange).toHaveBeenCalledWith(last);
+    expect(document.querySelectorAll('[data-qa="reassign-reason-more-option"]')).toHaveLength(0);
+  });
+
+  it('stays flat when the tail behind More would be two items', async () => {
+    // A five-item list keeps all five: burying two behind "More" is more clicks
+    // for less. The cap is for the long lists.
+    const five = ASSIGN_REASON_SUGGESTIONS.slice(0, 5);
+    const host = await mount(
+      <ReasonSuggestions value="" onChange={vi.fn()} phrases={five} visibleCount={3} />,
+    );
+    expect(host.querySelectorAll('[data-qa="reassign-reason-suggestion"]')).toHaveLength(5);
+    expect(host.querySelector('[data-qa="reassign-reason-more"]')).toBeNull();
   });
 
   it('leaves every chip visible when no limit is given', async () => {
