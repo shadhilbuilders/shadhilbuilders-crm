@@ -333,6 +333,21 @@ function LeadInboxPageInner() {
     syncUrl(next); // URL carries the server-effective search (≥2 chars)
   }
 
+  // ONE CLICK, ONE URL WRITE (2026-12-13). Clear used to call the three appliers
+  // in sequence, and the last one won: `applyOwners` rebuilt the query from
+  // `serverSearch`, which still held the search being cleared, so `q` went
+  // straight back into the address bar. The boxes emptied and the URL kept the
+  // search - and a reload or a back-navigation then filtered by it again.
+  function clearFilters() {
+    setSearch('');
+    setPage(1);
+    setSelectedStates([]);
+    setSelectedOwners([]);
+    // Not syncUrl('', []): this is the one place that knowingly leaves the URL
+    // with no filter parameters at all, whatever the closures still believe.
+    router.replace('?', { scroll: false });
+  }
+
   function applyStates(next: string[]) {
     setSelectedStates(next);
     setPage(1); // a new filter starts back at page 1
@@ -520,6 +535,7 @@ function LeadInboxPageInner() {
           isFiltered={isFiltered}
           search={search}
           onSearchChange={applySearch}
+          onClearAllFilters={clearFilters}
           agingTick={agingTick}
           onEdit={(row) => {
             setEditTarget(row);
@@ -725,6 +741,7 @@ function LeadTable({
   isFiltered,
   search,
   onSearchChange,
+  onClearAllFilters,
   agingTick,
   onEdit,
   onDelete,
@@ -759,6 +776,8 @@ function LeadTable({
   isFiltered: boolean;
   search: string;
   onSearchChange: (next: string) => void;
+  /** Resets search, status, owner and the URL together - the page owns all four. */
+  onClearAllFilters: () => void;
   /** Shared aging heartbeat from the page - also drives the summary KPI refetch. */
   agingTick: number;
   onEdit: (row: LeadRow) => void;
@@ -812,11 +831,13 @@ function LeadTable({
   }, [searchInput, onSearchChange]);
 
   const onClearFilters = useCallback(() => {
+    // The input keeps its own copy so its debounce does not fight the URL sync.
+    // Clear it here too, and move `emitted` with it - otherwise the pending
+    // debounce would see a difference and push the old text back 300ms later.
+    emitted.current = '';
     setSearchInput('');
-    onSearchChange('');
-    onStatesChange([]);
-    onOwnersChange([]);
-  }, [onSearchChange, onStatesChange, onOwnersChange]);
+    onClearAllFilters();
+  }, [onClearAllFilters]);
 
   const columns = useMemo<DataTableColumnDef<LeadRow>[]>(
     () => [
