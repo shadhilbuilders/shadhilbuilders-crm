@@ -434,83 +434,88 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
         }
       />
 
-      {/* Counts, not charts. Each count doubles as a filter, which is why
- KpiStrip gained an additive `onClick` (see dashboard-shared.tsx). */}
-      {statsQuery.isLoading ? (
-        <Skeleton variant="kpi" aria-label="Loading counts" />
-      ) : (
-        <KpiStrip
-          items={[
-            {
-              label: isExec ? 'My pipeline' : 'Needs a call now',
-              // `ordered.length` is the loaded page (limit 100) and silently
-              // under-reports above that; the envelope total is the same query's
-              // real count.
-              value: isExec ? String(queueTotal) : String(overdueCount),
-              // A bare "0" reads as a broken counter, so a zero says WHY it is
-              // zero. The "have no project" branch is gone with the constraint
-              // that made it reachable - every lead belongs to a project now.
-              sub: isExec
-                ? 'in my name'
-                : overdueCount === 0
-                  ? 'none overdue'
-                  : 'overdue first touch',
-              onClick: () => setFilter((f) => (f === 'overdue' ? 'all' : 'overdue')),
-              active: filter === 'overdue',
-              // Urgent red + a missed-call glyph: for the exec view this is "my
-              // pipeline", which is not urgent, but it is still the card they
-              // act on first - so it keeps the leading, most-prominent tone.
-              tone: 'urgent',
-              Icon: LuPhoneMissed,
-            },
-            {
-              label: 'New today',
-              value: String(newToday),
-              // T-STATUS-ONE-TRUTH (2026-09-28): says what the server actually
-              // counts. The value is now "created since midnight AND still NEW"
-              // - the old sub-text read "created in the last 24h" while the
-              // query used midnight and ignored state, so the caption and the
-              // number disagreed on every card.
-              sub: 'still new, since midnight',
-              // Filterable like the two cards beside it (owner, 2026-12-08):
-              // the count and the list under it are the same predicate, so
-              // clicking it can never show a list that disagrees.
-              onClick: () => setFilter((f) => (f === 'new' ? 'all' : 'new')),
-              active: filter === 'new',
-              tone: 'new',
-              Icon: LuUserPlus,
-            },
-            {
-              label: "Today's visits",
-              value: String(visitsTodayOpen),
-              sub:
-                visitsTodayOpen > 0
-                  ? `${visits.length} listed below${visitsTodayDone > 0 ? `, ${visitsTodayDone} done` : ''}`
-                  : visitsTodayDone > 0
-                    ? `all done, ${visitsTodayDone} today`
-                    : 'none scheduled',
-              onClick: () => setFilter((f) => (f === 'visits' ? 'all' : 'visits')),
-              active: filter === 'visits',
-              tone: 'today',
-              Icon: LuCalendarCheck,
-            },
-            // The exec already has "My pipeline" above, which is this same
-            // number. Two cards with one value made the strip look broken.
-            ...(isExec
-              ? []
-              : ([
-                  {
-                    label: isTelecaller ? 'In my queue' : 'Leads to work',
-                    // Server total, NOT `ordered.length` - see `queueTotal`.
-                    value: String(queueTotal),
-                    sub: 'need action',
-                    tone: 'pipeline',
-                    Icon: LuListChecks,
-                  },
-                ] as Kpi[])),
-          ]}
-        />
-      )}
+      {/*
+        Counts, not charts. Each count doubles as a filter, which is why
+        KpiStrip gained an additive `onClick` (see dashboard-shared.tsx).
+
+        Loading is the STRIP's own state now (2026-12-13, owner): it renders the
+        same four cards with shimmer bars inside them instead of a separate
+        generic block, so the queue below does not jump when the numbers land.
+        The items array is passed even while loading because it carries the
+        labels and tones the placeholders are shaped from.
+      */}
+      <KpiStrip
+        loading={statsQuery.isLoading}
+        items={[
+          {
+            label: isExec ? 'My pipeline' : 'Needs a call now',
+            // `ordered.length` is the loaded page (limit 100) and silently
+            // under-reports above that; the envelope total is the same query's
+            // real count.
+            value: isExec ? String(queueTotal) : String(overdueCount),
+            // A bare "0" reads as a broken counter, so a zero says WHY it is
+            // zero. The "have no project" branch is gone with the constraint
+            // that made it reachable - every lead belongs to a project now.
+            sub: isExec
+              ? 'in my name'
+              : overdueCount === 0
+                ? 'none overdue'
+                : 'overdue first touch',
+            onClick: () => setFilter((f) => (f === 'overdue' ? 'all' : 'overdue')),
+            active: filter === 'overdue',
+            // Urgent red + a missed-call glyph: for the exec view this is "my
+            // pipeline", which is not urgent, but it is still the card they
+            // act on first - so it keeps the leading, most-prominent tone.
+            tone: 'urgent',
+            Icon: LuPhoneMissed,
+          },
+          {
+            label: 'New today',
+            value: String(newToday),
+            // T-STATUS-ONE-TRUTH (2026-09-28): says what the server actually
+            // counts. The value is now "created since midnight AND still NEW"
+            // - the old sub-text read "created in the last 24h" while the
+            // query used midnight and ignored state, so the caption and the
+            // number disagreed on every card.
+            sub: 'still new, since midnight',
+            // Filterable like the two cards beside it (owner, 2026-12-08):
+            // the count and the list under it are the same predicate, so
+            // clicking it can never show a list that disagrees.
+            onClick: () => setFilter((f) => (f === 'new' ? 'all' : 'new')),
+            active: filter === 'new',
+            tone: 'new',
+            Icon: LuUserPlus,
+          },
+          {
+            label: "Today's visits",
+            value: String(visitsTodayOpen),
+            sub:
+              visitsTodayOpen > 0
+                ? `${visits.length} listed below${visitsTodayDone > 0 ? `, ${visitsTodayDone} done` : ''}`
+                : visitsTodayDone > 0
+                  ? `all done, ${visitsTodayDone} today`
+                  : 'none scheduled',
+            onClick: () => setFilter((f) => (f === 'visits' ? 'all' : 'visits')),
+            active: filter === 'visits',
+            tone: 'today',
+            Icon: LuCalendarCheck,
+          },
+          // The exec already has "My pipeline" above, which is this same
+          // number. Two cards with one value made the strip look broken.
+          ...(isExec
+            ? []
+            : ([
+                {
+                  label: isTelecaller ? 'In my queue' : 'Leads to work',
+                  // Server total, NOT `ordered.length` - see `queueTotal`.
+                  value: String(queueTotal),
+                  sub: 'need action',
+                  tone: 'pipeline',
+                  Icon: LuListChecks,
+                },
+              ] as Kpi[])),
+        ]}
+      />
 
       {statsQuery.error !== null && statsQuery.error !== undefined ? (
         <div

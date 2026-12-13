@@ -49,7 +49,7 @@ import {
 import { z } from 'zod';
 
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
-import { LeadsService, type LeadListResult, type LeadRow } from './leads.service';
+import { LeadsService, type LeadFacets, type LeadListResult, type LeadRow } from './leads.service';
 
 /**
  * POST /api/leads/import body (2026-12-11). The CSV travels as text, so the
@@ -176,6 +176,25 @@ export class LeadsController {
       }
     }
     return this.leads.badgeCount(req.user!, projectId);
+  }
+
+  /**
+   * GET /api/leads/facets - per-option counts for the inbox filters.
+   *
+   * Sits ABOVE `@Get(':id')` for the same load-bearing reason `badge` and
+   * `export.csv` do: Nest matches in declaration order, so below it this path
+   * would be read as a lead id.
+   */
+  @Get('facets')
+  @ApiOperation({
+    summary:
+      'Counts behind each status and owner filter option, scoped by the same RLS conditions as the list. Facet semantics: each number drops only its own filter.',
+  })
+  async facets(
+    @Req() req: AuthedRequest,
+    @Query() query: Record<string, unknown>,
+  ): Promise<LeadFacets> {
+    return this.leads.facets(req.user!, parseFilter(query));
   }
 
   /**

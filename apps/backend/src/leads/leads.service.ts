@@ -269,6 +269,20 @@ export interface LeadListResult {
   newTodayCount: number;
 }
 
+/**
+ * Per-option counts for the Lead Inbox filters (owner, 2026-12-13).
+ *
+ * `states` and `owners` are keyed the way the filter values are, `total` is the
+ * current filter count, and `unassigned` is broken out because `null` cannot be
+ * a key in a `Record<string, number>` map of owner ids.
+ */
+export interface LeadFacets {
+  states: Record<string, number>;
+  owners: Record<string, number>;
+  unassigned: number;
+  total: number;
+}
+
 @Injectable()
 export class LeadsService {
   constructor(
@@ -960,6 +974,81 @@ export class LeadsService {
           SELECT COUNT(*) AS c FROM "Lead" ${whereSql}
         `);
       return { newLeads: Number(count?.c ?? 0) };
+    });
+  }
+
+  /**
+   * GET /api/leads/facets - how many leads sit behind each filter option.
+   *
+   * Owner, 2026-12-13: "show the count in the filter options". A count nobody
+   * can act on is a number; a count on the option itself answers the question
+   * the operator is actually asking - "is there anything in Won before I spend a
+   * click finding out it is empty".
+   *
+   * Facet semantics, not a naive per-option count:
+   *   - `states` ignores the STATE filter but keeps the owner filter and the
+   *     search, so switching status shows what that status would return.
+   *   - `owners` ignores the OWNER filter but keeps status and search.
+   *   - `total` is the current filter with nothing dropped.
+   * Each number is therefore a preview of the result of clicking that option,
+   * which is the only reading that stays true while other filters are on.
+   *
+   * Runs inside withRlsContext with the SAME `listConditions` builder as the
+   * list, so a count can never advertise a lead the actor is not allowed to see.
+   */
+  async facets(actor: JwtPayload, dto: LeadFilterDto): Promise<LeadFacets> {
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const client = tx as unknown as PrismaClient;
+
+      const countWhere = async (without: Partial<LeadFilterDto>): Promise<Prisma.Sql> => {
+        const conditions = await this.listConditions(client, actor, {
+          ...dto,
+          ...without,
+        } as LeadFilterDto);
+        return conditions.length > 0
+          ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+          : Prisma.empty;
+      };
+
+      const groupBy = async (
+        column: 'state' | 'ownerId',
+        without: Partial<LeadFilterDto>,
+      ): Promise<Map<string, number>> => {
+        const whereSql = await countWhere(without);
+        const rows = await tx.$queryRaw<Array<{ key: string | null; c: bigint }>>(
+          Prisma.sql`
+            SELECT "${Prisma.raw(column)}" AS key, COUNT(*) AS c
+            FROM "Lead"
+            ${whereSql}
+            GROUP BY "${Prisma.raw(column)}"
+          `,
+        );
+        return new Map(rows.map((row) => [row.key ?? 'UNASSIGNED', Number(row.c)]));
+      };
+
+      const [stateRows, ownerRows, totalWhere] = await Promise.all([
+        groupBy('state', { state: undefined }),
+        groupBy('ownerId', { ownerId: undefined }),
+        countWhere({}),
+      ]);
+
+      const [totalRow] = await tx.$queryRaw<Array<{ c: bigint }>>(
+        Prisma.sql`SELECT COUNT(*) AS c FROM "Lead" ${totalWhere}`,
+      );
+
+      const states: Record<string, number> = {};
+      for (const [key, count] of stateRows) states[key] = count;
+      const owners: Record<string, number> = {};
+      for (const [key, count] of ownerRows) {
+        if (key !== 'UNASSIGNED') owners[key] = count;
+      }
+
+      return {
+        states,
+        owners,
+        unassigned: ownerRows.get('UNASSIGNED') ?? 0,
+        total: Number(totalRow?.c ?? 0),
+      };
     });
   }
 

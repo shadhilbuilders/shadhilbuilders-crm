@@ -173,6 +173,48 @@ export type LeadsEnvelope = {
   newTodayCount: number;
 };
 
+/**
+ * Per-option counts behind the Lead Inbox filters (owner, 2026-12-13).
+ *
+ * Facet semantics live on the server: `states` keeps the owner filter and the
+ * search but drops the status filter, `owners` the mirror, `total` drops
+ * nothing. So each number is a preview of clicking that option, which is the
+ * only reading that stays true with other filters applied.
+ */
+export type LeadFacets = {
+  states: Record<string, number>;
+  owners: Record<string, number>;
+  unassigned: number;
+  total: number;
+};
+
+/**
+ * Counts for the filter dropdowns. Same query string as the list so the numbers
+ * and the rows are one predicate, and a slower refetch never flashes a count
+ * that disagrees with the table underneath.
+ */
+export function useLeadFacets(filter: LeadFilterInput = {}): LeadFacets | null {
+  const query = useQuery({
+    queryKey: ['leads', 'facets', filter] as const,
+    queryFn: ({ signal }) =>
+      api<LeadFacets>(
+        `/leads/facets${qs({
+          state: filter.state?.join(','),
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
+          linkedUserId: filter.linkedUserId,
+          teamId: filter.teamId,
+          projectId: filter.projectId,
+          search: filter.search,
+          createdFrom: filter.createdFrom,
+          createdTo: filter.createdTo,
+        })}`,
+        { signal },
+      ),
+    staleTime: 15_000,
+  });
+  return query.data ?? null;
+}
+
 export function useLeadsEnvelope(filter: LeadFilterInput = {}): LeadsEnvelope | null {
   const query = useQuery({
     queryKey: ['leads', filter] as const,

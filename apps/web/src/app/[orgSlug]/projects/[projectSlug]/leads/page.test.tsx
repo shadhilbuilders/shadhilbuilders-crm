@@ -43,6 +43,9 @@ vi.mock('@/hooks/queries/crm', async (importOriginal) => {
     ...actual,
     useLeads: vi.fn(),
     useLeadsEnvelope: vi.fn(() => null),
+    // 2026-12-13: per-option counts. Mocked for the same reason as the rest -
+    // the real hook is a react-query query and this suite has no provider.
+    useLeadFacets: vi.fn(() => null),
     useDeleteLead: vi.fn(() => ({
       mutate: vi.fn(),
       isPending: false,
@@ -152,7 +155,24 @@ describe('LeadInboxPage - state matrix (rewritten)', () => {
     expect(html).toContain('data-qa="data-table-row-actions-button"');
     // Storybook ToolbarWithRightSideContent pattern: search lives in the
     // toolbar + the create button is the toolbar's right-side content.
-    expect(html).toContain('data-qa="data-table-search-input"');
+    //
+    // 2026-12-13: the search box is OUR Input now (the DataTable's own `search`
+    // prop renders at a fixed width in a separate lane, which is what stopped the
+    // three controls lining up). Same placeholder, same job, new marker.
+    expect(html).toContain('data-qa="leads-search"');
+    expect(html).toContain('Search by name or phone...');
+    // OWNER, 2026-12-13: search + status + owner are ONE row of equal columns
+    // from `sm` up and stacked below it. Pinned as classes because jsdom has no
+    // layout: the three controls must share a single flex container and each
+    // carry `sm:flex-1`, which is the whole fix for the misalignment.
+    expect(html).toContain('data-qa="leads-toolbar"');
+    // The Combobox does not forward `data-qa` to its root (a known trap in this
+    // repo), so the filters are pinned by their placeholders instead.
+    expect(html).toContain('Filter by status');
+    expect(html).toContain('Filter by owner');
+    expect(html.match(/sm:flex-1/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(html).toContain('flex-col');
+    expect(html).toContain('sm:flex-row');
     expect(html).toContain('data-qa="data-table-toolbar-right-side-content"');
     expect(html).toContain('data-qa="new-lead-button"');
   });

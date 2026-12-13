@@ -43,6 +43,41 @@ function markup(items: Parameters<typeof KpiStrip>[0]['items']): string {
   return renderToStaticMarkup(<KpiStrip items={items} />);
 }
 
+/** OWNER, 2026-12-13: "show Skeleton loading for kpi-card-status". */
+describe('KpiStrip loading state', () => {
+  const items: Parameters<typeof KpiStrip>[0]['items'] = [
+    { label: 'Needs a call now', value: '6', tone: 'urgent', Icon: LuPhoneMissed },
+    { label: 'New today', value: '2', tone: 'new', Icon: LuUserPlus },
+    { label: "Today's visits", value: '3', tone: 'today', Icon: LuCalendarCheck },
+    { label: 'Leads to work', value: '9', tone: 'pipeline', Icon: LuListChecks },
+  ];
+
+  it('renders the same number of cards, each with shimmer bars and no numbers', () => {
+    const html = renderToStaticMarkup(<KpiStrip items={items} loading />);
+    expect(html.match(/data-qa="kpi-card-loading"/g) ?? []).toHaveLength(4);
+    // No count leaks through while the counts are still loading - a stale or
+    // placeholder digit is exactly what the skeleton is there to avoid.
+    expect(html).not.toContain('Needs a call now');
+    expect(html).not.toContain('>6<');
+  });
+
+  it('keeps the card surfaces and grid, so nothing jumps when the numbers land', () => {
+    const loading = renderToStaticMarkup(<KpiStrip items={items} loading />);
+    const loaded = renderToStaticMarkup(<KpiStrip items={items} />);
+    const grid = /class="([^"]*grid[^"]*)"/;
+    expect(loading.match(grid)?.[1]).toBe(loaded.match(grid)?.[1]);
+    // Four tone surfaces present in both, so the strip is one shape throughout.
+    expect(loading.match(/rounded-lg border/g) ?? []).toHaveLength(4);
+  });
+
+  it('announces loading once rather than twelve times', () => {
+    const html = renderToStaticMarkup(<KpiStrip items={items} loading />);
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-label="Loading counts"');
+    expect(html.match(/aria-hidden="true"/g) ?? []).toHaveLength(4);
+  });
+});
+
 describe('KpiStrip tone surfaces and icons', () => {
   it('gives every card a background tone and an icon (the owner request)', () => {
     const html = markup([
