@@ -189,7 +189,11 @@ test('KPI cards are tinted, iconned, and clear AA on their own tint (light + dar
   await login(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page, DASHBOARD);
-  await page.waitForSelector('[data-qa^="kpi-"]');
+  // Wait for the cards the measurement actually reads. `kpi-` also matches
+  // chrome that is not a card, so the old wait could pass while the card grid
+  // was still empty - and then `measure` counted zero and the audit reported
+  // "expected four KPI cards, received 0" on a page that was merely mid-render.
+  await page.waitForSelector('[data-qa^="kpi-filter-"], [data-qa="kpi-card-static"]');
 
   for (const mode of ['light', 'dark'] as const) {
     await setTheme(page, mode);
@@ -232,7 +236,11 @@ test('KPI cards raise no axe violations (including the colour rule jsdom cannot 
   test.setTimeout(180_000);
   await login(page);
   await gotoApp(page, DASHBOARD);
-  await page.waitForSelector('[data-qa^="kpi-"]');
+  // Wait for the cards the measurement actually reads. `kpi-` also matches
+  // chrome that is not a card, so the old wait could pass while the card grid
+  // was still empty - and then `measure` counted zero and the audit reported
+  // "expected four KPI cards, received 0" on a page that was merely mid-render.
+  await page.waitForSelector('[data-qa^="kpi-filter-"], [data-qa="kpi-card-static"]');
   await page.addScriptTag({ path: AXE_PATH });
 
   const results = await page.evaluate(async () => {

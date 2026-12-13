@@ -47,8 +47,15 @@ export function LeadCallButton({
             : 'The customer rings first, then you are connected in the dialler'
       }
       data-qa="lead-call-button"
+      aria-label={lineHeldByMe ? 'On a call' : 'Call'}
     >
-      {lineHeldByMe ? 'On a call' : 'Call'}
+      {/* The label folds away below `sm`. In the page header this button is the
+          third in the row beside Edit and Delete, and at 320px a third word is
+          the difference between a title that reads "Lead" and one clipped to
+          "Le.." - the header audit fails on exactly that. The icon still says
+          phone, and the accessible name comes from aria-label, so nothing is
+          lost to a screen reader or to a test that asks for the button by name. */}
+      <span className="hidden sm:inline">{lineHeldByMe ? 'On a call' : 'Call'}</span>
     </Button>
   );
 }
