@@ -119,6 +119,48 @@ test.describe('lead workspace', () => {
     await expect(page.locator('[data-qa="nav-pulse-yellow"]')).toHaveCount(0);
   });
 
+  test('a Messages thread is the lead chat pane, pinned to internal notes', async ({ page }) => {
+    await gotoApp(page, `${BASE}/messages`);
+    const rows = page.locator('[data-qa^="messages-row-"]');
+    await expect(rows.first()).toBeVisible();
+
+    await rows.first().click();
+    const pane = page.locator('[data-qa="lead-chat-card"]');
+    await expect(pane).toBeVisible();
+
+    // Same pane the lead page mounts, so the same composer and the same bubbles.
+    // Pinned to INTERNAL: a Customer/Internal switch here would be a door into a
+    // different product, so there must be none.
+    await expect(page.getByRole('tab', { name: 'Customer' })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'Internal' })).toHaveCount(0);
+    await expect(page.locator('[data-qa="chat-messages"]')).toBeVisible();
+
+    // The note flags ride in the pane header; the lead is what they mark, so the
+    // lead page agrees a minute later.
+    await expect(page.locator('[data-qa="note-color-red"]')).toBeVisible();
+    await expect(page.locator('[data-qa="note-color-yellow"]')).toBeVisible();
+    await expect(page.locator('[data-qa="note-color-green"]')).toBeVisible();
+  });
+
+  test('the nav pulse sits inside the count chip and is 9px', async ({ page }) => {
+    await gotoApp(page, `${BASE}/dashboard`);
+
+    // Whatever is unread right now, the dot belongs to the number beside it, not
+    // between the icon and the label where it read as a stray bullet.
+    for (const tone of ['green', 'yellow'] as const) {
+      const dots = page.locator(`[data-qa="nav-pulse-${tone}"]`);
+      if ((await dots.count()) === 0) continue;
+      const dot = dots.first();
+      const insideChip = await dot.evaluate(
+        (el) => el.parentElement?.getAttribute('data-qa') === 'sidebar-menu-badge',
+      );
+      expect(insideChip, `nav-pulse-${tone} is not inside the count chip`).toBe(true);
+      const box = await dot.boundingBox();
+      expect(box?.width).toBeCloseTo(9, 0);
+      expect(box?.height).toBeCloseTo(9, 0);
+    }
+  });
+
   test('WhatsApp chats stops blinking on its own route, and keeps a count if any', async ({
     page,
   }) => {

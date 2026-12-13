@@ -5,14 +5,22 @@
 // Owner's ask: "Create a new sidebar nav section, name is Messages ... we used
 // WhatsApp chats for customer messages and Messages page for internal message."
 //
-// Two things make this surface different from WhatsApp Chats, and both are
-// deliberate:
+// Owner, later the same week: "i want messages page look like a whatsapp-chat
+// page view but this purposes for internal messages like we have in lead chat
+// panel, i want same functionality". So the thread pane IS the lead page's chat
+// pane (`LeadChatPane`, pinned to INTERNAL) rather than a second chat built to
+// look like the first, and the three note flags ride in its header.
+//
+// Three things make this surface different from WhatsApp Chats, and all three
+// are deliberate:
 //   1. It reads `kind = INTERNAL` only. A staff note never reaches a customer
 //      and a customer reply never lands here; mixing them is how a private
 //      note gets quoted back to a buyer.
 //   2. Its unread rule is not the WhatsApp one. WhatsApp counts inbound
 //      messages; a note is staff-authored, so the rule is "somebody else wrote,
 //      newer than my internal read". Your own notes never make a thread unread.
+//   3. The colour flag is the lead's, not the message's: mark a lead urgent here
+//      and the lead page says the same thing when someone opens it.
 //
 // Access follows the Message RLS policy, not a hard-coded role list: owner/admin
 // read the org, a manager reads their teams' leads plus their own, a telecaller
@@ -20,41 +28,26 @@
 // @mentioned on - the policy grants the whole thread there). Nothing is filtered
 // twice, so the page cannot disagree with the database.
 import {
+  AvatarFallback,
+  AvatarRoot,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
   Heading,
   Input,
   TypographyMuted,
   TypographyP,
 } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
-import { LuArrowLeft, LuMessageSquareText, LuSend } from '@paalstack/react-icons/lu';
+import { LuArrowLeft, LuMessageSquareText } from '@paalstack/react-icons/lu';
 import { useEffect, useState } from 'react';
 
+import { LeadChatPane, initials } from '@/components/shared/LeadChatPane';
+import { NoteColorButtons, noteTintOf } from '@/components/shared/NoteColorButtons';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Skeleton } from '@/components/shared/Skeleton';
-import {
-  useInternalConversations,
-  useMarkChatRead,
-  useMessages,
-  useSendMessage,
-} from '@/hooks/queries/crm';
+import { useInternalConversations, useLead, useMarkChatRead } from '@/hooks/queries/crm';
 import { canUseWhatsappInbox, useSessionUser } from '@/lib/session';
 import { useOrgSlug, useProjectId, useProjectSlug } from '@/lib/tenant-context';
 import { projectHref } from '@/lib/nav';
-
-/** The wire row we render. The list is a flat array from /chat/:leadId?kind=INTERNAL. */
-type NoteRow = {
-  id: string;
-  body: string;
-  createdAt: string;
-  userId: string | null;
-  userName?: string | null;
-  mediaUrl?: string | null;
-  mediaFilename?: string | null;
-};
 
 export default function MessagesPage() {
   const { user, isPending: sessionPending } = useSessionUser();
@@ -64,7 +57,6 @@ export default function MessagesPage() {
   const [mounted, setMounted] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [draft, setDraft] = useState('');
 
   useEffect(() => {
     setMounted(true);
@@ -76,10 +68,10 @@ export default function MessagesPage() {
     enabled: canUseWhatsappInbox(user?.role),
   });
 
-  // Both hooks run unconditionally (hooks cannot be conditional); a null id
-  // disables them, the same pattern the WhatsApp pane uses.
-  const thread = useMessages(selectedLeadId, 'INTERNAL');
-  const send = useSendMessage(selectedLeadId ?? '', 'INTERNAL');
+  // The thread itself belongs to `LeadChatPane`; this read is only for the
+  // lead's note flag, which the pane and its header buttons both need. A null
+  // id disables the query, the same pattern the pane uses.
+  const lead = useLead(selectedLeadId);
   const markRead = useMarkChatRead();
 
   const rows = list.data?.rows ?? [];
@@ -109,22 +101,6 @@ export default function MessagesPage() {
       </div>
     );
   }
-
-  const notes = (Array.isArray(thread.data) ? thread.data : []) as NoteRow[];
-
-  const sendDraft = (): void => {
-    const body = draft.trim();
-    if (body.length === 0 || selectedLeadId === null) return;
-    send.mutate(
-      { body },
-      {
-        onSuccess: () => {
-          setDraft('');
-          void thread.refetch();
-        },
-      },
-    );
-  };
 
   return (
     <>
@@ -200,30 +176,44 @@ export default function MessagesPage() {
                         onClick={() => setSelectedLeadId(row.leadId)}
                         aria-current={isOpen ? 'true' : undefined}
                         data-qa={`messages-row-${row.leadId}`}
-                        className={`border-border hover:bg-muted/60 flex w-full flex-col gap-1 border-b px-3 py-2.5 text-left ${
+                        className={`border-border hover:bg-muted/60 flex w-full items-start gap-2.5 border-b px-3 py-2.5 text-left ${
                           isOpen ? 'bg-muted/60' : ''
                         }`}
                       >
-                        <span className="flex items-center gap-1.5">
-                          {row.unread ? (
+                        <AvatarRoot className="h-9 w-9 shrink-0 rounded-full">
+                          <AvatarFallback className="rounded-full text-xs">
+                            {initials(row.leadName)}
+                          </AvatarFallback>
+                        </AvatarRoot>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline gap-2">
                             <span
-                              aria-hidden="true"
-                              className="bg-warning size-1.5 shrink-0 rounded-full"
-                            />
-                          ) : null}
-                          <span
-                            className={`min-w-0 truncate text-sm ${
-                              row.unread ? 'font-medium' : 'text-muted-foreground'
-                            }`}
-                          >
-                            {row.leadName}
+                              className={`min-w-0 truncate text-sm ${
+                                row.unread ? 'font-semibold' : 'font-medium'
+                              }`}
+                            >
+                              {row.leadName}
+                            </span>
+                            <span className="text-muted-foreground ml-auto shrink-0 text-[11px]">
+                              {dateIntl.formatRelativeTime(row.lastAt)}
+                            </span>
                           </span>
-                          <span className="text-muted-foreground ml-auto shrink-0 text-[11px]">
-                            {dateIntl.formatRelativeTime(row.lastAt)}
+                          <span className="mt-0.5 flex items-center gap-1.5">
+                            <span className="text-muted-foreground line-clamp-1 min-w-0 flex-1 text-xs">
+                              {row.lastAuthorName !== null && row.lastAuthorName.length > 0 ? (
+                                <span className="text-foreground/70 font-medium">
+                                  {row.lastAuthorName}:{' '}
+                                </span>
+                              ) : null}
+                              {row.lastBody}
+                            </span>
+                            {row.unread ? (
+                              <span
+                                aria-label="Unread"
+                                className="bg-warning size-2 shrink-0 rounded-full"
+                              />
+                            ) : null}
                           </span>
-                        </span>
-                        <span className="text-muted-foreground line-clamp-2 text-xs">
-                          {row.lastBody}
                         </span>
                       </button>
                     </li>
@@ -237,9 +227,10 @@ export default function MessagesPage() {
           </div>
         </div>
 
-        {/* Thread pane. */}
+        {/* Thread pane: the lead page's chat pane, pinned to internal notes. */}
         <div
           className={`${selectedLeadId !== null ? 'flex' : 'hidden md:flex'} border-border h-full min-w-0 flex-1 flex-col md:border-l`}
+          data-qa="messages-thread"
         >
           {selectedLeadId === null ? (
             <div className="bg-muted/20 flex h-full w-full flex-col items-center justify-center gap-3 p-8 text-center">
@@ -252,104 +243,38 @@ export default function MessagesPage() {
               </TypographyP>
             </div>
           ) : (
-            <>
-              <div className="border-border flex items-center gap-2 border-b px-3 py-2">
+            <LeadChatPane
+              leadId={selectedLeadId}
+              leadName={selected?.leadName ?? lead.data?.name ?? null}
+              lockedKind="INTERNAL"
+              flush
+              noteTint={noteTintOf(lead.data?.noteColor)}
+              headerLeft={
                 <Button
                   variant="ghost"
                   size="sm"
                   className="md:hidden"
                   leftIcon={<LuArrowLeft className="size-4" />}
                   onClick={() => setSelectedLeadId(null)}
-                >
-                  All
-                </Button>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{selected?.leadName ?? 'Lead'}</p>
-                  <p className="text-muted-foreground text-[11px]">Internal notes</p>
-                </div>
-                {orgSlug !== null && projectSlug !== null ? (
-                  <a
-                    className="text-link ml-auto shrink-0 text-xs underline-offset-4 hover:underline"
-                    href={`${projectHref(orgSlug, projectSlug, '/leads')}/${selectedLeadId}`}
-                  >
-                    Open lead
-                  </a>
-                ) : null}
-              </div>
-
-              <div
-                className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3"
-                data-qa="messages-thread"
-              >
-                {thread.isLoading ? (
-                  <Skeleton variant="list" count={3} />
-                ) : notes.length === 0 ? (
-                  <div className="py-10 text-center">
-                    <p className="text-sm font-medium">No notes on this lead yet.</p>
-                    <TypographyMuted className="mt-1 text-xs">
-                      Write the first one below. Notes cannot be edited or deleted yet.
-                    </TypographyMuted>
-                  </div>
-                ) : (
-                  notes.map((note) => (
-                    <Card key={note.id} className="border-border border shadow-none">
-                      <CardHeader className="flex-row items-baseline justify-between gap-2 px-3 py-1.5">
-                        <span className="text-xs font-medium">
-                          {note.userName ?? (note.userId === null ? 'Customer' : 'Staff')}
-                        </span>
-                        <span className="text-muted-foreground text-[11px]">
-                          {dateIntl.formatDateTime(note.createdAt)}
-                        </span>
-                      </CardHeader>
-                      <CardContent className="px-3 pt-0 pb-2">
-                        <p className="text-sm break-words whitespace-pre-wrap">{note.body}</p>
-                        {typeof note.mediaUrl === 'string' && note.mediaUrl.length > 0 ? (
-                          <a
-                            href={note.mediaUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-link mt-1 inline-block text-xs underline-offset-4 hover:underline"
-                          >
-                            {note.mediaFilename ?? 'Attachment'}
-                          </a>
-                        ) : null}
-                      </CardContent>
-                    </Card>
-                  ))
-                )}
-              </div>
-
-              <div className="border-border flex items-stretch gap-2 border-t p-2">
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      sendDraft();
-                    }
-                  }}
-                  rows={2}
-                  maxLength={4000}
-                  placeholder="Write an internal note… (Enter to send, Shift+Enter for a new line)"
-                  aria-label="Internal note"
-                  data-qa="messages-composer"
-                  className="border-input bg-background min-h-11 flex-1 resize-y rounded-md border px-2.5 py-1.5 text-sm [overflow-wrap:anywhere] break-words"
+                  aria-label="Back to all conversations"
                 />
-                <Button
-                  type="button"
-                  onClick={sendDraft}
-                  disabled={draft.trim().length === 0}
-                  isLoading={send.isPending}
-                  loadingText="Sending…"
-                  aria-label="Send note"
-                  data-qa="messages-send"
-                  className="self-stretch"
-                >
-                  <LuSend className="size-4" />
-                </Button>
-              </div>
-            </>
+              }
+              headerActions={
+                <div className="flex shrink-0 items-center gap-3">
+                  {lead.data !== undefined ? (
+                    <NoteColorButtons leadId={selectedLeadId} noteColor={lead.data.noteColor} />
+                  ) : null}
+                  {orgSlug !== null && projectSlug !== null ? (
+                    <a
+                      className="text-link hidden shrink-0 text-xs underline-offset-4 hover:underline sm:inline"
+                      href={`${projectHref(orgSlug, projectSlug, '/leads')}/${selectedLeadId}`}
+                    >
+                      Open lead
+                    </a>
+                  ) : null}
+                </div>
+              }
+            />
           )}
         </div>
       </div>

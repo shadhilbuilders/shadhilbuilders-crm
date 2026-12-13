@@ -87,7 +87,7 @@ import {
   LuRefreshCw,
   LuX,
 } from '@paalstack/react-icons/lu';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
   useChatThreadState,
@@ -390,12 +390,32 @@ export function mergeMentionCandidates(
   return [...normalized, ...added];
 }
 
+export type NoteTint = 'RED' | 'YELLOW' | 'GREEN';
+
+/**
+ * Solid fill + matching text for a note flag, applied to a bubble. Same token
+ * pair `lead-notes.tsx` uses for its panel, so a note carries one colour
+ * language on both surfaces instead of two palettes that drift.
+ */
+const TINT_CLASSES: Record<NoteTint, string> = {
+  RED: '*:data-[slot=bubble-content]:bg-destructive *:data-[slot=bubble-content]:text-destructive-foreground',
+  YELLOW:
+    '*:data-[slot=bubble-content]:bg-warning *:data-[slot=bubble-content]:text-warning-foreground',
+  GREEN:
+    '*:data-[slot=bubble-content]:bg-success *:data-[slot=bubble-content]:text-success-foreground',
+};
+
 export function LeadChatPane({
   leadId,
   leadName,
   whatsapp,
   onRecheckWhatsApp,
   mentionExtras,
+  lockedKind,
+  flush,
+  headerLeft,
+  headerActions,
+  noteTint,
 }: {
   leadId: string | null;
   leadName?: string | null;
@@ -415,9 +435,30 @@ export function LeadChatPane({
   whatsapp?: { state: 'REACHABLE' | 'UNREACHABLE' | 'UNKNOWN'; detail: string | null };
   /** Re-fetch the lead, for the Re-check action. */
   onRecheckWhatsApp?: () => void;
+  /**
+   * Pin the thread to one kind and hide the Customer/Internal toggle. The
+   * Messages inbox is an internal-notes inbox, so offering a Customer switch
+   * there would be a door into a different product.
+   */
+  lockedKind?: Kind;
+  /**
+   * Drop the card frame and the 28rem floor. The lead page embeds this pane in
+   * a column, so it has to stand on its own; a page whose whole body IS the
+   * pane must not draw a second border inside its own column.
+   */
+  flush?: boolean;
+  /** Rendered before the avatar: the mobile back button on the Messages page. */
+  headerLeft?: ReactNode;
+  /** Rendered at the end of the header: note flags, Open lead. */
+  headerActions?: ReactNode;
+  /**
+   * The lead's note flag. Internal bubbles carry it, which is what makes the
+   * three colour buttons mean something on this surface too.
+   */
+  noteTint?: NoteTint | null;
 }) {
   const { user } = useSessionUser();
-  const [kind, setKind] = useState<Kind>('CUSTOMER');
+  const [kind, setKind] = useState<Kind>(lockedKind ?? 'CUSTOMER');
   const messagesQuery = useMessages(leadId, kind);
   const sendMessage = useSendMessage(leadId ?? '', kind);
   // T-E2 (Week 6): live message stream - invalidates the chat query
@@ -690,11 +731,14 @@ export function LeadChatPane({
       // and that is precisely where an empty or short thread then collapsed the
       // panel under the floor. `min-h-112` is the scale token for 28rem, and the
       // measuring hook's 448px floor agrees with it, so the two cannot drift.
-      className="border-border flex h-full min-h-112 flex-col gap-0 overflow-hidden border pt-0"
+      className={`border-border flex h-full flex-col gap-0 overflow-hidden pt-0 ${
+        flush === true ? 'min-h-0 border-0' : 'min-h-112 border'
+      }`}
       data-qa="lead-chat-card"
     >
       {/* Conversation header - who you're talking to + thread toggle */}
       <div className="border-border flex shrink-0 items-center gap-3 border-b px-4 py-3">
+        {headerLeft}
         <AvatarRoot className="h-8 w-8 shrink-0 rounded-full">
           <AvatarFallback className="rounded-full text-xs">{initials(displayName)}</AvatarFallback>
         </AvatarRoot>
@@ -708,19 +752,24 @@ export function LeadChatPane({
                 : 'No messages yet'}
           </div>
         </div>
-        <ToggleGroup
-          type="single"
-          value={kind}
-          onValueChange={(v) => {
-            const next = Array.isArray(v) ? v[0] : v;
-            if (next === 'CUSTOMER' || next === 'INTERNAL') setKind(next);
-          }}
-          items={[
-            { value: 'CUSTOMER', content: 'Customer' },
-            { value: 'INTERNAL', content: 'Internal' },
-          ]}
-          aria-label="Chat thread"
-        />
+        {/* Pinned kinds hide the switch: a page that IS one kind has nothing to
+            switch to, and rendering it disabled would only ask a question. */}
+        {lockedKind === undefined ? (
+          <ToggleGroup
+            type="single"
+            value={kind}
+            onValueChange={(v) => {
+              const next = Array.isArray(v) ? v[0] : v;
+              if (next === 'CUSTOMER' || next === 'INTERNAL') setKind(next);
+            }}
+            items={[
+              { value: 'CUSTOMER', content: 'Customer' },
+              { value: 'INTERNAL', content: 'Internal' },
+            ]}
+            aria-label="Chat thread"
+          />
+        ) : null}
+        {headerActions}
       </div>
 
       <CardContent className="min-h-0 flex-1 p-0">
@@ -840,6 +889,7 @@ export function LeadChatPane({
                           mediaUrl={message.mediaUrl}
                           mediaType={message.mediaType ?? null}
                           mediaFilename={message.mediaFilename ?? null}
+                          tint={message.kind === 'INTERNAL' ? (noteTint ?? null) : null}
                         />
                       );
                     })}
@@ -1141,6 +1191,7 @@ export function ChatMessage({
   mediaUrl,
   mediaType,
   mediaFilename,
+  tint,
 }: {
   id: string;
   isOut: boolean;
@@ -1153,6 +1204,8 @@ export function ChatMessage({
   mediaUrl?: string | null;
   mediaType?: string | null;
   mediaFilename?: string | null;
+  /** Note flag on an internal message; internal only, ignored otherwise. */
+  tint?: NoteTint | null;
 }) {
   const mediaIsImage =
     mediaType !== null && mediaType !== undefined && mediaType.startsWith('image/');
@@ -1183,9 +1236,15 @@ export function ChatMessage({
               </span>
             ) : null}
           </MessageHeader>
+          {/* The flag wins over the muted internal bubble: a solid fill behind
+              matching text is what makes "Urgent" read as urgent in a chat, and
+              it is the same token pair the lead page's note panel uses. */}
           <Bubble
             align={isOut ? 'end' : 'start'}
             variant={isInternal ? 'muted' : isOut ? 'muted' : 'tinted'}
+            className={
+              isInternal && tint !== null && tint !== undefined ? TINT_CLASSES[tint] : undefined
+            }
           >
             <BubbleContent>
               {/* MEDIA (2026-09-17): render images inline; other files as a
