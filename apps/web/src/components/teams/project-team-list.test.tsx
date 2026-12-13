@@ -29,6 +29,8 @@ vi.mock('@/hooks/queries/teams', () => ({
 
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: () => 'shadhil-builders',
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 import { ProjectTeamList } from './project-team-list';

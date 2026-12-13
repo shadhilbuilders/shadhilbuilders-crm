@@ -41,6 +41,8 @@ vi.mock('@/hooks/queries/dashboard', () => ({
 vi.mock('@/hooks/queries/crm', () => ({
   useLeads: mocks.useLeads,
   useLeadsEnvelope: mocks.useLeadsEnvelope,
+  // 2026-12-13: the inbox's per-option filter counts (react-query, no provider here).
+  useLeadFacets: () => null,
 }));
 
 vi.mock('@/hooks/queries/inventory', () => ({
@@ -51,6 +53,8 @@ vi.mock('@/hooks/queries/inventory', () => ({
 
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: mocks.useOrgSlug,
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 // Mock the reusable section components so we don't mount their real queries.

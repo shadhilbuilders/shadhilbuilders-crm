@@ -83,6 +83,9 @@ vi.mock('@/hooks/queries/crm', () => ({
     error: LEADS_STATE.error,
   })),
   useLeadsEnvelope: vi.fn(() => ({ total: LEADS.current.length })),
+  // 2026-12-13: the inbox's filter counts. The dashboard suite renders the
+  // leads query too, and the real hook would need a QueryClientProvider.
+  useLeadFacets: vi.fn(() => null),
   useVisits: vi.fn(() => ({ data: VISITS.current, isLoading: false, error: null })),
   useBookings: vi.fn(() => ({
     data: ROLE.current === 'MANAGER' ? [{ id: 'b-1', leadName: 'Ravi', amount: '250000' }] : [],

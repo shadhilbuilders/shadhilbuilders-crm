@@ -293,21 +293,46 @@ describe('liveSeat', () => {
 });
 
 describe('reapAbandonedCalls', () => {
-  it('closes live rows older than the bound so a lost webhook cannot lock the office', async () => {
+  it('sweeps each live status against its OWN bound, so a silent dial frees the line in 90s', async () => {
     const updateMany = vi.fn(async (..._args: unknown[]) => ({ count: 1 }));
     h.tx = { call: { updateMany } };
     const service = new FrejunSeatService({ $client: {} } as never);
     // forEachOrganization is mocked at the top of this file to call fn once.
     await service.reapAbandonedCalls();
 
-    expect(updateMany).toHaveBeenCalledTimes(1);
-    const args = updateMany.mock.calls[0]?.[0] as {
-      where: { status: { in: string[] }; startedAt: { lt: Date } };
-      data: { status: string; failureReason: string };
-    };
-    expect(args.where.status.in).toEqual(['INITIATING', 'RINGING', 'ANSWERED']);
-    expect(args.where.startedAt.lt).toBeInstanceOf(Date);
-    expect(args.data.status).toBe('FAILED');
-    expect(args.data.failureReason).toContain('No call-end event');
+    // One sweep per live status (2026-12-13): a single blanket bound was wrong
+    // in both directions - a never-ringing dial held the line for ten minutes,
+    // and an ANSWERED call past that bound was reaped mid-conversation.
+    expect(updateMany).toHaveBeenCalledTimes(3);
+
+    const seen = updateMany.mock.calls.map(([arg]) => {
+      const args = arg as {
+        where: { status: string; startedAt: { lt: Date } };
+        data: { status: string; failureReason: string };
+      };
+      return args;
+    });
+
+    const statuses = seen.map((args) => args.where.status).sort();
+    expect(statuses).toEqual(['ANSWERED', 'INITIATING', 'RINGING']);
+
+    for (const args of seen) {
+      expect(args.data.status).toBe('FAILED');
+      expect(args.where.startedAt.lt).toBeInstanceOf(Date);
+    }
+
+    // The bounds themselves: INITIATING is the tight one (the complaint that
+    // started this), ANSWERED the loose one (never sweep a live conversation).
+    const byStatus = new Map(seen.map((args) => [args.where.status, args]));
+    const ageOf = (status: string): number =>
+      Date.now() - (byStatus.get(status)!.where.startedAt.lt as Date).getTime();
+
+    expect(ageOf('INITIATING')).toBeGreaterThan(60_000);
+    expect(ageOf('INITIATING')).toBeLessThan(3 * 60_000);
+    expect(ageOf('RINGING')).toBeGreaterThanOrEqual(ageOf('INITIATING'));
+    expect(ageOf('ANSWERED')).toBeGreaterThan(60 * 60_000);
+
+    const initiating = byStatus.get('INITIATING')!;
+    expect(initiating.data.failureReason).toContain('No call event');
   });
 });

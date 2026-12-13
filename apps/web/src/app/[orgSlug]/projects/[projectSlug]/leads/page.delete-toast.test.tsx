@@ -79,6 +79,8 @@ vi.mock('@/hooks/queries/crm', async (importOriginal) => {
     ...actual,
     useLeads: () => ({ data: [LEAD_ROW], isLoading: false, error: null, refetch: vi.fn() }),
     useLeadsEnvelope: () => ({ total: 1, overdueCount: 0, newTodayCount: 0 }),
+    // 2026-12-13: filter counts. Same reason as the mutation hooks below.
+    useLeadFacets: () => null,
     useDeleteLead: () => ({ mutate: mocks.mutate, isPending: false }),
     useUpdateLead: () => ({ mutate: vi.fn(), isPending: false }),
     // 2026-11-23: mocked, not spread from actual - the real hook needs a

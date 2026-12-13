@@ -78,6 +78,13 @@ export function applyVendorMessage(
             : 'The call could not be ended',
       };
     case 'ready':
+      // A `ready` means the widget has just come up and is asking to be
+      // authorized. If we were showing an error, that error is already history:
+      // it was about a session that no longer exists ("Reconnect FreJun", or a
+      // widget that never loaded). Leaving it on screen is the bug the owner hit
+      // on 2026-12-13 - he reconnected FreJun, the dock still said No audio path,
+      // and the popup never went away because no later event clears `error`.
+      return state.phase === 'error' ? { phase: 'idle', party: null, since: null } : state;
     case 'height-change':
     default:
       // Nothing about the phase changes; the caller handles `ready` by

@@ -38,6 +38,8 @@ vi.mock('@/hooks/queries/projects', () => ({
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: () => 'shadhil-builders',
   useOrg: () => ({ id: 'org-1', slug: 'shadhil-builders', name: 'Shadhil' }),
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 import { buildUserLeadsFilter, UserLeadsCard } from './UserLeadsCard';
