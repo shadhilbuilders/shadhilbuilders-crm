@@ -23,6 +23,7 @@
 import type { ReactNode } from 'react';
 
 import { Breadcrumb, Heading } from '@paalstack/react-ui';
+import Link from 'next/link';
 
 import { projectHref } from '@/lib/nav';
 import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
@@ -114,7 +115,25 @@ export function PageHeader({
       <Breadcrumb
         items={crumbs.map((crumb) => ({
           label: crumb.label,
-          ...(crumb.href !== undefined ? { href: crumb.href } : {}),
+          ...(crumb.href !== undefined
+            ? {
+                href: crumb.href,
+                // KEYBOARD FOCUS (caught by dashboard/page.a11y.test.tsx,
+                // 2026-12-13): the library's BreadcrumbLink ships only
+                // `transition-colors hover:text-foreground`, with no focus ring,
+                // so the moment the Work crumb became a real link a keyboard user
+                // could tab to it and see nothing. The `render` hook is the
+                // library's own way to supply the element, and mergeProps folds
+                // this className onto the anchor - so the ring lands on the link
+                // itself rather than on a wrapper the audit would miss.
+                render: (
+                  <Link
+                    href={crumb.href}
+                    className="focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+                  />
+                ),
+              }
+            : {}),
         }))}
       />
       {/*

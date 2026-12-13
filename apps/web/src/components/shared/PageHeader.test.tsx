@@ -121,6 +121,12 @@ describe('PageHeader', () => {
       </OrganizationProvider>,
     );
     expect(html).toContain('href="/demo/projects/demo-villas/dashboard"');
+    // A keyboard user has to be able to SEE the focus. The library's
+    // BreadcrumbLink ships no focus ring, so the crumb supplies its own on the
+    // anchor - asserted here because the a11y audit only covers the dashboard.
+    const anchor =
+      html.match(/<a[^>]*href="\/demo\/projects\/demo-villas\/dashboard"[^>]*>/)?.[0] ?? '';
+    expect(anchor).toContain('focus-visible:ring');
   });
 
   it('keeps the Work crumb as a label outside a project', () => {
