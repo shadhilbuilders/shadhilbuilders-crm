@@ -210,6 +210,29 @@ describe('PushEnablePrompt - consent gating', () => {
     expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(false);
   });
 
+  it('silently registers a permitted device the server has no row for', async () => {
+    // Permitted but unsubscribed is the state that produced "in-app works, push
+    // never arrives": the prompt stopped at the permission and nobody registered.
+    // The permission IS the consent, so register without asking - once.
+    const enablePush = vi.fn(async () => true);
+    mocks.usePushSubscription.mockReturnValue(
+      basePush({ permission: 'granted', isSubscribed: false, enablePush }),
+    );
+    await mount();
+    expect(enablePush).toHaveBeenCalledTimes(1);
+    expect(mocks.AlertDialog.mock.calls.at(-1)?.[0]?.open).toBe(false);
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('does not re-register a device that is already subscribed', async () => {
+    const enablePush = vi.fn(async () => true);
+    mocks.usePushSubscription.mockReturnValue(
+      basePush({ permission: 'granted', isSubscribed: true, enablePush }),
+    );
+    await mount();
+    expect(enablePush).not.toHaveBeenCalled();
+  });
+
   it('granted on the browser but unregistered: closes with a Settings pointer instead of nagging', async () => {
     // Permission flips to 'granted' during the click (the user allowed it), but
     // registering the device fails - subscribe threw, or POST /push/subscribe

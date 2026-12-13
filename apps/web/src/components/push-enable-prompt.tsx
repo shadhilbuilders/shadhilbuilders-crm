@@ -80,6 +80,8 @@ export function PushEnablePrompt() {
   // not flip synchronously, so without this the dialog would immediately reopen
   // over the success toast.
   const doneRef = useRef(false);
+  /** One silent repair attempt per mount; the prompt effect re-runs on state. */
+  const autoRef = useRef(false);
 
   // Show the dialog once push capability resolves. Two ways in:
   //   1. push is available here, the browser permission is NOT already granted,
@@ -92,12 +94,21 @@ export function PushEnablePrompt() {
   useEffect(() => {
     if (!push.checked || open || doneRef.current) return;
     if (push.isSupported) {
-      // Already allowed at the browser level: notifications are ON for this
-      // device as far as the user is concerned, so there is nothing to ask. See
-      // the file header - this is the "stop nagging me, I already enabled it"
-      // gate, and it also covers a permitted device the server has no row for
-      // (Settings offers the Repair button for that case).
-      if (push.permission === 'granted') return;
+      // Already allowed at the browser level: the permission IS the consent, so
+      // there is nothing to ask. But "allowed" is not "subscribed" - a device can
+      // hold the permission with no server row (the row was pruned, the subscribe
+      // POST never landed, or the browser was granted notifications before this
+      // feature existed). That combination used to stop here and never register,
+      // which is how a person ends up with notifications switched on, in-app
+      // alerts arriving, and not one web push ever delivered.
+      if (push.permission === 'granted') {
+        if (push.isSubscribed || push.needsRepair || autoRef.current) return;
+        autoRef.current = true;
+        void push.enablePush().then((ok) => {
+          if (ok) doneRef.current = true;
+        });
+        return;
+      }
       if (!push.isSubscribed && safeGetItem(DISMISS_KEY) !== PROMPT_VERSION) {
         setInstallHint(false);
         setOpen(true);
