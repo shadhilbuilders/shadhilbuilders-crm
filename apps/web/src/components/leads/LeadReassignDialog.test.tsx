@@ -7,6 +7,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ASSIGN_REASON_SUGGESTIONS } from '@/components/shared/ReasonSuggestions';
+
 vi.mock('@/apis/client', () => ({
   api: vi.fn(),
   qs: (p: Record<string, unknown>) => `?${new URLSearchParams(String(p)).toString()}`,
@@ -39,6 +41,17 @@ describe('LeadReassignFormBody', () => {
     expect(html).toContain('Telecallers, sales executives or managers');
     expect(html).toContain('Reason');
     expect(html).toContain('data-qa="lead-reassign-reason"');
+  });
+
+  it('offers three reasons inline and the rest behind More', () => {
+    const html = renderToStaticMarkup(
+      <LeadReassignFormBody currentOwnerId="owner-1" projectId={null} onSubmit={noopSubmit} />,
+    );
+    const inline = (html.match(/data-qa="reassign-reason-suggestion"/g) ?? []).length;
+    expect(inline).toBe(3);
+    expect(html).toContain('data-qa="reassign-reason-more"');
+    // The count is the size of the hidden tail, not of the whole list.
+    expect(html).toContain(`More (${ASSIGN_REASON_SUGGESTIONS.length - 3})`);
   });
 
   it('shows the reason as required', () => {

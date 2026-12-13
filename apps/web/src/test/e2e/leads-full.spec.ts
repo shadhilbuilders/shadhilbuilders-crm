@@ -181,9 +181,13 @@ test('leads inbox: sort by last activity asc/desc', async ({ page }) => {
   // row changing in step. The old code clicked a
   // `data-table-column-header-button` (a data-qa that does not exist) and then
   // waited for `menuitem /Asc/`, so it could never do anything but time out.
+  //
+  // The selector moved on 2026-12-13: the library's header toggle was replaced by
+  // SortableHeader, because its hover state rendered the column name white on
+  // white. Same button, same behaviour, the app's own data-qa.
   const headerBtn = page
     .getByRole('columnheader', { name: 'Last activity' })
-    .locator('[data-qa=data-table-column-header-toggle-button]');
+    .locator('[data-qa=sortable-header]');
 
   const firstRowName = async () =>
     (

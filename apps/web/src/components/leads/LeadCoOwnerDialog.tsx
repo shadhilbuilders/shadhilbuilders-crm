@@ -165,6 +165,7 @@ export function CoOwnerFormBody({
           />
           <ReasonSuggestions
             phrases={ASSIGN_REASON_SUGGESTIONS}
+            visibleCount={3}
             value={typeof field.value === 'string' ? field.value : ''}
             onChange={field.onChange}
             disabled={isPending}
@@ -225,7 +226,7 @@ export function LeadCoOwnerDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      contentClassName="sm:max-w-lg"
+      contentClassName="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
       header={{
         title: `Set co-owner for "${target.name}"`,
         description: hasCoOwner

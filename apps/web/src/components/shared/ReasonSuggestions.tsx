@@ -18,7 +18,9 @@
 // The chips are `type="button"` on purpose: a chip inside a <form> must not
 // submit it, and a rep clicking "Territory change" after choosing an assignee
 // would otherwise fire the mutation halfway through the form.
-import { Button } from '@paalstack/react-ui';
+import { useState } from 'react';
+
+import { Button, Popover, ScrollArea } from '@paalstack/react-ui';
 
 /**
  * What a manager tells the person taking a lead over (2026-12-13, owner's list).
@@ -100,6 +102,7 @@ export function ReasonSuggestions({
   disabled = false,
   className,
   phrases = REASON_SUGGESTIONS,
+  visibleCount,
 }: {
   /** The current reason text - controlled by the form that owns it. */
   value: string;
@@ -112,10 +115,42 @@ export function ReasonSuggestions({
    */
   disabled?: boolean;
   className?: string;
+  /**
+   * How many suggestions to show inline; the rest live behind "More" (2026-12-13,
+   * owner). Omit to show them all - the six-item audit lists fit as they are, and
+   * ten assignment instructions do not.
+   */
+  visibleCount?: number;
 }) {
+  const [moreOpen, setMoreOpen] = useState(false);
+
   // Hidden, not merely disabled - a chip that looks clickable during a save is
   // a dead control, and one click would change a value already in flight.
   if (disabled) return null;
+
+  const pick = (phrase: string) => {
+    onChange(reasonWithSuggestion(value, phrase, phrases));
+    // The popover is a picker, not a palette: choosing closes it, so the field
+    // the operator just filled is visible again.
+    setMoreOpen(false);
+  };
+
+  const inline = visibleCount === undefined ? phrases : phrases.slice(0, visibleCount);
+  const hidden = phrases.length - inline.length;
+
+  const chip = (phrase: string, qa: string) => (
+    <Button
+      key={phrase}
+      type="button"
+      variant="outline"
+      size="sm"
+      data-qa={qa}
+      className="whitespace-normal"
+      onClick={() => pick(phrase)}
+    >
+      {phrase}
+    </Button>
+  );
 
   return (
     <div
@@ -124,20 +159,33 @@ export function ReasonSuggestions({
       data-qa="reassign-reason-suggestions"
       className={['flex flex-wrap gap-1.5', className].filter(Boolean).join(' ')}
     >
-      {phrases.map((phrase) => (
-        <Button
-          key={phrase}
-          type="button"
-          variant="outline"
-          size="sm"
-          data-qa="reassign-reason-suggestion"
-          // 44px on a finger, tighter under a mouse (repo coarse-pointer rule).
-          className="h-auto min-h-11 justify-start px-2.5 py-1 text-left text-xs font-normal whitespace-normal pointer-fine:min-h-8"
-          onClick={() => onChange(reasonWithSuggestion(value, phrase, phrases))}
-        >
-          {phrase}
-        </Button>
-      ))}
+      {inline.map((phrase) => chip(phrase, 'reassign-reason-suggestion'))}
+
+      {hidden > 0 ? (
+        <Popover
+          open={moreOpen}
+          onOpenChange={setMoreOpen}
+          trigger={
+            <Button type="button" variant="ghost" size="sm" data-qa="reassign-reason-more">
+              More ({hidden})
+            </Button>
+          }
+          contentClassName="w-80 max-w-[calc(100vw-2rem)] p-2"
+          contentProps={{ align: 'start' }}
+          content={
+            <div className="space-y-1.5">
+              <p className="text-muted-foreground px-0.5 text-xs">All suggestions</p>
+              {/* Fixed height on purpose: ScrollArea needs one to scroll, and a
+                  popover that grows with its list runs off a laptop screen. */}
+              <ScrollArea className="h-56">
+                <div className="flex flex-col gap-1.5 pr-2">
+                  {phrases.map((phrase) => chip(phrase, 'reassign-reason-more-option'))}
+                </div>
+              </ScrollArea>
+            </div>
+          }
+        />
+      ) : null}
     </div>
   );
 }

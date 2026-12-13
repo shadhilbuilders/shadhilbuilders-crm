@@ -225,6 +225,9 @@ export function LeadReassignFormBody({
           />
           <ReasonSuggestions
             phrases={ASSIGN_REASON_SUGGESTIONS}
+            // Three on screen, the rest behind More: ten instructions is more
+            // than a manager reads while filling a two-line reason.
+            visibleCount={3}
             value={typeof field.value === 'string' ? field.value : ''}
             onChange={field.onChange}
             disabled={isPending}
@@ -286,7 +289,9 @@ export function LeadReassignDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      contentClassName="sm:max-w-lg"
+      // Scrolls inside the viewport: the reason field, its chips and the footer
+      // together outgrow a laptop once the assignee picker opens.
+      contentClassName="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
       header={{
         title: `Assign "${target.name}"`,
         description:

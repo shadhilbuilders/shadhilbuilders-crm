@@ -55,6 +55,16 @@ async function clickChip(host: HTMLElement, phrase: string): Promise<void> {
   });
 }
 
+async function click(host: HTMLElement, selector: string): Promise<void> {
+  const el = host.querySelector<HTMLElement>(selector);
+  if (el === null) throw new Error(`missing element: ${selector}`);
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    el.click();
+  });
+}
+
 describe('reasonWithSuggestion', () => {
   it('sets the phrase when the field is empty or only whitespace', () => {
     expect(reasonWithSuggestion('', 'Territory change')).toBe('Territory change');
@@ -102,6 +112,64 @@ describe('the assign vocabulary', () => {
     for (const chip of chips) {
       expect(chip.getAttribute('type')).toBe('button');
     }
+  });
+});
+
+describe('progressive disclosure: three inline, the rest behind More', () => {
+  it('shows three chips and a More button, and no popover until it is opened', async () => {
+    const host = await mount(
+      <ReasonSuggestions
+        value=""
+        onChange={vi.fn()}
+        phrases={ASSIGN_REASON_SUGGESTIONS}
+        visibleCount={3}
+      />,
+    );
+
+    const chips = host.querySelectorAll('[data-qa="reassign-reason-suggestion"]');
+    expect(chips).toHaveLength(3);
+    expect([...chips].map((c) => c.textContent)).toEqual([
+      ...ASSIGN_REASON_SUGGESTIONS.slice(0, 3),
+    ]);
+
+    const more = host.querySelector('[data-qa="reassign-reason-more"]');
+    expect(more).not.toBeNull();
+    expect(more?.textContent).toContain('More (7)');
+    // Closed by default: nothing from the full list is mounted yet.
+    expect(document.querySelectorAll('[data-qa="reassign-reason-more-option"]')).toHaveLength(0);
+  });
+
+  it('lists every suggestion in the popover and writes the one that is picked', async () => {
+    const onChange = vi.fn();
+    const host = await mount(
+      <ReasonSuggestions
+        value=""
+        onChange={onChange}
+        phrases={ASSIGN_REASON_SUGGESTIONS}
+        visibleCount={3}
+      />,
+    );
+
+    await click(host, '[data-qa="reassign-reason-more"]');
+
+    const options = [...document.querySelectorAll('[data-qa="reassign-reason-more-option"]')];
+    expect(options.map((o) => o.textContent)).toEqual([...ASSIGN_REASON_SUGGESTIONS]);
+
+    const last = ASSIGN_REASON_SUGGESTIONS[ASSIGN_REASON_SUGGESTIONS.length - 1];
+    const target = options.find((o) => o.textContent === last) as HTMLButtonElement;
+    await act(async () => {
+      target.click();
+    });
+
+    expect(onChange).toHaveBeenCalledWith(last);
+  });
+
+  it('leaves every chip visible when no limit is given', async () => {
+    const host = await mount(
+      <ReasonSuggestions value="" onChange={vi.fn()} phrases={ASSIGN_REASON_SUGGESTIONS} />,
+    );
+    expect(host.querySelectorAll('[data-qa="reassign-reason-suggestion"]')).toHaveLength(10);
+    expect(host.querySelector('[data-qa="reassign-reason-more"]')).toBeNull();
   });
 });
 
