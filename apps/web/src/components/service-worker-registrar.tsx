@@ -24,13 +24,18 @@ import { Serwist } from '@serwist/window';
 export function ServiceWorkerRegistrar() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Skip registration in dev. `next dev` serves a stale public/sw.js
-    // from a prior build, and a stale SW can serve cached HTML/JS that
-    // fights hot-reload and masks fresh changes. `process.env.NODE_ENV`
-    // is inlined by Next.js at build time, so this is a compile-time
-    // constant in the client bundle - no runtime cost.
-    if (process.env.NODE_ENV === 'development') {
-      console.info('[PWA] Service worker disabled in development');
+    // Skip registration in dev unless asked. `next dev` serves a stale
+    // public/sw.js from a prior build, and a stale SW can serve cached HTML/JS
+    // that fights hot-reload and masks fresh changes. `NEXT_PUBLIC_PWA_DEV=1`
+    // turns it on for the one case that needs a worker in dev: exercising web
+    // push, whose handler only exists inside sw.js. Without this the file's own
+    // promise ("makes web push testable locally") was false, and push could only
+    // ever be debugged against production.
+    const devOptIn = process.env.NEXT_PUBLIC_PWA_DEV === '1';
+    if (process.env.NODE_ENV === 'development' && !devOptIn) {
+      console.info(
+        '[PWA] Service worker disabled in development (set NEXT_PUBLIC_PWA_DEV=1 to test push)',
+      );
       return;
     }
     if (!('serviceWorker' in navigator)) {

@@ -44,7 +44,11 @@ function codeOnly(text: string): string {
 }
 
 describe('photo type coercion', () => {
-  it('has no normalizeMimeType left anywhere in the app', () => {
+  it('has no normalizeMimeType left anywhere in the app', { timeout: 30_000 }, () => {
+    // The 5s default is too tight for this one: it reads every file in src (400
+    // of them, 8MB) and the cost tracks the repo, not the change. Measured at
+    // 3.2s wall on an idle machine and 6.3s with a dev server, Docker and a
+    // browser running, which is what turned a passing guard into a red suite.
     const offenders = sourceFiles(SRC).filter((file) =>
       codeOnly(readFileSync(file, 'utf8')).includes('normalizeMimeType'),
     );
