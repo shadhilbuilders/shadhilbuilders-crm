@@ -43,6 +43,42 @@ async function waitForLeads(page: import('@playwright/test').Page): Promise<void
   });
 }
 
+/**
+ * Write one internal note on the first lead in the list, through the same control
+ * a salesperson uses.
+ *
+ * Tests that need a Messages thread have to make one. The inbox lists INTERNAL
+ * notes only, and the demo seed creates leads, WhatsApp chat and notifications -
+ * not notes. The first version of the "pinned to internal notes" test assumed a
+ * note was already there, which was true on a laptop that had used the feature
+ * and false on a clean CI runner, so it failed there and nowhere else.
+ */
+async function writeInternalNote(
+  page: import('@playwright/test').Page,
+  body: string,
+): Promise<void> {
+  await gotoApp(page, `${BASE}/leads`);
+  await waitForLeads(page);
+
+  // Navigate to the href rather than clicking the row. The row link is a client
+  // navigation whose target a cold dev server has to compile, and a click that
+  // waits for that compile reads as "the link is broken" when it is merely slow.
+  // Reading the href also pins the thing under test: the cell links to that lead.
+  const href = await page.locator('tbody tr a[href*="/leads/"]').first().getAttribute('href');
+  expect(href, 'the lead list must link its rows to a lead page').toMatch(/\/leads\/[^/]+$/);
+  await gotoApp(page, href as string);
+
+  await page.locator('[data-qa="lead-add-note-input"]').fill(body);
+  await page.locator('[data-qa="lead-add-note-save"]').click();
+
+  // Composer clears, and the toast names the destination: the note is filed in
+  // Messages, not in the page's own legacy `lead.notes` box.
+  await expect(page.locator('[data-qa="lead-add-note-input"]')).toHaveValue('', {
+    timeout: 15_000,
+  });
+  await expect(page.getByText(/note saved to messages/i)).toBeVisible({ timeout: 15_000 });
+}
+
 test.describe('lead workspace', () => {
   /**
    * One sign-in for the whole file.
@@ -120,6 +156,10 @@ test.describe('lead workspace', () => {
   });
 
   test('a Messages thread is the lead chat pane, pinned to internal notes', async ({ page }) => {
+    // Make the thread this test is about. Assuming one exists is what broke CI on
+    // 2026-12-13 while passing locally.
+    await writeInternalNote(page, `pinned thread ${Date.now()}`);
+
     await gotoApp(page, `${BASE}/messages`);
     const rows = page.locator('[data-qa^="messages-row-"]');
     await expect(rows.first()).toBeVisible();
@@ -213,23 +253,10 @@ test.describe('lead workspace', () => {
   });
 
   test('an internal note can be written and shows up in Messages', async ({ page }) => {
-    await gotoApp(page, `${BASE}/leads`);
-    await page.locator('tbody tr a[href*="/leads/"]').first().click();
-    await page.waitForURL(/\/leads\/[^/]+$/, NAV);
-
     const body = `e2e note ${Date.now()}`;
-    await page.locator('[data-qa="lead-add-note-input"]').fill(body);
-    await page.locator('[data-qa="lead-add-note-save"]').click();
+    await writeInternalNote(page, body);
 
-    // Composer clears, and the toast says where the note went: it is filed in
-    // Messages, not on this page (the page's own Notes box is the legacy
-    // `lead.notes` field).
-    await expect(page.locator('[data-qa="lead-add-note-input"]')).toHaveValue('', {
-      timeout: 15_000,
-    });
-    await expect(page.getByText(/note saved to messages/i)).toBeVisible({ timeout: 15_000 });
-
-    // And the inbox that lists it knows about it.
+    // The inbox that lists it knows about it.
     await gotoApp(page, `${BASE}/messages`);
     await expect(page.getByText(body, { exact: false }).first()).toBeVisible({ timeout: 15_000 });
   });
