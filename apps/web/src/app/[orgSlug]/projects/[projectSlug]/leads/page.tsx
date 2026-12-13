@@ -1100,7 +1100,10 @@ function LeadTable({
             aria-label="Search by name or phone"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            className="min-w-0 sm:flex-1"
+            // Capped, not stretched (owner, 2026-12-13): a search box the width
+            // of the row reads as a text area, and the three controls drifted
+            // hundreds of pixels apart on a wide screen.
+            className="min-w-0 sm:max-w-80 sm:flex-1"
             data-qa="leads-search"
             autoComplete="off"
           />
@@ -1112,7 +1115,7 @@ function LeadTable({
             placeholder="Filter by status"
             selectOptionAsValue
             maxSelectedChips={1}
-            className="min-w-0 sm:flex-1"
+            className="min-w-0 sm:max-w-80 sm:flex-1"
             data-qa="leads-status-filter"
             // A multiple Combobox renders its text input through
             // `chipsInputProps` - `inputProps` never reaches the element with the
@@ -1127,7 +1130,7 @@ function LeadTable({
               placeholder="Filter by owner"
               selectOptionAsValue
               maxSelectedChips={1}
-              className="min-w-0 sm:flex-1"
+              className="min-w-0 sm:max-w-80 sm:flex-1"
               data-qa="leads-owner-filter"
             />
           ) : null}

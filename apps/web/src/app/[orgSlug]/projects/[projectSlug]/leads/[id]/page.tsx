@@ -57,7 +57,8 @@ import type { LeadDetail } from '@shadhil/api-types';
 import { seatBusyMessage } from '@shadhil/api-types';
 import { LeadTimeline } from '@/components/leads/lead-timeline';
 import { LeadEditDialog } from '@/components/leads/LeadEditDialog';
-import { LuPhone, LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
+import { LeadCallButton } from '@/components/leads/LeadCallButton';
+import { LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
 
 export default function LeadDetailPage() {
   const params = useParams<{ id: string }>();
@@ -195,6 +196,17 @@ export default function LeadDetailPage() {
         action={
           lead !== undefined && lead !== null ? (
             <div className="flex items-center gap-2">
+              {/* Call first (owner, 2026-12-13): it is what this page is for.
+                  Same component as the CallHistory action, so the phone and
+                  shared-line rules cannot drift between the two. */}
+              <LeadCallButton
+                onCall={() => handleCall(lead.id)}
+                isPending={startCall.isPending}
+                hasPhone={hasPhone}
+                lineIsTaken={lineIsTaken}
+                lineHeldByMe={lineHeldByMe}
+                seatMessage={seatMessage}
+              />
               <Button
                 variant="outline"
                 size="sm"
@@ -294,24 +306,14 @@ export default function LeadDetailPage() {
               isLoading={callsQuery.isLoading}
               action={
                 <div className="flex flex-col items-end gap-1">
-                  <Button
-                    size="sm"
-                    leftIcon={<LuPhone className="size-4" />}
-                    onClick={() => handleCall(lead.id)}
-                    isLoading={startCall.isPending}
-                    loadingText="Calling..."
-                    disabled={!hasPhone || lineIsTaken}
-                    title={
-                      !hasPhone
-                        ? 'This lead has no phone number to call'
-                        : lineIsTaken
-                          ? (seatMessage ?? 'The shared line is in use')
-                          : 'The customer rings first, then you are connected in the dialler'
-                    }
-                    data-qa="lead-call-button"
-                  >
-                    {lineHeldByMe ? 'On a call' : 'Call'}
-                  </Button>
+                  <LeadCallButton
+                    onCall={() => handleCall(lead.id)}
+                    isPending={startCall.isPending}
+                    hasPhone={hasPhone}
+                    lineIsTaken={lineIsTaken}
+                    lineHeldByMe={lineHeldByMe}
+                    seatMessage={seatMessage}
+                  />
                   {seatMessage === null ? null : (
                     <p
                       className="text-muted-foreground max-w-[22rem] text-right text-xs"

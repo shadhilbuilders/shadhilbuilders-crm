@@ -24,14 +24,7 @@ import type { ReactNode } from 'react';
 //     sends it for a same-origin media element, and native controls give
 //     scrubbing for free. preload="none" so a lead with twenty calls does not
 //     fetch twenty files on open.
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  ScrollArea,
-  TypographyMuted,
-} from '@paalstack/react-ui';
+import { Card, CardContent, CardHeader, CardTitle, TypographyMuted } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
 import type { CallDto } from '@shadhil/api-types';
 
@@ -92,11 +85,12 @@ export function CallHistory({
         {rows.length === 0 ? (
           <TypographyMuted>No calls logged yet.</TypographyMuted>
         ) : (
-          // A definite max height (not a percentage) so the library's viewport
-          // has something to resolve against and actually scrolls; the card
-          // header stays fixed above it.
-          <ScrollArea
-            className="max-h-80"
+          // A native scroll box, not ScrollArea (2026-12-13): ScrollArea's
+          // viewport is h-full inside an auto-height root, so a `max-h` on the
+          // root clipped the list with overflow-hidden and it could not scroll -
+          // reported from prod. The card header stays fixed above this box.
+          <div
+            className="max-h-80 overflow-y-auto"
             tabIndex={0}
             role="region"
             aria-label="Call history"
@@ -152,7 +146,7 @@ export function CallHistory({
                 </li>
               ))}
             </ul>
-          </ScrollArea>
+          </div>
         )}
       </CardContent>
     </Card>

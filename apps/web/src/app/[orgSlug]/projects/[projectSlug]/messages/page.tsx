@@ -119,14 +119,20 @@ export default function MessagesPage() {
         subtitle="Internal notes on leads. Staff-only: a note here never reaches the customer."
       />
 
+      {/* Height: the shell hands the page a fixed slice of the viewport, and the
+          panel fills exactly what is left under the header. The old
+          `calc(100dvh-12rem)` guessed at the chrome above it, guessed short, and
+          the bottom of the panel fell off the screen - the page scrolled as a
+          whole, which is what the owner reported. Each pane now scrolls inside
+          itself and the outer page never does. */}
       <div
-        className="border-border mt-3 flex h-[calc(100dvh-12rem)] max-h-[calc(100dvh-12rem)] min-h-96 overflow-hidden rounded-lg border"
+        className="border-border mt-3 flex h-[calc(100dvh-13.75rem)] max-h-[calc(100dvh-13.75rem)] min-h-0 overflow-hidden rounded-lg border"
         data-qa="messages-page"
       >
         {/* List pane. Hidden on a phone once a thread is open, exactly like the
             WhatsApp page, so the two chat surfaces behave the same way. */}
         <div
-          className={`${selectedLeadId !== null ? 'hidden md:flex' : 'flex'} h-full w-full flex-col md:w-80 md:shrink-0 lg:w-96`}
+          className={`${selectedLeadId !== null ? 'hidden md:flex' : 'flex'} h-full min-h-0 w-full flex-col md:w-80 md:shrink-0 lg:w-96`}
         >
           <div className="border-border border-b p-2">
             <Input
@@ -229,7 +235,7 @@ export default function MessagesPage() {
 
         {/* Thread pane: the lead page's chat pane, pinned to internal notes. */}
         <div
-          className={`${selectedLeadId !== null ? 'flex' : 'hidden md:flex'} border-border h-full min-w-0 flex-1 flex-col md:border-l`}
+          className={`${selectedLeadId !== null ? 'flex' : 'hidden md:flex'} border-border h-full min-h-0 min-w-0 flex-1 flex-col md:border-l`}
           data-qa="messages-thread"
         >
           {selectedLeadId === null ? (

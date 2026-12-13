@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  ScrollArea,
-  TypographyP,
-} from '@paalstack/react-ui';
+import { Button, Card, CardContent, CardHeader, CardTitle, TypographyP } from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
 import type { LeadActivity } from '@shadhil/api-types';
 
@@ -50,8 +42,12 @@ export function LeadTimeline({
       </CardHeader>
       <CardContent>
         {hasActivities ? (
-          <ScrollArea
-            className="max-h-96"
+          // A plain scroll container, not ScrollArea (2026-12-13): ScrollArea's
+          // viewport is h-full inside an auto-height root, so `max-h-96` on the
+          // root clipped the list with overflow-hidden and nothing could scroll.
+          // A native box grows to its content and scrolls past the cap.
+          <div
+            className="max-h-96 overflow-y-auto"
             tabIndex={0}
             role="region"
             aria-label="Lead timeline"
@@ -81,7 +77,7 @@ export function LeadTimeline({
                 </li>
               ))}
             </ol>
-          </ScrollArea>
+          </div>
         ) : (
           <TypographyP className="text-muted-foreground text-sm">
             No activity for {leadName} yet. Timeline entries appear as the lead is called, visited,
