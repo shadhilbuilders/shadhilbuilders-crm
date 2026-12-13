@@ -155,7 +155,8 @@ export function ReasonSuggestions({
       variant="outline"
       size="sm"
       data-qa={qa}
-      className="whitespace-normal"
+      // h-auto, or a two-line phrase is clipped by the size="sm" height.
+      className="h-auto whitespace-normal"
       onClick={() => pick(phrase)}
     >
       {phrase}
