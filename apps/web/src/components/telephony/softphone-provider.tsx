@@ -101,6 +101,10 @@ export function SoftphoneProvider({
         // Authorizing on every `ready` is correct: the iframe reloads on its own
         // schedule and comes back unauthenticated.
         post(buildAuthorize(sessionData));
+        // ...and a widget that has just come up proves any error on screen is
+        // stale (see applyVendorMessage). The early return used to skip the state
+        // machine entirely, which is why the error strip outlived the reconnect.
+        setState((prev) => applyVendorMessage(prev, data));
         return;
       }
       setState((prev) => {
@@ -135,6 +139,18 @@ export function SoftphoneProvider({
   useEffect(() => {
     if (sessionData !== null) post(buildAuthorize(sessionData));
   }, [post, sessionData]);
+
+  // RECONNECT CLEARS A STALE ERROR (owner, 2026-12-13: "even when i connected
+  // with frejun the error popup messages still shows"). The error the user is
+  // told to fix by reconnecting has to disappear once the reconnect lands -
+  // otherwise the instruction outlives its own cause and the strip stays red for
+  // the rest of the session.
+  useEffect(() => {
+    if (sessionData === null) return;
+    setState((prev) =>
+      prev.phase === 'error' ? { phase: 'idle', party: null, since: null } : prev,
+    );
+  }, [sessionData]);
 
   const showOutgoing = useCallback(
     (target: SoftphoneTarget) => {

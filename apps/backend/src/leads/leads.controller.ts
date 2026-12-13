@@ -49,7 +49,7 @@ import {
 import { z } from 'zod';
 
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
-import { LeadsService, type LeadListResult, type LeadRow } from './leads.service';
+import { LeadsService, type LeadFacets, type LeadListResult, type LeadRow } from './leads.service';
 
 /**
  * POST /api/leads/import body (2026-12-11). The CSV travels as text, so the
@@ -78,28 +78,44 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 }
 
 /**
+ * Parse a multi-valued query param. Accepts BOTH shapes the app produces:
+ *   - repeated:        `?ownerId=a&ownerId=b`  -> ['a','b']
+ *   - comma-joined:    `?ownerId=a,b`          -> ['a','b']
+ *   - single:          `?ownerId=a`            -> 'a'  (backward compatible)
+ * Empty segments are dropped, an all-empty value is `undefined`.
+ */
+function parseMultiValue(raw: unknown): string | string[] | undefined {
+  const parts: string[] = [];
+  if (typeof raw === 'string') {
+    parts.push(...raw.split(','));
+  } else if (Array.isArray(raw)) {
+    for (const value of raw) {
+      if (typeof value === 'string') parts.push(...value.split(','));
+    }
+  } else {
+    return undefined;
+  }
+  const cleaned = parts.map((s) => s.trim()).filter(Boolean);
+  if (cleaned.length === 0) return undefined;
+  return cleaned.length > 1 ? cleaned : cleaned[0];
+}
+
+/**
  * Parse query-string filters into the LeadFilterDto. `state` may repeat
  * (e.g. `?state=NEW&state=VISIT_REQUESTED`) - coerce to an array.
+ *
+ * Exported for the owner-filter tests: this is the ONE place the repeated /
+ * comma-joined forms are turned into the DTO, so a test here pins the contract
+ * the web toolbar writes into the URL.
  */
-function parseFilter(query: Record<string, unknown>): LeadFilterDto {
-  const stateRaw = query['state'];
-  let state: string | string[] | undefined;
-  if (typeof stateRaw === 'string') {
-    // The frontend joins multi-select states with a comma
-    // (`state=NEW,CONTACTED`). Split before schema validation - a
-    // literal "NEW,CONTACTED" is not a valid single LeadState enum value.
-    const parts = stateRaw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    state = parts.length > 1 ? parts : parts[0];
-    if (parts.length === 0) state = undefined;
-  } else if (Array.isArray(stateRaw)) {
-    state = stateRaw.filter((v): v is string => typeof v === 'string');
-  }
+export function parseFilter(query: Record<string, unknown>): LeadFilterDto {
+  const state = parseMultiValue(query['state']);
   const candidate = {
     state,
-    ownerId: typeof query['ownerId'] === 'string' ? query['ownerId'] : undefined,
+    // 2026-12-13: set-valued owner filter, same two shapes as `state`, plus the
+    // UNASSIGNED sentinel. A single string stays valid for every existing
+    // caller (dashboard queries, deep links).
+    ownerId: parseMultiValue(query['ownerId']),
     teamId: typeof query['teamId'] === 'string' ? query['teamId'] : undefined,
     linkedUserId: typeof query['linkedUserId'] === 'string' ? query['linkedUserId'] : undefined,
     projectId: typeof query['projectId'] === 'string' ? query['projectId'] : undefined,
@@ -160,6 +176,25 @@ export class LeadsController {
       }
     }
     return this.leads.badgeCount(req.user!, projectId);
+  }
+
+  /**
+   * GET /api/leads/facets - per-option counts for the inbox filters.
+   *
+   * Sits ABOVE `@Get(':id')` for the same load-bearing reason `badge` and
+   * `export.csv` do: Nest matches in declaration order, so below it this path
+   * would be read as a lead id.
+   */
+  @Get('facets')
+  @ApiOperation({
+    summary:
+      'Counts behind each status and owner filter option, scoped by the same RLS conditions as the list. Facet semantics: each number drops only its own filter.',
+  })
+  async facets(
+    @Req() req: AuthedRequest,
+    @Query() query: Record<string, unknown>,
+  ): Promise<LeadFacets> {
+    return this.leads.facets(req.user!, parseFilter(query));
   }
 
   /**

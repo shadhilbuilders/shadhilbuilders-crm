@@ -33,6 +33,8 @@ vi.mock('@/lib/auth-actions', () => ({
 
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: () => 'demo',
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 vi.mock('next/navigation', () => ({

@@ -160,6 +160,30 @@ export interface TelephonyDutyState {
  * How long a call may stay in a live status before the CRM stops treating it as
  * live. A terminal webhook can be lost; without a bound, one dropped delivery
  * locks the whole office out of dialling with no way back in the UI.
+ *
+ * PER-STATUS SINCE 2026-12-13, and the old single 10-minute number was wrong in
+ * both directions. Measured on the owner's own machine: a click-to-call whose
+ * webhooks could not reach the CRM sat INITIATING for the full ten minutes, so
+ * the Call button read "On a call" long after the phone had rung out. And an
+ * ANSWERED call that ran past ten minutes stopped counting as live while two
+ * people were still talking, so a colleague could dial into it.
+ *
+ * The bound is a property of the STATUS, not of the call:
+ *   INITIATING  90s  - the agent's phone should ring within seconds of the
+ *                      placement POST; if the provider has not said RINGING by
+ *                      then, nothing is happening.
+ *   RINGING    120s  - an unanswered ring is over well before this.
+ *   ANSWERED     4h  - a runaway bound only. A real conversation must never be
+ *                      swept, and no legitimate call lasts four hours.
+ */
+export const SEAT_INITIATING_MAX_AGE_MS = 90 * 1000;
+export const SEAT_RINGING_MAX_AGE_MS = 120 * 1000;
+export const SEAT_ANSWERED_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * @deprecated Use the per-status constants above. Kept only for the one caller
+ * that still needs a single outer bound (the missed-call alert window); nothing
+ * that decides "is the line free" may use it.
  */
 export const SEAT_CALL_MAX_AGE_MS = 10 * 60 * 1000;
 

@@ -325,6 +325,8 @@ export function CreateUserForm({
           onValueChange={(value) => {
             field.onChange(value ?? undefined);
           }}
+
+          inputProps={{ autoComplete: 'off' }}
         />
       ),
     });

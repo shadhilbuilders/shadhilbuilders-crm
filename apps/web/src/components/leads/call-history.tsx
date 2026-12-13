@@ -24,7 +24,14 @@ import type { ReactNode } from 'react';
 //     sends it for a same-origin media element, and native controls give
 //     scrubbing for free. preload="none" so a lead with twenty calls does not
 //     fetch twenty files on open.
-import { Card, CardContent, CardHeader, CardTitle, TypographyMuted } from '@paalstack/react-ui';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  ScrollArea,
+  TypographyMuted,
+} from '@paalstack/react-ui';
 import { dateIntl } from '@paalstack/react-ui/lib';
 import type { CallDto } from '@shadhil/api-types';
 
@@ -85,56 +92,67 @@ export function CallHistory({
         {rows.length === 0 ? (
           <TypographyMuted>No calls logged yet.</TypographyMuted>
         ) : (
-          <ul className="divide-border divide-y">
-            {rows.map((call) => (
-              <li key={call.id} className="py-2.5 first:pt-0 last:pb-0" data-qa="call-row">
-                <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${DOT_CLASS[CALL_STATUS_TONE[call.status]]}`}
-                  />
-                  <span className="text-sm">{CALL_DIRECTION_LABELS[call.direction]}</span>
-                  <span className="text-muted-foreground text-xs">
-                    {CALL_STATUS_LABELS[call.status]}
-                  </span>
-                  <span className="text-muted-foreground ml-auto font-mono text-xs tabular-nums">
-                    {formatCallDuration(call.durationSec)}
-                  </span>
-                </div>
+          // A definite max height (not a percentage) so the library's viewport
+          // has something to resolve against and actually scrolls; the card
+          // header stays fixed above it.
+          <ScrollArea
+            className="max-h-80"
+            tabIndex={0}
+            role="region"
+            aria-label="Call history"
+            data-qa="call-history-scroll"
+          >
+            <ul className="divide-border divide-y">
+              {rows.map((call) => (
+                <li key={call.id} className="py-2.5 first:pt-0 last:pb-0" data-qa="call-row">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${DOT_CLASS[CALL_STATUS_TONE[call.status]]}`}
+                    />
+                    <span className="text-sm">{CALL_DIRECTION_LABELS[call.direction]}</span>
+                    <span className="text-muted-foreground text-xs">
+                      {CALL_STATUS_LABELS[call.status]}
+                    </span>
+                    <span className="text-muted-foreground ml-auto font-mono text-xs tabular-nums">
+                      {formatCallDuration(call.durationSec)}
+                    </span>
+                  </div>
 
-                <div className="mt-0.5 flex items-baseline justify-between gap-3 pl-3.5">
-                  <span className="text-muted-foreground truncate font-mono text-xs">
-                    {call.direction === 'OUTBOUND' ? call.toNumber : call.fromNumber}
-                  </span>
-                  <time
-                    className="text-muted-foreground shrink-0 text-xs whitespace-nowrap"
-                    dateTime={call.startedAt}
-                    title={dateIntl.formatDateTime(call.startedAt)}
-                  >
-                    {dateIntl.formatRelativeTime(call.startedAt)}
-                  </time>
-                </div>
+                  <div className="mt-0.5 flex items-baseline justify-between gap-3 pl-3.5">
+                    <span className="text-muted-foreground truncate font-mono text-xs">
+                      {call.direction === 'OUTBOUND' ? call.toNumber : call.fromNumber}
+                    </span>
+                    <time
+                      className="text-muted-foreground shrink-0 text-xs whitespace-nowrap"
+                      dateTime={call.startedAt}
+                      title={dateIntl.formatDateTime(call.startedAt)}
+                    >
+                      {dateIntl.formatRelativeTime(call.startedAt)}
+                    </time>
+                  </div>
 
-                {call.failureReason !== null && call.failureReason.length > 0 ? (
-                  <p className="text-destructive mt-1 pl-3.5 text-xs">{call.failureReason}</p>
-                ) : null}
+                  {call.failureReason !== null && call.failureReason.length > 0 ? (
+                    <p className="text-destructive mt-1 pl-3.5 text-xs">{call.failureReason}</p>
+                  ) : null}
 
-                {call.recordingUrl !== null ? (
-                  <audio
-                    controls
-                    preload="none"
-                    src={call.recordingUrl}
-                    className="mt-1.5 h-9 w-full"
-                    data-qa="call-recording"
-                  />
-                ) : call.recordingStatus === 'PENDING' ? (
-                  <p className="text-muted-foreground mt-1 pl-3.5 text-xs">
-                    Recording arrives shortly.
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+                  {call.recordingUrl !== null ? (
+                    <audio
+                      controls
+                      preload="none"
+                      src={call.recordingUrl}
+                      className="mt-1.5 h-9 w-full"
+                      data-qa="call-recording"
+                    />
+                  ) : call.recordingStatus === 'PENDING' ? (
+                    <p className="text-muted-foreground mt-1 pl-3.5 text-xs">
+                      Recording arrives shortly.
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
         )}
       </CardContent>
     </Card>

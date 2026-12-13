@@ -1537,6 +1537,9 @@ model Message {
   @@index([leadId])
   @@index([contactId])
   @@index([organizationId])
+  // 2026-12-13: the internal-notes inbox lists/totals by (org, kind) ordered by
+  // recency; without this the org-wide owner view scans every Message row.
+  @@index([organizationId, kind, createdAt])
   @@index([userId])
   @@index([channel, createdAt])
   @@index([externalId])
@@ -1607,10 +1610,18 @@ model MessageRecipient {
  * (direction = IN). Outbound messages never contribute to unread.
  */
 model ChatReadState {
-  id         String   @id @default(cuid())
-  userId     String
-  leadId     String?
-  contactId  String?
+  id        String   @id @default(cuid())
+  userId    String
+  leadId    String?
+  contactId String?
+  // Which thread KIND this read position belongs to (2026-12-13). A lead has
+  // two independent threads over the same Message table: CUSTOMER (WhatsApp)
+  // and INTERNAL (staff notes). Before this column one read position served
+  // both, so opening the WhatsApp pane cleared the "new internal note" badge
+  // and vice versa - the unread count was structurally wrong for one of them.
+  // Defaults to CUSTOMER so every existing row keeps its current meaning.
+  // Mirrors Message.kind; null is impossible by construction.
+  kind       MessageKind @default(CUSTOMER)
   lastReadAt DateTime @default(now())
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -1619,9 +1630,11 @@ model ChatReadState {
   lead    Lead?                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
   contact WhatsappUnknownContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
-  // One row per user per thread. Postgres treats NULLs as distinct, so these
-  // are complemented by two partial unique indexes in the migration
+  // One row per user per thread PER KIND. Postgres treats NULLs as distinct, so
+  // these are complemented by two partial unique indexes in the migration
   // (a plain @@unique would allow duplicate rows where one column is NULL).
+  // 2026-12-13: both partial indexes now include `kind`, so a WhatsApp read and
+  // an internal-notes read on the same lead are two rows instead of one.
   @@index([userId, leadId])
   @@index([userId, contactId])
 }

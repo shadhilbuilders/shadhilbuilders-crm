@@ -53,6 +53,13 @@ vi.mock('@/lib/session', () => ({
   // 2026-12-11: the page now asks these before rendering the CSV controls.
   canImportLeads: () => true,
   canExportLeads: () => true,
+  // 2026-12-13: the owner filter is manager-and-above; the page asks this.
+  isAdminLike: () => true,
+}));
+
+// 2026-12-13: the owner filter reads the project roster for its options.
+vi.mock('@/hooks/queries/project-teams', () => ({
+  useProjectTeams: () => ({ data: { teams: [] }, isLoading: false, error: null }),
 }));
 
 const LEAD_ROW = {
@@ -72,6 +79,8 @@ vi.mock('@/hooks/queries/crm', async (importOriginal) => {
     ...actual,
     useLeads: () => ({ data: [LEAD_ROW], isLoading: false, error: null, refetch: vi.fn() }),
     useLeadsEnvelope: () => ({ total: 1, overdueCount: 0, newTodayCount: 0 }),
+    // 2026-12-13: filter counts. Same reason as the mutation hooks below.
+    useLeadFacets: () => null,
     useDeleteLead: () => ({ mutate: mocks.mutate, isPending: false }),
     useUpdateLead: () => ({ mutate: vi.fn(), isPending: false }),
     // 2026-11-23: mocked, not spread from actual - the real hook needs a

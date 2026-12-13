@@ -82,6 +82,30 @@ describe('softphone state machine', () => {
     expect(applyVendorMessage(inCall, {}, AT)).toBe(inCall);
   });
 
+  // OWNER, 2026-12-13: "even when i connected with frejun the error popup
+  // messages still shows". `ready` is the widget saying it is up and asking to be
+  // authorized, so an error about a session that no longer exists is over.
+  it('clears a stale error when the widget comes back up', () => {
+    const failed = applyVendorMessage(INITIAL_SOFTPHONE_STATE, { eventName: 'unauthorized' }, AT);
+    expect(failed.phase).toBe('error');
+
+    const revived = applyVendorMessage(failed, { eventName: 'ready' }, AT + 5_000);
+    expect(revived.phase).toBe('idle');
+    expect(revived.errorMessage).toBeUndefined();
+    expect(revived.party).toBeNull();
+  });
+
+  // ...but a `ready` inside a healthy state must not reset anything (pinned
+  // above) and must not clear an error that belongs to a live call's end.
+  it('keeps an end-call error until something actually resolves it', () => {
+    const endFailed = applyVendorMessage(
+      INITIAL_SOFTPHONE_STATE,
+      { eventName: 'end-call-error', data: { message: 'network lost' } },
+      AT,
+    );
+    expect(applyVendorMessage(endFailed, { eventName: 'height-change' }, AT)).toBe(endFailed);
+  });
+
   it('builds the authorize and initiate-call payloads the widget expects', () => {
     const session = { accessToken: 'at-123', frejunEmail: 'contact@shadhilbuilders.in' };
 

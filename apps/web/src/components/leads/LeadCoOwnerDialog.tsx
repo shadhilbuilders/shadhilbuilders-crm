@@ -14,14 +14,15 @@
 // offered when a co-owner is already set.
 //
 // A required `reason` field drives the audit trail. coOwnerId=null clears.
-import { Button, Dialog, Form, FormFieldItemType, toast } from '@paalstack/react-ui';
+import { Button, Dialog, Form, FormFieldItemType, Textarea, toast } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type ControllerFieldState, type ControllerRenderProps } from 'react-hook-form';
 import { z } from 'zod';
 
 import { api, qs, type Role } from '@/apis/client';
 import { useSetLeadCoOwner } from '@/hooks/queries/crm';
+import { ReasonSuggestions } from '@/components/shared/ReasonSuggestions';
 import { useProjectId } from '@/lib/tenant-context';
 import { useUsers } from '@/hooks/queries/users';
 import { isLinkableStaffRole } from '@/lib/session';
@@ -83,10 +84,13 @@ export function CoOwnerFormBody({
   ownerId,
   projectId,
   onSubmit,
+  isPending = false,
 }: {
   ownerId: string;
   projectId: string | null;
   onSubmit: (values: CoOwnerFormValues) => void;
+  /** Hides the suggestion chips while the save is in flight. */
+  isPending?: boolean;
 }) {
   const form = useForm<CoOwnerFormValues>({
     resolver: zodResolver(coOwnerSchema),
@@ -128,20 +132,41 @@ export function CoOwnerFormBody({
         selectOptionAsValue: true,
         'data-qa': 'lead-co-owner-assignee',
         className: 'min-w-0',
+        inputProps: { autoComplete: 'off' },
       },
     },
     {
-      type: 'textarea' as const,
+      // Custom renderer so the suggested-reason chips sit directly under the
+      // textarea (2026-12-13). Same component, same rule, as the reassign dialog.
+      type: 'custom' as const,
       name: 'reason' as const,
       label: 'Reason',
       required: true,
-      placeholder: 'e.g. adding the sales executive to follow up the site visit',
-      textareaProps: {
-        rows: 2,
-        maxLength: 500,
-        'data-qa': 'lead-co-owner-reason',
-      },
       description: 'Required - recorded in the audit trail.',
+      render: ({
+        field,
+        fieldState,
+      }: {
+        field: ControllerRenderProps<CoOwnerFormValues, 'assignee' | 'reason'>;
+        fieldState: ControllerFieldState;
+      }) => (
+        <div className="space-y-1.5">
+          <Textarea
+            {...field}
+            id={field.name}
+            rows={2}
+            maxLength={500}
+            placeholder="e.g. adding the sales executive to follow up the site visit"
+            aria-invalid={fieldState.invalid}
+            data-qa="lead-co-owner-reason"
+          />
+          <ReasonSuggestions
+            value={typeof field.value === 'string' ? field.value : ''}
+            onChange={field.onChange}
+            disabled={isPending}
+          />
+        </div>
+      ),
     },
   ];
 
@@ -163,12 +188,12 @@ export function LeadCoOwnerDialog({
   open,
   onOpenChange,
 }: LeadCoOwnerDialogProps) {
-  const setCoOwner = useSetLeadCoOwner();
   const activeProjectId = useProjectId();
 
   if (lead === null) return null;
   const target = lead;
   const hasCoOwner = typeof currentCoOwnerId === 'string' && currentCoOwnerId.length > 0;
+  const setCoOwner = useSetLeadCoOwner();
 
   function handleSubmit(values: CoOwnerFormValues) {
     setCoOwner.mutate(
@@ -250,6 +275,7 @@ export function LeadCoOwnerDialog({
       }
     >
       <CoOwnerFormBody
+        isPending={setCoOwner.isPending}
         ownerId={target.ownerId}
         projectId={target.projectId ?? activeProjectId}
         onSubmit={handleSubmit}

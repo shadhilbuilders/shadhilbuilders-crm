@@ -159,6 +159,8 @@ export function TeamFormBody({
           selectOptionAsValue
           className="w-full"
           data-qa="team-form-manager"
+
+          inputProps={{ autoComplete: 'off' }}
         />
       ),
     },
@@ -450,6 +452,8 @@ export function TeamTargetPicker({
       selectOptionAsValue
       className="w-full"
       data-qa="team-target-picker"
+
+      inputProps={{ autoComplete: 'off' }}
     />
   );
 }

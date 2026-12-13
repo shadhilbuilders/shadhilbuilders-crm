@@ -15,7 +15,7 @@
 // Admin-only on any organization project - NOT a Manager capability (unlike
 // ProjectMember's canManageProjectMembers, which also allows MANAGER).
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { withRlsContext, rlsContextFrom, type PrismaClient } from '@shadhil/database';
+import { Prisma, withRlsContext, rlsContextFrom, type PrismaClient } from '@shadhil/database';
 import type { JwtPayload } from '@shadhil/auth';
 import type {
   LinkProjectTeamDto,
@@ -91,13 +91,76 @@ export class ProjectTeamsService {
         ? links
         : await this.linksVisibleTo(tx, actor, links);
 
+      // Per-member load, ONE grouped pass for the whole page (2026-12-13).
+      // Closed = WON or LOST; everything else (including RNR / RESCHEDULED /
+      // NO_SHOW) is still open work. Runs under the viewer's RLS, so for a role
+      // that cannot read a colleague's leads the group is simply absent - we
+      // report `null` there rather than a 0 that would read as "no work".
+      const visibleTeamIds = visibleLinks.map((l) => l.teamId);
+      const canCountEveryMember = isAdminClass(actor.role) || actor.role === 'MANAGER';
+
+      // Raw SQL rather than `groupBy`: Prisma 7's groupBy typing demands an
+      // orderBy for a compound `by`, and both queries are simpler as one
+      // statement each. Tagged templates, not `$queryRawUnsafe` - the values are
+      // bound by Prisma, so there is no string to interpolate into. RLS still
+      // applies: the GUCs are set by withRlsContext before this runs.
+      type LeadGroupRow = { owner_id: string; state: string; n: number };
+      type UnitGroupRow = { user_id: string; n: number };
+
+      const leadGroups: LeadGroupRow[] =
+        visibleTeamIds.length === 0
+          ? []
+          : await tx.$queryRaw<LeadGroupRow[]>`
+              SELECT "ownerId" AS owner_id, "state"::text AS state, count(*)::int AS n
+                FROM "Lead"
+               WHERE "projectId" = ${projectId}
+                 AND "teamId" IN (${Prisma.join(visibleTeamIds)})
+               GROUP BY "ownerId", "state"`;
+
+      const unitGroups: UnitGroupRow[] = await tx.$queryRaw<UnitGroupRow[]>`
+          SELECT u."assignedEngineerId" AS user_id, count(*)::int AS n
+            FROM "Unit" u
+            JOIN "Phase" ph ON ph."id" = u."phaseId"
+           WHERE ph."projectId" = ${projectId}
+             AND u."assignedEngineerId" IS NOT NULL
+           GROUP BY u."assignedEngineerId"`;
+
+      const openByUser = new Map<string, number>();
+      const closedByUser = new Map<string, number>();
+      for (const group of leadGroups) {
+        const target = group.state === 'WON' || group.state === 'LOST' ? closedByUser : openByUser;
+        target.set(group.owner_id, (target.get(group.owner_id) ?? 0) + Number(group.n));
+      }
+      const unitsByUser = new Map<string, number>();
+      for (const group of unitGroups) {
+        unitsByUser.set(group.user_id, Number(group.n));
+      }
+
+      const loadFor = (
+        userId: string,
+      ): { openLeads: number | null; closedLeads: number | null; unitsAssigned: number | null } => {
+        // The database decided what this viewer can count; only a viewer who can
+        // see every member's leads may report a 0 for an empty one.
+        const mayCount = canCountEveryMember || userId === actor.sub;
+        const open = openByUser.get(userId);
+        if (!mayCount && open === undefined) {
+          return { openLeads: null, closedLeads: null, unitsAssigned: null };
+        }
+        return {
+          openLeads: open ?? 0,
+          closedLeads: closedByUser.get(userId) ?? 0,
+          unitsAssigned: unitsByUser.get(userId) ?? 0,
+        };
+      };
+
       const rows: ProjectTeamRow[] = await Promise.all(
         visibleLinks.map(async (link) => {
-          const [members, leadCount] = await Promise.all([
+          const [roster, leadCount] = await Promise.all([
             // Project-scoped roster: members carry their photoLead state.
             this.buildMembership(tx, link.teamId, projectId),
             tx.lead.count({ where: { projectId, teamId: link.teamId } }),
           ]);
+          const members = roster.map((m) => ({ ...m, ...loadFor(m.userId) }));
           return {
             teamId: link.teamId,
             teamName: link.team.name,
@@ -327,6 +390,11 @@ export class ProjectTeamsService {
       // ALSO holds an ordinary row for this same team, still pin them.
       isManagerSlot: manager !== null && manager.id === m.userId,
       photoLead: photoLeadIds.has(m.userId),
+      // Filled by list() from one grouped pass; a roster built outside a
+      // project page (team detail) legitimately has no project load to show.
+      openLeads: null,
+      closedLeads: null,
+      unitsAssigned: null,
     }));
 
     if (manager !== null && !rows.some((r) => r.userId === manager.id)) {
@@ -339,6 +407,9 @@ export class ProjectTeamsService {
         assignedAt: new Date(0).toISOString(),
         isManagerSlot: true,
         photoLead: photoLeadIds.has(manager.id),
+        openLeads: null,
+        closedLeads: null,
+        unitsAssigned: null,
       });
     }
     return rows;

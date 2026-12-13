@@ -243,6 +243,28 @@ describe.skipIf(!HAS_DB)('Manager leading multiple teams (design doc fixture #1)
     expect(ids.sort()).toEqual([LEAD_1_ID, LEAD_2_ID].sort());
   });
 
+  // FACETS (owner, 2026-12-13): the filter dropdowns print counts. Two things
+  // must hold, and both are real-DB facts: the counts obey the same role scoping
+  // as the list (both managed teams, nothing else), and they use FACET semantics
+  // - each number drops only its own filter, so the status counts keep answering
+  // "what would NEW give me" while a status filter is applied.
+  it('facets(): counts span both managed teams and drop only their own filter', async () => {
+    const plain = await service.facets(managerActor, { limit: 50, offset: 0 } as never);
+    // One lead per team, both NEW, one per telecaller.
+    expect(plain.states.NEW).toBeGreaterThanOrEqual(2);
+    expect(plain.owners[TC_1_ID]).toBeGreaterThanOrEqual(1);
+    expect(plain.owners[TC_2_ID]).toBeGreaterThanOrEqual(1);
+    // An owner outside the manager's scope never appears, however many leads
+    // they hold: same predicate as the list, so no count can leak a lead.
+    expect(plain.owners[ADMIN_ID]).toBeUndefined();
+
+    const wonOnly = await service.facets(managerActor, { state: ['WON'] } as never);
+    // The state facet ignores the state filter (a preview of clicking it)...
+    expect(wonOnly.states.NEW).toBe(plain.states.NEW);
+    // ...while the total honours it, and neither seeded lead is WON.
+    expect(wonOnly.total).toBe(0);
+  });
+
   it('reassign(): the manager can reassign a lead on the SECOND team (not their own User.teamId)', async () => {
     const result = await service.reassign(managerActor, {
       leadId: LEAD_2_ID,

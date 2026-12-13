@@ -65,6 +65,8 @@ function EngineerPicker({ unit }: { unit: UnitRow }) {
         disabled={assign.isPending}
         className="w-56"
         data-qa="unit-assign-engineer"
+
+        inputProps={{ autoComplete: 'off' }}
       />
     </div>
   );

@@ -179,7 +179,49 @@ export type Kpi = {
 // COST, deliberate and measured: four full cards are ~500px tall, so on a 568px
 // phone the queue starts below the counts. That is the trade the stacking asks
 // for. See the Decision Audit Trail #64 in docs/planning/IMPLEMENTATION-PLAN-v1.md.
-export function KpiStrip({ items }: { items: Kpi[] }) {
+export function KpiStrip({ items, loading = false }: { items: Kpi[]; loading?: boolean }) {
+  // LOADING (owner, 2026-12-13: "show Skeleton loading for kpi-card-status").
+  //
+  // The cards keep their exact geometry while the counts load - same grid, same
+  // tone-tinted surfaces, same paddings - and only the label, the value and the
+  // sub-line become shimmer bars. Swapping the whole strip for a generic block
+  // (the previous `Skeleton variant="kpi"`) made the page jump when the numbers
+  // landed: four short bars became four two-line cards and everything below
+  // moved. A skeleton that changes layout is a second bug disguised as a loading
+  // state.
+  //
+  // The placeholder bars reuse the KPI value/label type scale (h-3 for the
+  // label, h-8/h-9 for the count) so the card is the same height loaded or
+  // loading. `aria-hidden` on the bars plus one `role="status"` label for the
+  // whole group: a screen reader hears "Loading counts" once, not twelve
+  // meaningless boxes.
+  if (loading) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading counts"
+        data-qa="kpi-strip-loading"
+        className="grid grid-cols-1 gap-1 sm:grid-cols-4 sm:gap-3"
+      >
+        {items.map((kpi) => {
+          const tone = KPI_TONES[kpi.tone];
+          return (
+            <div
+              key={kpi.label}
+              aria-hidden="true"
+              data-qa="kpi-card-loading"
+              className={`min-h-11 min-w-0 rounded-lg border p-3 text-left sm:p-4 ${tone.card}`}
+            >
+              <span className="bg-muted-foreground/20 block h-3 w-20 animate-pulse rounded" />
+              <span className="bg-muted-foreground/25 mt-1.5 block h-8 w-24 animate-pulse rounded sm:h-9" />
+              <span className="bg-muted-foreground/20 mt-2 block h-3 w-3/4 animate-pulse rounded" />
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div
       role="group"

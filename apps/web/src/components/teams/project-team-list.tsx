@@ -47,6 +47,7 @@ import {
 import { useSetPhotoLead } from '@/hooks/queries/customer-progress';
 import { labelFor } from '@/lib/labels';
 import { orgHref } from '@/lib/nav';
+import { useSessionUser } from '@/lib/session';
 import { useOrgSlug } from '@/lib/tenant-context';
 import Link from 'next/link';
 
@@ -70,11 +71,23 @@ export function ProjectTeamList({
 
   const teams = query.data?.teams ?? [];
 
-  // Open the first (only) team by default when there's exactly one linked
-  // team; otherwise everything starts collapsed (design doc).
+  const { user } = useSessionUser();
+  // T-STAFF-OWN-TEAM (2026-12-13, owner): a rep must not have to click to see
+  // their own colleagues, so the team they SIT ON opens automatically. A
+  // manager who leads three teams but sits on one lands with that one open and
+  // the others closed - "belongs to" means the viewer appears in the roster,
+  // not that they can see the team. Falls back to the single-team rule below.
   useEffect(() => {
+    if (expandedTeamId !== null) return;
+    const own = teams.find((t) => t.members.some((m) => m.userId === user?.id));
+    if (own !== undefined) {
+      setExpandedTeamId(own.teamId);
+      return;
+    }
     if (teams.length === 1) setExpandedTeamId(teams[0]!.teamId);
-  }, [teams.length, teams[0]?.teamId]);
+    // `expandedTeamId` guard keeps this a one-shot even though `teams` is a new
+    // array each render.
+  }, [teams, user?.id, expandedTeamId]);
 
   return (
     <div className="space-y-4">
@@ -196,6 +209,52 @@ function TeamListSkeleton() {
   );
 }
 
+/**
+ * Per-member load beside the role chip (item 9, 2026-12-13). Lead-working roles
+ * get "N open" plus a muted "M closed"; a site engineer gets the villa count.
+ *
+ * Closed means WON or LOST - RNR, RESCHEDULED and NO_SHOW are still work
+ * somebody owes and count as open. A `null` count means the database would not
+ * let this viewer count that person's rows; it renders a dash, never a 0.
+ */
+function MemberLoad({
+  role,
+  load,
+}: {
+  role: TeamMembership['role'];
+  load: Pick<TeamMembership, 'openLeads' | 'closedLeads' | 'unitsAssigned'>;
+}) {
+  if (role === 'ENGINEER') {
+    if (load.unitsAssigned === null) return <UnknownLoad />;
+    return (
+      <Badge variant="outline" data-qa="member-units">
+        {load.unitsAssigned} {load.unitsAssigned === 1 ? 'villa' : 'villas'}
+      </Badge>
+    );
+  }
+  if (load.openLeads === null || load.closedLeads === null) return <UnknownLoad />;
+  return (
+    <span className="flex items-center gap-1.5" data-qa="member-leads">
+      <Badge variant="outline">{load.openLeads} open</Badge>
+      <span className="text-muted-foreground text-xs tabular-nums">{load.closedLeads} closed</span>
+    </span>
+  );
+}
+
+/** A count this viewer may not compute. The title says why, so a dash never
+ *  reads as "zero". */
+function UnknownLoad() {
+  return (
+    <span
+      className="text-muted-foreground text-xs"
+      title="Your role cannot see this person's workload"
+      data-qa="member-load-unknown"
+    >
+      -
+    </span>
+  );
+}
+
 function MemberRoster({
   members,
   projectId,
@@ -226,6 +285,12 @@ function MemberRoster({
             </Badge>
           ) : null}
           {!m.isManagerSlot && <Badge variant="outline">{labelFor('role', m.role)}</Badge>}
+          {/* Per-member load (2026-12-13, owner): "12 open · 30 closed" for a
+              lead-working role, the villa count for a site engineer. A count the
+              database would not let this viewer compute arrives as null and
+              renders a dash - a confident 0 would tell a rep their colleague has
+              no work, which is a lie the UI must not tell. */}
+          <MemberLoad role={m.role} load={m} />
           {/* The switch follows the ENDPOINT's authority, not the role label.
               Since 2026-11-29 that authority is ENGINEER or MANAGER only
               (@shadhil/api-types PHOTO_LEAD_ROLES): a telecaller or sales exec
@@ -458,6 +523,7 @@ function LinkTeamDialog({
           <Combobox
             value={selected}
             onValueChange={(v) => setSelected(v ?? '')}
+            inputProps={{ autoComplete: 'off' }}
             options={candidates}
             placeholder="Search teams..."
             loadingMessage="Loading teams..."

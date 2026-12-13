@@ -1,0 +1,150 @@
+// ReasonSuggestions - one phrase list, three reason surfaces (2026-12-13).
+//
+// The behaviour worth pinning is the value rule, because a chip that appends
+// blindly turns the audit trail into "On leave - load rebalanced / Territory
+// change / Performance review" glued into one string:
+//   - empty field        -> the phrase
+//   - another suggestion -> replaced
+//   - the user's own text-> appended on a new line
+//
+// And the two form rules: a chip never submits the form on its own, but the
+// value it wrote is what the submit then sends.
+import { useState } from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { REASON_SUGGESTIONS, ReasonSuggestions, reasonWithSuggestion } from './ReasonSuggestions';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+async function mount(node: React.ReactNode): Promise<HTMLDivElement> {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(node);
+  });
+  return container;
+}
+
+afterEach(async () => {
+  await act(async () => {
+    root?.unmount();
+  });
+  root = null;
+  container?.remove();
+  container = null;
+});
+
+async function clickChip(host: HTMLElement, phrase: string): Promise<void> {
+  const chip = [
+    ...host.querySelectorAll<HTMLButtonElement>('[data-qa="reassign-reason-suggestion"]'),
+  ].find((b) => b.textContent === phrase);
+  if (chip === undefined) throw new Error(`chip not found: ${phrase}`);
+  await act(async () => {
+    chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+}
+
+describe('reasonWithSuggestion', () => {
+  it('sets the phrase when the field is empty or only whitespace', () => {
+    expect(reasonWithSuggestion('', 'Territory change')).toBe('Territory change');
+    expect(reasonWithSuggestion('   ', 'Territory change')).toBe('Territory change');
+  });
+
+  it('replaces another suggested phrase instead of stacking phrases', () => {
+    expect(reasonWithSuggestion('On leave - load rebalanced', 'Territory change')).toBe(
+      'Territory change',
+    );
+  });
+
+  it('appends on a new line when the user typed their own text', () => {
+    expect(reasonWithSuggestion('Handing off to the site team', 'Territory change')).toBe(
+      'Handing off to the site team\nTerritory change',
+    );
+    // A trailing newline the user left behind does not become a blank line.
+    expect(reasonWithSuggestion('Handing off\n', 'Territory change')).toBe(
+      'Handing off\nTerritory change',
+    );
+  });
+});
+
+describe('ReasonSuggestions', () => {
+  it('renders all six phrases as non-submitting buttons', async () => {
+    const host = await mount(<ReasonSuggestions value="" onChange={vi.fn()} />);
+    const chips = host.querySelectorAll<HTMLButtonElement>(
+      '[data-qa="reassign-reason-suggestion"]',
+    );
+    expect(chips).toHaveLength(6);
+    expect([...chips].map((c) => c.textContent)).toEqual([...REASON_SUGGESTIONS]);
+    for (const chip of chips) {
+      expect(chip.getAttribute('type')).toBe('button');
+      // Keyboard reachable: a native button with no tabindex="-1".
+      expect(chip.tabIndex).toBe(0);
+      expect(chip.getAttribute('aria-label')).toBeNull();
+    }
+  });
+
+  it('writes the phrase into the field value', async () => {
+    const onChange = vi.fn();
+    const host = await mount(<ReasonSuggestions value="" onChange={onChange} />);
+    await clickChip(host, 'Territory change');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('Territory change');
+  });
+
+  it('replaces another suggestion rather than appending it', async () => {
+    const onChange = vi.fn();
+    const host = await mount(
+      <ReasonSuggestions value="On leave - load rebalanced" onChange={onChange} />,
+    );
+    await clickChip(host, 'Performance review');
+    expect(onChange).toHaveBeenCalledWith('Performance review');
+  });
+
+  it('never submits the form on its own, but the submit sends what the chip wrote', async () => {
+    const onSubmit = vi.fn();
+
+    function Harness() {
+      const [reason, setReason] = useState('');
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit(reason);
+          }}
+        >
+          <textarea value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
+          <ReasonSuggestions value={reason} onChange={setReason} />
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+
+    const host = await mount(<Harness />);
+    const form = host.querySelector('form');
+    expect(form).not.toBeNull();
+
+    await clickChip(host, 'Customer asked for a different contact');
+    // A click on a chip must not have submitted anything yet.
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('Customer asked for a different contact');
+    expect(host.querySelector('textarea')?.value).toBe('Customer asked for a different contact');
+  });
+
+  it('is hidden while the mutation is pending', async () => {
+    const host = await mount(<ReasonSuggestions value="" onChange={vi.fn()} disabled />);
+    expect(host.querySelector('[data-qa="reassign-reason-suggestion"]')).toBeNull();
+    expect(host.querySelector('[data-qa="reassign-reason-suggestions"]')).toBeNull();
+  });
+});

@@ -29,6 +29,7 @@
 import {
   Button,
   Combobox,
+  Input,
   TooltipContent,
   TooltipProvider,
   TooltipRoot,
@@ -44,11 +45,11 @@ import {
   DataTableRowActions,
 } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
-import { LEAD_BUDGET_BANDS, type LeadBudgetBand } from '@shadhil/api-types';
+import { LEAD_BUDGET_BANDS, LEAD_OWNER_UNASSIGNED, type LeadBudgetBand } from '@shadhil/api-types';
 import { dateIntl } from '@paalstack/react-ui/lib';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
@@ -58,7 +59,14 @@ import { LeadImportButton, LeadExportButton } from '@/components/leads/LeadCsvCo
 import { LeadEditDialog } from '@/components/leads/LeadEditDialog';
 import { LeadReassignDialog } from '@/components/leads/LeadReassignDialog';
 
-import { useBulkDeleteLeads, useDeleteLead, useLeads, useLeadsEnvelope } from '@/hooks/queries/crm';
+import {
+  useBulkDeleteLeads,
+  useDeleteLead,
+  useLeadFacets,
+  useLeads,
+  useLeadsEnvelope,
+  type LeadFacets,
+} from '@/hooks/queries/crm';
 import { projectHref } from '@/lib/nav';
 import { useProjectId, useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
 import {
@@ -66,8 +74,10 @@ import {
   canExportLeads,
   canImportLeads,
   canReassign,
+  isAdminLike,
   useSessionUser,
 } from '@/lib/session';
+import { useProjectTeams } from '@/hooks/queries/project-teams';
 import {
   bulkDeleteSummary,
   isOverdue,
@@ -177,6 +187,16 @@ function LeadInboxPageInner() {
   // Server-driven status filter (replaces the DataTable's client-side
   // facet filter, which only sees the loaded page).
   const [selectedStates, setSelectedStates] = useState<string[]>([]);
+  // OWNER FILTER (2026-12-13, owner: "facet Filter options based on lead owners
+  // only for manager/admin/owner" + "multiple owners at once"). Server-driven for
+  // the same reason as status: the DataTable's built-in facet filters the loaded
+  // page, which under server pagination is a lie. The selection lives in the URL
+  // so a refresh or a shared link keeps it.
+  const [selectedOwners, setSelectedOwners] = useState<string[]>(() => {
+    const raw = searchParams.get('ownerId');
+    if (raw === null || raw.length === 0) return [];
+    return raw.split(',').filter((v) => v.length > 0);
+  });
   // Server-side sort (T-SRVPG): the DataTable sorts client-side over the
   // loaded page, which is wrong under server pagination. The page passes
   // the sort column + direction to the API. Default: NO sort (undefined) -
@@ -190,6 +210,7 @@ function LeadInboxPageInner() {
     projectId: projectId ?? undefined,
     search: serverSearch,
     state: selectedStates.length > 0 ? selectedStates : undefined,
+    ownerId: selectedOwners.length > 0 ? selectedOwners : undefined,
     limit: pageSize,
     offset: (page - 1) * pageSize,
     sortBy,
@@ -198,6 +219,9 @@ function LeadInboxPageInner() {
 
   const leadsQuery = useLeads(filter);
   const envelope = useLeadsEnvelope(filter);
+  // Counts per filter option (owner, 2026-12-13). Same filter object as the list,
+  // minus pagination - the endpoint ignores limit/offset anyway.
+  const facets = useLeadFacets(filter);
 
   const rows = Array.isArray(leadsQuery.data) ? (leadsQuery.data as LeadRow[]) : [];
   const total = envelope?.total ?? 0;
@@ -226,6 +250,46 @@ function LeadInboxPageInner() {
   const canImport = user !== null && canImportLeads(user.role);
   const canExport = user !== null && canExportLeads(user.role);
   const staffLane = user !== null && (user.role === 'TELECALLER' || user.role === 'SALES_EXEC');
+
+  // OWNER FILTER (item 2, 2026-12-13): manager/admin/owner only, and the option
+  // list is the people who can actually hold a lead on THIS project (the team
+  // roster), not every user in the org. A role that cannot reassign a lead has
+  // no business filtering by owner, so the control is not rendered for them.
+  const canFilterByOwner = user !== null && (isAdminLike(user.role) || user.role === 'MANAGER');
+  // Only the roles that get the control fetch the roster; for everyone else the
+  // hook is disabled, so a rep's inbox does not pay for a list they cannot use.
+  const teamsQuery = useProjectTeams(canFilterByOwner ? (projectId ?? undefined) : undefined);
+  const ownerOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const team of teamsQuery.data?.teams ?? []) {
+      for (const member of team.members) {
+        if (!seen.has(member.userId)) seen.set(member.userId, member.name);
+      }
+    }
+    // COUNT PER OPTION (owner, 2026-12-13). The number is what the list would
+    // show if you picked that owner, computed with the status filter and the
+    // search still applied, so it is a preview rather than a total. A trailing
+    // "(0)" is kept on purpose: an option that can only return nothing is worth
+    // knowing before the click.
+    const withCount = ([value, label]: [string, string]) => {
+      // `?? 0` on purpose: the endpoint only returns keys that HAVE rows, so a
+      // missing key means zero. Printing nothing there made an empty owner look
+      // like an owner with an unknown number of leads.
+      const count = facets === null ? undefined : (facets.owners[value] ?? 0);
+      return { value, label: count === undefined ? label : `${label} (${count})` };
+    };
+    const members = [...seen.entries()].map(withCount);
+    // Owners can leave a lead unassigned, and that bucket is a real answer to
+    // "who has this?" - so it is a filter option of its own when any lead sits in
+    // it. `LEAD_OWNER_UNASSIGNED` is the sentinel the API parses back into an
+    // `ownerId IS NULL` arm.
+    if (facets !== null && facets.unassigned > 0) {
+      members.push({ value: LEAD_OWNER_UNASSIGNED, label: `Unassigned (${facets.unassigned})` });
+    }
+    return members.sort((left, right) =>
+      left.label.localeCompare(right.label, undefined, { numeric: true }),
+    );
+  }, [teamsQuery.data, facets]);
 
   const [editTarget, setEditTarget] = useState<LeadRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeadRow | null>(null);
@@ -260,9 +324,10 @@ function LeadInboxPageInner() {
     setSelectedIds(next ? new Set(deletableRows.map((row) => row.id)) : new Set());
   };
 
-  function syncUrl(nextQ: string) {
+  function syncUrl(nextQ: string, owners: string[] = selectedOwners) {
     const usp = new URLSearchParams();
     if (nextQ.length >= 2) usp.set('q', nextQ);
+    if (owners.length > 0) usp.set('ownerId', owners.join(','));
     const qs = usp.toString();
     void router.replace(qs.length > 0 ? `?${qs}` : '?', { scroll: false });
   }
@@ -278,12 +343,26 @@ function LeadInboxPageInner() {
     setPage(1); // a new filter starts back at page 1
   }
 
+  function applyOwners(next: string[]) {
+    setSelectedOwners(next);
+    setPage(1);
+    syncUrl(serverSearch ?? '', next);
+  }
+
   // A selection belongs to the rows the operator is looking at. Paging, sorting,
   // searching or filtering replaces that slice, so the selection goes with it
   // rather than turning into a deletion of rows nobody can see any more.
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [page, pageSize, serverSearch, selectedStates.join(','), sortBy, sortDir]);
+  }, [
+    page,
+    pageSize,
+    serverSearch,
+    selectedStates.join(','),
+    selectedOwners.join(','),
+    sortBy,
+    sortDir,
+  ]);
 
   const summaryParts: string[] = [];
   if (overdueCount > 0) summaryParts.push(`${overdueCount} overdue`);
@@ -295,7 +374,8 @@ function LeadInboxPageInner() {
         ? 'Nothing overdue for you right now.'
         : 'No overdue first-touch. Queue is clear.';
 
-  const isFiltered = serverSearch !== undefined || selectedStates.length > 0;
+  const isFiltered =
+    serverSearch !== undefined || selectedStates.length > 0 || selectedOwners.length > 0;
 
   return (
     <div className="space-y-4">
@@ -430,6 +510,11 @@ function LeadInboxPageInner() {
           }}
           selectedStates={selectedStates}
           onStatesChange={applyStates}
+          selectedOwners={selectedOwners}
+          onOwnersChange={applyOwners}
+          ownerOptions={ownerOptions}
+          canFilterByOwner={canFilterByOwner}
+          facets={facets}
           projectSlug={projectSlug}
           orgSlug={orgSlug}
           canDelete={canDelete}
@@ -629,6 +714,11 @@ function LeadTable({
   onSortChange,
   selectedStates,
   onStatesChange,
+  selectedOwners,
+  onOwnersChange,
+  ownerOptions,
+  canFilterByOwner,
+  facets,
   projectSlug,
   orgSlug,
   canDelete,
@@ -657,6 +747,12 @@ function LeadTable({
   onSortChange: (by: 'updatedAt' | 'createdAt' | 'name', dir: 'asc' | 'desc') => void;
   selectedStates: string[];
   onStatesChange: (states: string[]) => void;
+  selectedOwners: string[];
+  onOwnersChange: (owners: string[]) => void;
+  ownerOptions: Array<{ value: string; label: string }>;
+  canFilterByOwner: boolean;
+  /** Per-option counts for both filter dropdowns (see useLeadFacets). */
+  facets: LeadFacets | null;
   projectSlug: string | null;
   orgSlug: string | null;
   canDelete: boolean;
@@ -693,6 +789,39 @@ function LeadTable({
       return tier === null ? undefined : LEAD_AGE_TIER_CLASS[tier];
     };
   }, [agingTick]);
+
+  // SEARCH INPUT (owner, 2026-12-13). The box is ours now, so the debounce the
+  // DataTable used to do inside its `search` prop lives here.
+  //
+  // `emitted` is what stops the two-way sync from fighting itself: the input
+  // pushes a value only after its own timer fires, and the effect below adopts a
+  // value that came from somewhere else (back/forward through the URL, Clear)
+  // without ever echoing it back as a new keystroke.
+  const [searchInput, setSearchInput] = useState(search);
+  const emitted = useRef(search);
+
+  useEffect(() => {
+    if (search !== emitted.current) {
+      emitted.current = search;
+      setSearchInput(search);
+    }
+  }, [search]);
+
+  useEffect(() => {
+    if (searchInput === emitted.current) return;
+    const timer = setTimeout(() => {
+      emitted.current = searchInput;
+      onSearchChange(searchInput);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, onSearchChange]);
+
+  const onClearFilters = useCallback(() => {
+    setSearchInput('');
+    onSearchChange('');
+    onStatesChange([]);
+    onOwnersChange([]);
+  }, [onSearchChange, onStatesChange, onOwnersChange]);
 
   const columns = useMemo<DataTableColumnDef<LeadRow>[]>(
     () => [
@@ -874,11 +1003,17 @@ function LeadTable({
 
   const statusOptions = useMemo(
     () =>
-      LEAD_STATES.map((state) => ({
-        value: state,
-        label: labelFor('lead', state),
-      })),
-    [],
+      LEAD_STATES.map((state) => {
+        // Same preview rule as the owner list: the count keeps the owner filter
+        // and the search, and drops only the status filter. `undefined` (facets
+        // not loaded yet) prints the bare label instead of a wrong zero.
+        // Same `?? 0` rule: a state with no leads gets "(0)" rather than no
+        // number at all, so every option answers the question.
+        const count = facets === null ? undefined : (facets.states[state] ?? 0);
+        const label = labelFor('lead', state);
+        return { value: state, label: count === undefined ? label : `${label} (${count})` };
+      }),
+    [facets],
   );
 
   return (
@@ -921,31 +1056,79 @@ function LeadTable({
         }
       }}
       // Storybook `ToolbarWithRightSideContent` pattern: search lives in
-      // the toolbar (server-side via onSearchValueChange, D9) and the
-      // create button is the toolbar's right-side content.
-      search={{
-        accessorKey: ['name', 'phone'],
-        placeholder: 'Search by name or phone...',
-        searchValue: search,
-        onSearchValueChange: onSearchChange,
-        className: 'mr-2',
-      }}
-      // Server-driven status filter (T-SRVPG): the DataTable's built-in
-      // facet filter is client-side over the loaded page, which is wrong
-      // under server pagination. A Combobox multiple in the toolbar's left
-      // side feeds the `state` query param instead.
+      // SEARCH (owner, 2026-12-13): the box moved OUT of the DataTable's `search`
+      // prop and into the toolbar row with the two filters.
+      //
+      // The component renders `search` in a lane of its own at a fixed
+      // `w-37.5 lg:w-62.5`, and `toolbarLeftSideContent` in a second lane pinned
+      // to the right - so the box, the status filter and the owner filter were
+      // three widths in two lanes and could never line up. One container, three
+      // equal `flex-1` children, stacked on a phone.
+      //
+      // The trade: the DataTable debounced its own input by 300ms, so the
+      // debounce is now here (see `searchInput`), and its Reset button is
+      // replaced by the Clear button at the end of the row.
+      toolbarContainerClassName="w-full"
+      // No `items-center justify-between` lane geometry: the right container is
+      // the only child now, so it takes the whole row instead of hugging the
+      // right edge.
+      toolbarRightSideContainerClassName="min-w-0 flex-1 justify-stretch"
       toolbarLeftSideContent={
-        <Combobox
-          multiple
-          value={selectedStates}
-          onValueChange={(next) => onStatesChange((next as string[]) ?? [])}
-          options={statusOptions}
-          placeholder="Filter by status"
-          selectOptionAsValue
-          maxSelectedChips={2}
-          className="max-w-96 min-w-48"
-          data-qa="leads-status-filter"
-        />
+        <div
+          className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
+          data-qa="leads-toolbar"
+        >
+          <Input
+            placeholder="Search by name or phone..."
+            aria-label="Search by name or phone"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            className="min-w-0 sm:flex-1"
+            data-qa="leads-search"
+            autoComplete="off"
+          />
+          <Combobox
+            multiple
+            value={selectedStates}
+            onValueChange={(next) => onStatesChange((next as string[]) ?? [])}
+            options={statusOptions}
+            placeholder="Filter by status"
+            selectOptionAsValue
+            maxSelectedChips={2}
+            className="min-w-0 sm:flex-1"
+            data-qa="leads-status-filter"
+            // A multiple Combobox renders its text input through
+            // `chipsInputProps` - `inputProps` never reaches the element with the
+            // caret, so the browser autocomplete would stay on.
+            chipsInputProps={{ autoComplete: 'off' }}
+          />
+          {canFilterByOwner ? (
+            <Combobox
+              multiple
+              value={selectedOwners}
+              onValueChange={(next) => onOwnersChange((next as string[]) ?? [])}
+              options={ownerOptions}
+              placeholder="Filter by owner"
+              selectOptionAsValue
+              maxSelectedChips={2}
+              className="min-w-0 sm:flex-1"
+              data-qa="leads-owner-filter"
+              chipsInputProps={{ autoComplete: 'off' }}
+            />
+          ) : null}
+          {isFiltered ? (
+            // What the DataTable's own Reset did, now that the search box is ours
+            // and the component's toolbar no longer renders it.
+            <Button
+              variant="ghost"
+              onClick={onClearFilters}
+              className="shrink-0"
+              data-qa="leads-clear-filters"
+            >
+              Clear
+            </Button>
+          ) : null}
+        </div>
       }
       showPagination
       paginationProps={{

@@ -77,8 +77,37 @@ import { syncVisitsToLeadState } from '../visits/sync-visits-to-lead-state';
 import { leadPhoneColumns, phoneSearchTerms, toPhoneInput } from '@shadhil/api-types';
 // 2026-12-11: CSV import/export. The row cap and the source enum come from the
 // same api-types file the BFF validates against, so the two cannot disagree.
-import { LEAD_IMPORT_MAX_ROWS, LeadSourceSchema, type LeadImportResult } from '@shadhil/api-types';
+import {
+  LEAD_IMPORT_MAX_ROWS,
+  LEAD_OWNER_UNASSIGNED,
+  LeadSourceSchema,
+  type LeadImportResult,
+} from '@shadhil/api-types';
 import { parseCsv, toCsv } from './csv';
+
+/**
+ * Split the set-valued owner filter (2026-12-13) into the two things the query
+ * builders can express: user ids for `in`, and a separate "owner is unassigned"
+ * arm. `null` is never a member of an `in` list, so folding the UNASSIGNED
+ * sentinel into the ids would silently drop every ownerless row - the exact
+ * "a person plus nobody" combination this filter exists for.
+ *
+ * NOTE (2026-12-13): `Lead.ownerId` is currently NOT NULL (schema.prisma Lead),
+ * so the unassigned arm legitimately matches zero rows today. It is still
+ * emitted (rather than rejected) so the contract is correct the moment ownerless
+ * leads become expressible; the caller sees an honest empty list, not a lie
+ * about a filter that was silently ignored.
+ */
+function ownerFilterArms(
+  ownerId: LeadFilterDto['ownerId'],
+): { ids: string[]; includeUnassigned: boolean } | undefined {
+  if (ownerId === undefined) return undefined;
+  const values = Array.isArray(ownerId) ? ownerId : [ownerId];
+  const ids = values.filter((v) => v !== LEAD_OWNER_UNASSIGNED);
+  const includeUnassigned = values.includes(LEAD_OWNER_UNASSIGNED);
+  if (ids.length === 0 && !includeUnassigned) return undefined;
+  return { ids, includeUnassigned };
+}
 
 // 2026-12-11: the one predicate that decides whether a lead's phone, email and
 // notes are projected. Lives in users/roles.ts so the API and the RLS policies
@@ -240,6 +269,20 @@ export interface LeadListResult {
   newTodayCount: number;
 }
 
+/**
+ * Per-option counts for the Lead Inbox filters (owner, 2026-12-13).
+ *
+ * `states` and `owners` are keyed the way the filter values are, `total` is the
+ * current filter count, and `unassigned` is broken out because `null` cannot be
+ * a key in a `Record<string, number>` map of owner ids.
+ */
+export interface LeadFacets {
+  states: Record<string, number>;
+  owners: Record<string, number>;
+  unassigned: number;
+  total: number;
+}
+
 @Injectable()
 export class LeadsService {
   constructor(
@@ -371,7 +414,30 @@ export class LeadsService {
     if (dto.state !== undefined) {
       where['state'] = Array.isArray(dto.state) ? { in: dto.state } : dto.state;
     }
-    if (dto.ownerId !== undefined) where['ownerId'] = dto.ownerId;
+    // OWNER FILTER (2026-12-13, set-valued). Pushed into `AND` rather than
+    // assigned to `where['OR']`: search and linked-user already own that key
+    // (see the comment below), and a third writer would silently clobber one
+    // of them - the list would widen instead of narrowing.
+    const ownerArms = ownerFilterArms(dto.ownerId);
+    if (ownerArms !== undefined) {
+      if (ownerArms.ids.length === 1 && !ownerArms.includeUnassigned) {
+        // B2-owner-filter: a single owner keeps the plain equality predicate it
+        // always had (the owner-ONLY contract, pinned by the test below). Only
+        // two or more ids need `in`, and only the UNASSIGNED sentinel needs a
+        // limb of its own.
+        where['ownerId'] = ownerArms.ids[0];
+      } else {
+        const and = (where['AND'] as unknown[] | undefined) ?? [];
+        if (ownerArms.ids.length === 0) {
+          and.push({ ownerId: null });
+        } else if (!ownerArms.includeUnassigned) {
+          and.push({ ownerId: { in: ownerArms.ids } });
+        } else {
+          and.push({ OR: [{ ownerId: { in: ownerArms.ids } }, { ownerId: null }] });
+        }
+        where['AND'] = and;
+      }
+    }
     if (dto.teamId !== undefined) where['teamId'] = dto.teamId;
     // T-USER-LEADS (2026-09-24): "linked to this user" = owner OR co-owner.
     // Set as its own OR key rather than merging into `where['OR']` (the
@@ -424,19 +490,22 @@ export class LeadsService {
       //   - anything I own or co-own myself.
       // The RLS select policy (lead_select_manager) carries the same limbs, so
       // this mirrors the database instead of hiding rows it would return.
-      // `AND` (not `OR`) so the search/linkedUser predicates above survive.
-      where['AND'] = [
-        {
-          OR: [
-            ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
-            ...(memberIds.length > 0
-              ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
-              : []),
-            { ownerId: actor.sub },
-            { coOwnerId: actor.sub },
-          ],
-        },
-      ];
+      // `AND` (not `OR`) so the search/linkedUser/owner predicates above
+      // survive. APPENDED, not assigned: the owner filter puts its arms in this
+      // same array earlier, and overwriting it here would silently ignore the
+      // manager's own owner selection.
+      const managerAnd = (where['AND'] as unknown[] | undefined) ?? [];
+      managerAnd.push({
+        OR: [
+          ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+          ...(memberIds.length > 0
+            ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
+            : []),
+          { ownerId: actor.sub },
+          { coOwnerId: actor.sub },
+        ],
+      });
+      where['AND'] = managerAnd;
     }
     // OWNER/ADMIN: no narrowing (RLS policies enforce cross-tenant
     // boundaries; role-scoping is the role lane only).
@@ -468,7 +537,22 @@ export class LeadsService {
       );
     }
     if (dto.ownerId !== undefined) {
-      conditions.push(Prisma.sql`"ownerId" = ${dto.ownerId}`);
+      // Set-valued sibling of listWhere's owner arm: repeated ids become an
+      // `IN`, the UNASSIGNED sentinel becomes its own `IS NULL` limb inside the
+      // same parenthesised group. `null` is never a member of `IN`, so folding
+      // the sentinel in would drop every ownerless row.
+      const ownerArms = ownerFilterArms(dto.ownerId);
+      if (ownerArms !== undefined) {
+        if (ownerArms.ids.length === 0) {
+          conditions.push(Prisma.sql`"ownerId" IS NULL`);
+        } else if (!ownerArms.includeUnassigned) {
+          conditions.push(Prisma.sql`"ownerId" IN (${Prisma.join(ownerArms.ids)})`);
+        } else {
+          conditions.push(
+            Prisma.sql`("ownerId" IN (${Prisma.join(ownerArms.ids)}) OR "ownerId" IS NULL)`,
+          );
+        }
+      }
     }
     if (dto.teamId !== undefined) {
       conditions.push(Prisma.sql`"teamId" = ${dto.teamId}`);
@@ -890,6 +974,81 @@ export class LeadsService {
           SELECT COUNT(*) AS c FROM "Lead" ${whereSql}
         `);
       return { newLeads: Number(count?.c ?? 0) };
+    });
+  }
+
+  /**
+   * GET /api/leads/facets - how many leads sit behind each filter option.
+   *
+   * Owner, 2026-12-13: "show the count in the filter options". A count nobody
+   * can act on is a number; a count on the option itself answers the question
+   * the operator is actually asking - "is there anything in Won before I spend a
+   * click finding out it is empty".
+   *
+   * Facet semantics, not a naive per-option count:
+   *   - `states` ignores the STATE filter but keeps the owner filter and the
+   *     search, so switching status shows what that status would return.
+   *   - `owners` ignores the OWNER filter but keeps status and search.
+   *   - `total` is the current filter with nothing dropped.
+   * Each number is therefore a preview of the result of clicking that option,
+   * which is the only reading that stays true while other filters are on.
+   *
+   * Runs inside withRlsContext with the SAME `listConditions` builder as the
+   * list, so a count can never advertise a lead the actor is not allowed to see.
+   */
+  async facets(actor: JwtPayload, dto: LeadFilterDto): Promise<LeadFacets> {
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const client = tx as unknown as PrismaClient;
+
+      const countWhere = async (without: Partial<LeadFilterDto>): Promise<Prisma.Sql> => {
+        const conditions = await this.listConditions(client, actor, {
+          ...dto,
+          ...without,
+        } as LeadFilterDto);
+        return conditions.length > 0
+          ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+          : Prisma.empty;
+      };
+
+      const groupBy = async (
+        column: 'state' | 'ownerId',
+        without: Partial<LeadFilterDto>,
+      ): Promise<Map<string, number>> => {
+        const whereSql = await countWhere(without);
+        const rows = await tx.$queryRaw<Array<{ key: string | null; c: bigint }>>(
+          Prisma.sql`
+            SELECT "${Prisma.raw(column)}" AS key, COUNT(*) AS c
+            FROM "Lead"
+            ${whereSql}
+            GROUP BY "${Prisma.raw(column)}"
+          `,
+        );
+        return new Map(rows.map((row) => [row.key ?? 'UNASSIGNED', Number(row.c)]));
+      };
+
+      const [stateRows, ownerRows, totalWhere] = await Promise.all([
+        groupBy('state', { state: undefined }),
+        groupBy('ownerId', { ownerId: undefined }),
+        countWhere({}),
+      ]);
+
+      const [totalRow] = await tx.$queryRaw<Array<{ c: bigint }>>(
+        Prisma.sql`SELECT COUNT(*) AS c FROM "Lead" ${totalWhere}`,
+      );
+
+      const states: Record<string, number> = {};
+      for (const [key, count] of stateRows) states[key] = count;
+      const owners: Record<string, number> = {};
+      for (const [key, count] of ownerRows) {
+        if (key !== 'UNASSIGNED') owners[key] = count;
+      }
+
+      return {
+        states,
+        owners,
+        unassigned: ownerRows.get('UNASSIGNED') ?? 0,
+        total: Number(totalRow?.c ?? 0),
+      };
     });
   }
 

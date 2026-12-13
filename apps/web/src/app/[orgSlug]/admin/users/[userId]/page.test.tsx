@@ -33,6 +33,8 @@ vi.mock('@/hooks/queries/users', () => ({
 
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: () => 'shadhil-builders',
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 vi.mock('@/components/users/UserDetailView', () => ({

@@ -77,7 +77,12 @@ function unwrapRows<T>(payload: unknown): T[] {
 
 export type LeadFilterInput = {
   state?: string[];
-  ownerId?: string;
+  /**
+   * OWNER FILTER (2026-12-13): one id or several. The server takes the same
+   * param repeated or comma-joined; the client joins, the way `state` already
+   * does, so the cache key stays one string per filter shape.
+   */
+  ownerId?: string | string[];
   /**
    * Leads the user is LINKED to: owner OR co-owner (T-USER-LEADS,
    * 2026-09-24). Distinct from `ownerId`, which stays strict owner-only.
@@ -115,7 +120,7 @@ export function useLeads(filter: LeadFilterInput = {}) {
       api<unknown>(
         `/leads${qs({
           state: filter.state?.join(','),
-          ownerId: filter.ownerId,
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
           linkedUserId: filter.linkedUserId,
           teamId: filter.teamId,
           projectId: filter.projectId,
@@ -168,6 +173,48 @@ export type LeadsEnvelope = {
   newTodayCount: number;
 };
 
+/**
+ * Per-option counts behind the Lead Inbox filters (owner, 2026-12-13).
+ *
+ * Facet semantics live on the server: `states` keeps the owner filter and the
+ * search but drops the status filter, `owners` the mirror, `total` drops
+ * nothing. So each number is a preview of clicking that option, which is the
+ * only reading that stays true with other filters applied.
+ */
+export type LeadFacets = {
+  states: Record<string, number>;
+  owners: Record<string, number>;
+  unassigned: number;
+  total: number;
+};
+
+/**
+ * Counts for the filter dropdowns. Same query string as the list so the numbers
+ * and the rows are one predicate, and a slower refetch never flashes a count
+ * that disagrees with the table underneath.
+ */
+export function useLeadFacets(filter: LeadFilterInput = {}): LeadFacets | null {
+  const query = useQuery({
+    queryKey: ['leads', 'facets', filter] as const,
+    queryFn: ({ signal }) =>
+      api<LeadFacets>(
+        `/leads/facets${qs({
+          state: filter.state?.join(','),
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
+          linkedUserId: filter.linkedUserId,
+          teamId: filter.teamId,
+          projectId: filter.projectId,
+          search: filter.search,
+          createdFrom: filter.createdFrom,
+          createdTo: filter.createdTo,
+        })}`,
+        { signal },
+      ),
+    staleTime: 15_000,
+  });
+  return query.data ?? null;
+}
+
 export function useLeadsEnvelope(filter: LeadFilterInput = {}): LeadsEnvelope | null {
   const query = useQuery({
     queryKey: ['leads', filter] as const,
@@ -175,7 +222,7 @@ export function useLeadsEnvelope(filter: LeadFilterInput = {}): LeadsEnvelope | 
       api<unknown>(
         `/leads${qs({
           state: filter.state?.join(','),
-          ownerId: filter.ownerId,
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
           linkedUserId: filter.linkedUserId,
           teamId: filter.teamId,
           projectId: filter.projectId,
@@ -1014,6 +1061,62 @@ const CHAT_CONVERSATIONS_POLL_MS = 15_000;
 const CHAT_CONTACT_POLL_MS = 60_000;
 
 /** GET /api/chat/conversations - the inbox list (server-filtered). */
+/** One row of the Messages inbox: a lead with at least one internal note. */
+export type InternalConversationRow = {
+  leadId: string;
+  leadName: string;
+  lastBody: string;
+  lastAt: string;
+  lastAuthorName: string | null;
+  /** True when someone else wrote a note newer than this viewer's internal read. */
+  unread: boolean;
+};
+
+export type InternalConversationsResult = {
+  rows: InternalConversationRow[];
+  total: number;
+  /** Threads (not messages) with an unseen note from someone else. */
+  totalUnread: number;
+};
+
+/**
+ * GET /api/internal-messages/conversations - the Messages inbox (2026-12-13).
+ *
+ * Project-scoped on purpose: the nav item resolves under the active project, so
+ * a count that spanned the whole org would disagree with the list under it. With
+ * no active project the query simply does not run (`enabled`), which is also how
+ * the badge hides itself off a project route.
+ */
+export function useInternalConversations(
+  filter: {
+    projectId?: string | null;
+    search?: string;
+    limit?: number;
+    offset?: number;
+    enabled?: boolean;
+  } = {},
+) {
+  const projectId = filter.projectId ?? null;
+  return useQuery({
+    queryKey: [
+      'internal-conversations',
+      { projectId, search: filter.search, limit: filter.limit, offset: filter.offset },
+    ] as const,
+    enabled: filter.enabled !== false && projectId !== null,
+    queryFn: ({ signal }) =>
+      api<InternalConversationsResult>(
+        `/internal-messages/conversations${qs({
+          projectId,
+          search: filter.search,
+          limit: filter.limit ?? 20,
+          offset: filter.offset ?? 0,
+        })}`,
+        { signal },
+      ),
+    staleTime: 0,
+  });
+}
+
 export function useChatConversations(filter: ChatConversationFilter = {}) {
   return useQuery({
     // `enabled` and `poll` are not part of the request, so they must not
@@ -1111,14 +1214,96 @@ export function useSendContactMessage(contactId: string) {
   });
 }
 
+/** Clear one thread's unread count in a conversations payload, and move the total with it. */
+export function clearThreadUnread(
+  data: ChatConversationsResult | undefined,
+  thread: { leadId?: string; contactId?: string },
+): ChatConversationsResult | undefined {
+  if (data === undefined) return undefined;
+  let cleared = 0;
+  const rows = data.rows.map((row) => {
+    const isTarget =
+      thread.contactId !== undefined
+        ? row.threadKind === 'CONTACT' && row.threadId === thread.contactId
+        : row.threadKind === 'LEAD' && row.threadId === thread.leadId;
+    if (!isTarget || row.unreadCount === 0) return row;
+    cleared += row.unreadCount;
+    return { ...row, unreadCount: 0 };
+  });
+  return cleared === 0
+    ? data
+    : { ...data, rows, totalUnread: Math.max(0, data.totalUnread - cleared) };
+}
+
+/** Clear one lead's unread flag in the internal inbox, and move the total with it. */
+export function clearInternalUnread(
+  data: InternalConversationsResult | undefined,
+  leadId: string | undefined,
+): InternalConversationsResult | undefined {
+  if (data === undefined || leadId === undefined) return data;
+  let cleared = 0;
+  const rows = data.rows.map((row) => {
+    if (row.leadId !== leadId || !row.unread) return row;
+    cleared += 1;
+    return { ...row, unread: false };
+  });
+  return cleared === 0
+    ? data
+    : { ...data, rows, totalUnread: Math.max(0, data.totalUnread - cleared) };
+}
+
 /** POST /api/chat/read - clear THIS user's unread badge for a thread. */
 export function useMarkChatRead() {
   const queryClient = useQueryClient();
+  const chatKey = { queryKey: ['chat-conversations'] as const };
+  const internalKey = { queryKey: ['internal-conversations'] as const };
   return useMutation({
-    mutationFn: (thread: { leadId?: string; contactId?: string }) =>
+    // 2026-12-13: `kind` keys the read position, so reading the WhatsApp thread
+    // cannot clear the internal-notes unread (and the reverse). Omitted, it
+    // stays CUSTOMER for every existing caller.
+    mutationFn: (thread: { leadId?: string; contactId?: string; kind?: 'CUSTOMER' | 'INTERNAL' }) =>
       api<{ ok: true }>('/chat/read', { method: 'POST', json: thread }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+    /**
+     * Opening a thread is a promise the list has to keep immediately.
+     *
+     * Measured before this existed: the clicked WhatsApp row kept its "1 unread"
+     * badge for 1679ms while the refetch ran (the internal list took 242ms). A
+     * count that survives the click it was answering reads as the click not
+     * registering, and the aggregate total drops while the row still disagrees
+     * with it. So row and total move together, on the click.
+     */
+    onMutate: async (thread) => {
+      await queryClient.cancelQueries(chatKey);
+      const chatSnapshots = queryClient.getQueriesData<ChatConversationsResult>(chatKey);
+      queryClient.setQueriesData<ChatConversationsResult>(chatKey, (old) =>
+        clearThreadUnread(old, thread),
+      );
+
+      let internalSnapshots: ReadonlyArray<
+        readonly [unknown, InternalConversationsResult | undefined]
+      > = [];
+      if (thread.kind === 'INTERNAL') {
+        await queryClient.cancelQueries(internalKey);
+        internalSnapshots = queryClient.getQueriesData<InternalConversationsResult>(internalKey);
+        queryClient.setQueriesData<InternalConversationsResult>(internalKey, (old) =>
+          clearInternalUnread(old, thread.leadId),
+        );
+      }
+
+      return { chatSnapshots, internalSnapshots };
+    },
+    onError: (_error, _thread, context) => {
+      // The write failed: put the counts back rather than leave a lie on screen.
+      for (const [key, data] of context?.chatSnapshots ?? []) {
+        if (data !== undefined) queryClient.setQueryData(key as readonly unknown[], data);
+      }
+      for (const [key, data] of context?.internalSnapshots ?? []) {
+        if (data !== undefined) queryClient.setQueryData(key as readonly unknown[], data);
+      }
+    },
+    onSettled: (_data, _error, thread) => {
+      void queryClient.invalidateQueries(chatKey);
+      if (thread.kind === 'INTERNAL') void queryClient.invalidateQueries(internalKey);
     },
   });
 }

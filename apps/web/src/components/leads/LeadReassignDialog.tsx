@@ -19,13 +19,14 @@
 // Form validation is zod (both fields) - validation errors render inline
 // under the fields; the mutation lives in the Dialog shell (the footer
 // button's isLoading). Mirrors LeadEditDialog / ConvertFormBody.
-import { Button, Dialog, Form, FormFieldItemType, toast } from '@paalstack/react-ui';
+import { Button, Dialog, Form, FormFieldItemType, Textarea, toast } from '@paalstack/react-ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type ControllerFieldState, type ControllerRenderProps } from 'react-hook-form';
 import { z } from 'zod';
 
 import { api, qs, type Role } from '@/apis/client';
+import { ReasonSuggestions } from '@/components/shared/ReasonSuggestions';
 import { useReassignLead } from '@/hooks/queries/crm';
 import { useTeams } from '@/hooks/queries/teams';
 import { useUsers } from '@/hooks/queries/users';
@@ -127,11 +128,14 @@ export function LeadReassignFormBody({
   currentOwnerId,
   projectId,
   status,
+  isPending = false,
   onSubmit,
 }: {
   currentOwnerId: string;
   projectId: string | null;
   status?: string;
+  /** True while the reassign mutation is in flight - hides the reason chips. */
+  isPending?: boolean;
   onSubmit: (values: ReassignFormValues) => void;
 }) {
   const form = useForm<ReassignFormValues>({
@@ -187,20 +191,42 @@ export function LeadReassignFormBody({
         selectOptionAsValue: true,
         'data-qa': 'lead-reassign-assignee',
         className: 'min-w-0',
+        inputProps: { autoComplete: 'off' },
       },
     },
     {
-      type: 'textarea' as const,
+      // A custom renderer so the suggested-reason chips sit DIRECTLY under the
+      // textarea, where the manager reads them. The field wrapper still owns
+      // the label, description and inline error; only the control is ours.
+      type: 'custom' as const,
       name: 'reason' as const,
       label: 'Reason',
       required: true,
-      placeholder: 'e.g. handing off to the sales executive for site-visit follow-up',
-      textareaProps: {
-        rows: 2,
-        maxLength: 500,
-        'data-qa': 'lead-reassign-reason',
-      },
       description: 'Required - recorded in the audit trail.',
+      render: ({
+        field,
+        fieldState,
+      }: {
+        field: ControllerRenderProps<ReassignFormValues, 'assignee' | 'reason'>;
+        fieldState: ControllerFieldState;
+      }) => (
+        <div className="space-y-1.5">
+          <Textarea
+            {...field}
+            id={field.name}
+            rows={2}
+            maxLength={500}
+            placeholder="e.g. handing off to the sales executive for site-visit follow-up"
+            aria-invalid={fieldState.invalid}
+            data-qa="lead-reassign-reason"
+          />
+          <ReasonSuggestions
+            value={typeof field.value === 'string' ? field.value : ''}
+            onChange={field.onChange}
+            disabled={isPending}
+          />
+        </div>
+      ),
     },
   ];
 
@@ -289,6 +315,7 @@ export function LeadReassignDialog({
         currentOwnerId={currentOwnerId}
         projectId={leadProjectId}
         status={target.status}
+        isPending={reassign.isPending}
         onSubmit={handleSubmit}
       />
     </Dialog>

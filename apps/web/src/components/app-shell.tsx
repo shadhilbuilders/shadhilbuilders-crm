@@ -476,11 +476,33 @@ function NavMenuItem({
           className="min-h-11 pointer-fine:min-h-8"
         >
           <Icon className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">{item.label}</span>
+          {/* The count chip reserves its own room on the right, so the label
+              truncates before it instead of running underneath. */}
+          <span className={badge > 0 ? 'min-w-0 truncate pr-8' : 'min-w-0 truncate'}>
+            {item.label}
+          </span>
         </Link>
       </SidebarMenuButton>
+      {/* Count always, dot only while unread AND the user is somewhere else (owner's
+          rule). The dot sits in the chip beside the number it belongs to, not
+          between the icon and the label where it used to read as a stray bullet.
+          aria-hidden because the number already says how many. */}
       {item.badgeKey !== undefined && badge > 0 ? (
-        <SidebarMenuBadge>{badge}</SidebarMenuBadge>
+        <SidebarMenuBadge className="gap-1">
+          {item.badgePulse !== undefined && !active ? (
+            <span
+              aria-hidden="true"
+              data-qa={`nav-pulse-${item.badgePulse}`}
+              className={[
+                'size-[9px] shrink-0 rounded-full',
+                item.badgePulse === 'green' ? 'bg-success' : 'bg-warning',
+                // motion-safe keeps it static for anyone who asked for less motion
+                'motion-safe:animate-pulse',
+              ].join(' ')}
+            />
+          ) : null}
+          <span>{badge}</span>
+        </SidebarMenuBadge>
       ) : null}
     </SidebarMenuItem>
   );

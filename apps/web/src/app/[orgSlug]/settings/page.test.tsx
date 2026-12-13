@@ -69,6 +69,8 @@ vi.mock('@/apis/client', () => ({
 vi.mock('@/lib/tenant-context', () => ({
   useOrgSlug: () => 'shadhil-builders',
   useOrg: () => ({ id: 'org-1', slug: 'shadhil-builders', name: 'Shadhil Builders' }),
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 // Partial mock: keep the real component exports (Card, Form, Input, ...) and

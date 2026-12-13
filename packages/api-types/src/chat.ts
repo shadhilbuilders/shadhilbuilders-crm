@@ -297,8 +297,66 @@ export const MarkChatReadDtoSchema = z
   .object({
     leadId: z.string().cuid2().optional(),
     contactId: z.string().min(1).max(60).optional(),
+    /**
+     * WHICH thread on this lead (2026-12-13). A lead carries two independent
+     * threads over the Message table: CUSTOMER (WhatsApp with the buyer) and
+     * INTERNAL (staff notes). The read state is keyed on (user, lead, kind), so
+     * opening one must not clear the other's unread count. Defaults to
+     * CUSTOMER for every pre-existing caller. Ignored on a contact thread,
+     * which only ever has a customer conversation.
+     */
+    kind: MessageKindSchema.optional(),
   })
   .refine((v) => (v.leadId === undefined) !== (v.contactId === undefined), {
     message: 'Provide exactly one of leadId or contactId',
   });
 export type MarkChatReadDto = z.infer<typeof MarkChatReadDtoSchema>;
+
+// ────────────────────────────────────────────────────────────────────────────
+// Internal notes inbox (2026-12-13) - GET /api/internal-messages/*
+// ────────────────────────────────────────────────────────────────────────────
+//
+// Internal notes (Message.kind = INTERNAL) are staff-only records about a lead:
+// they never enqueue WhatsApp and the buyer never sees them. They get their own
+// controller prefix and their own list query because the WhatsApp conversations
+// SQL hard-codes channel = 'WHATSAPP' AND kind = 'CUSTOMER' (and counts unread on
+// direction = 'IN'), so an internal note is invisible to every one of its
+// predicates - reusing it would return an empty list and a permanent 0 badge.
+//
+// UNREAD (the rule, written once): an internal thread is unread for a viewer
+// when it holds at least one INTERNAL note authored by SOMEONE ELSE
+// (`Message.userId IS DISTINCT FROM viewer`) newer than that viewer's
+// ChatReadState(kind = 'INTERNAL').lastReadAt. Your own notes never make a
+// thread unread. `totalUnread` counts THREADS, matching the WhatsApp badge.
+
+/** GET /api/internal-messages/conversations query. */
+export const InternalMessagesQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  projectId: z.cuid2().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type InternalMessagesQuery = z.infer<typeof InternalMessagesQuerySchema>;
+
+/** One lead with at least one internal note the caller may read. */
+export const InternalMessageConversationRowSchema = z.object({
+  leadId: z.string(),
+  /** Joined in the same SQL as the thread - never a per-row lookup. */
+  leadName: z.string(),
+  /** Body of the newest internal note on the lead. */
+  lastBody: z.string(),
+  lastAt: z.iso.datetime({ offset: true }),
+  /** Author of that note. Null when the author's user row is gone. */
+  lastAuthorName: z.string().nullable(),
+  /** Per-viewer: a note by someone else newer than this viewer's INTERNAL read. */
+  unread: z.boolean(),
+});
+export type InternalMessageConversationRow = z.infer<typeof InternalMessageConversationRowSchema>;
+
+export const InternalMessagesResultSchema = z.object({
+  rows: z.array(InternalMessageConversationRowSchema),
+  total: z.number().int().min(0),
+  /** Threads unread for this viewer (drives the Messages nav badge). */
+  totalUnread: z.number().int().min(0),
+});
+export type InternalMessagesResult = z.infer<typeof InternalMessagesResultSchema>;

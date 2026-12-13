@@ -75,6 +75,13 @@ vi.mock('@/components/telephony/softphone-provider', () => ({
   useSoftphone: () => ({ showOutgoing: vi.fn(), connected: true }),
 }));
 
+// 2026-12-13: the page now renders the internal-note composer, which owns a
+// useSendMessage mutation. Mocked for the same reason as the action panel: this
+// suite renders outside a QueryClientProvider.
+vi.mock('@/components/leads/AddNote', () => ({
+  AddNote: () => <div data-qa="lead-add-note" />,
+}));
+
 vi.mock('@/components/shared/LeadActionPanel', () => ({
   LeadActionPanel: () => null,
   EditLeadForm: () => null,

@@ -408,6 +408,29 @@ describe('listWhere - linkedUserId matches owner OR co-owner', () => {
     expect(where['OR']).toBeUndefined();
   });
 
+  // OWNER FILTER (2026-12-13): the toolbar can pick several owners at once, and
+  // "Unassigned" is a member of that set. These pin the three shapes so a later
+  // refactor cannot quietly drop the null limb and hide every ownerless lead.
+  it('two owners: where.AND carries an IN over both ids', async () => {
+    const where = await callListWhere({ ownerId: ['user-9', 'user-10'], limit: 50, offset: 0 });
+    expect(where['ownerId']).toBeUndefined();
+    expect(where['AND']).toEqual([{ ownerId: { in: ['user-9', 'user-10'] } }]);
+  });
+
+  it('one owner plus UNASSIGNED: an OR with a null limb, not an IN', async () => {
+    const where = await callListWhere({
+      ownerId: ['user-9', 'UNASSIGNED'],
+      limit: 50,
+      offset: 0,
+    });
+    expect(where['AND']).toEqual([{ OR: [{ ownerId: { in: ['user-9'] } }, { ownerId: null }] }]);
+  });
+
+  it('UNASSIGNED alone: an ownerId null predicate', async () => {
+    const where = await callListWhere({ ownerId: ['UNASSIGNED'], limit: 50, offset: 0 });
+    expect(where['AND']).toEqual([{ ownerId: null }]);
+  });
+
   it('absent linkedUserId adds no OR key at all', async () => {
     const where = await callListWhere({ limit: 50, offset: 0 });
     expect(where['OR']).toBeUndefined();

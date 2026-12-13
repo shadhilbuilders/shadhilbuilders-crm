@@ -44,6 +44,7 @@ import {
 import type { UpdateLeadDto, LeadStateTransitionDto } from '@shadhil/api-types';
 
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
+import { LOSS_REASON_SUGGESTIONS, ReasonSuggestions } from '@/components/shared/ReasonSuggestions';
 import { LeadReassignDialog } from '@/components/leads/LeadReassignDialog';
 import { LeadCoOwnerDialog } from '@/components/leads/LeadCoOwnerDialog';
 import { useTransitionLead, useUpdateLead } from '@/hooks/queries/crm';
@@ -431,6 +432,17 @@ function TransitionLeadForm({
                 rows={2}
                 placeholder="e.g. price too high, competitor chosen, unresponsive after 3 follow-ups"
                 data-qa="transition-reason"
+              />
+              {/* This field records WHY a lead closed, not why it moved: the
+                  loss vocabulary, not the reassignment one. */}
+              <ReasonSuggestions
+                phrases={LOSS_REASON_SUGGESTIONS}
+                value={reason}
+                onChange={(next) => {
+                  setReason(next);
+                  if (reasonError !== null) setReasonError(null);
+                }}
+                disabled={transitionLead.isPending}
               />
               {reasonError !== null ? (
                 <Box id={`reason-error-${leadId}-${toState}`}>

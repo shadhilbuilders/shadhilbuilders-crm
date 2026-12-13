@@ -59,6 +59,8 @@ vi.mock('@/lib/tenant-context', () => ({
   useOrg: () => ({ id: 'org-ceid01', slug: 'shadhil-builders', name: 'Shadhil' }),
   useOrgSlug: () => 'shadhil-builders',
   useOrgId: () => 'org-ceid01',
+  // PageHeader resolves the "Work" breadcrumb link from these (2026-12-13).
+  useProjectSlug: () => null,
 }));
 
 vi.mock('next/navigation', () => ({

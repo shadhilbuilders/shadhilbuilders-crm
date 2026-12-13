@@ -10,9 +10,23 @@
 // Lives under `app/` (not `components/`) because the breadcrumb
 // is a layout concern - the next page to ship in (app) just imports
 // this once and the breadcrumb is automatic.
+//
+// CLIENT component since 2026-12-13: the "Work" crumb is now a LINK to the
+// project dashboard, and the dashboard's href depends on the active org and
+// project slugs, which only exist in the tenant context (a client provider).
+// Every consumer is already a client component, so this costs nothing at the
+// boundary. The rule is centralised here rather than repeated in twenty pages:
+// any crumb literally labelled "Work" that carries no href of its own becomes
+// the dashboard link, and it stays a plain label when you are already there.
+'use client';
+
 import type { ReactNode } from 'react';
 
 import { Breadcrumb, Heading } from '@paalstack/react-ui';
+import Link from 'next/link';
+
+import { projectHref } from '@/lib/nav';
+import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
 
 export type PageHeaderProps = {
   /** Page title (e.g. "Lead Inbox", "Site Visits"). */
@@ -61,7 +75,29 @@ export function PageHeader({
   subtitle,
   actionLayout = 'stacked',
 }: PageHeaderProps) {
-  const crumbs = breadcrumb ?? [{ label: 'Work' }, { label: title }];
+  const orgSlug = useOrgSlug();
+  const projectSlug = useProjectSlug();
+
+  // "Work" is the way back to the project's dashboard, the way a breadcrumb root
+  // is supposed to work (owner, 2026-12-13: "when user click work, redirect them
+  // to the dashboard page"). A page that already passed a href on its own Work
+  // crumb keeps it.
+  //
+  // On the dashboard itself this links to the page you are on. That is what a
+  // breadcrumb root does everywhere else on the web, and it avoids pulling
+  // `usePathname` into a component twenty pages render - which would mean twenty
+  // test files growing a mock for a no-op.
+  // Only inside a project: an org-level page (feedback, admin) has no dashboard
+  // to point at, and a crumb that 404s is worse than a crumb that does nothing.
+  const workHref =
+    orgSlug !== null && projectSlug !== null
+      ? projectHref(orgSlug, projectSlug, '/dashboard')
+      : undefined;
+  const crumbs = (breadcrumb ?? [{ label: 'Work' }, { label: title }]).map((crumb) =>
+    crumb.label === 'Work' && crumb.href === undefined && workHref !== undefined
+      ? { ...crumb, href: workHref }
+      : crumb,
+  );
   const isInline = actionLayout === 'inline';
   // The row is: title block, then action. Only the action is optional, so the
   // title keeps the full width when there is none.
@@ -79,7 +115,25 @@ export function PageHeader({
       <Breadcrumb
         items={crumbs.map((crumb) => ({
           label: crumb.label,
-          ...(crumb.href !== undefined ? { href: crumb.href } : {}),
+          ...(crumb.href !== undefined
+            ? {
+                href: crumb.href,
+                // KEYBOARD FOCUS (caught by dashboard/page.a11y.test.tsx,
+                // 2026-12-13): the library's BreadcrumbLink ships only
+                // `transition-colors hover:text-foreground`, with no focus ring,
+                // so the moment the Work crumb became a real link a keyboard user
+                // could tab to it and see nothing. The `render` hook is the
+                // library's own way to supply the element, and mergeProps folds
+                // this className onto the anchor - so the ring lands on the link
+                // itself rather than on a wrapper the audit would miss.
+                render: (
+                  <Link
+                    href={crumb.href}
+                    className="focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+                  />
+                ),
+              }
+            : {}),
         }))}
       />
       {/*

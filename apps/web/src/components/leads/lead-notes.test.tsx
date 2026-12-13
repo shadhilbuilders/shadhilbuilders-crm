@@ -13,6 +13,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { LeadNoteColor } from '@shadhil/api-types';
+
 const state = vi.hoisted(() => ({
   mutate: vi.fn(),
   isPending: false,
@@ -74,9 +76,9 @@ describe('LeadNotes', () => {
     const buttons = el.querySelectorAll('button');
     expect(buttons).toHaveLength(3);
     expect([...buttons].map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Flag notes red',
-      'Flag notes yellow',
-      'Flag notes green',
+      'Flag notes urgent',
+      'Flag notes follow up',
+      'Flag notes on track',
     ]);
     // No text inside: the owner asked for buttons without text.
     expect([...buttons].map((b) => b.textContent)).toEqual(['', '', '']);
@@ -105,10 +107,47 @@ describe('LeadNotes', () => {
     );
   });
 
-  it('tints the panel the flag it carries', async () => {
-    const el = await mount({ leadId: 'lead-1', notes: 'Hot lead', noteColor: 'GREEN' });
-    const panel = el.querySelector('[data-note-color="GREEN"]');
+  it('names the meaning, not the hue, in the flag labels', async () => {
+    const el = await mount({ leadId: 'lead-1', notes: 'Hot lead', noteColor: 'RED' });
+    const red = el.querySelector('[data-qa="note-color-red"]');
+    expect(red?.getAttribute('aria-label')).toBe('Clear the urgent note flag');
+    expect(red?.getAttribute('title')).toContain('Urgent');
+    // No visible text: the owner asked for three wordless squares.
+    expect(red?.textContent).toBe('');
+  });
+
+  // The panel fill is a SOLID semantic token pair, asserted by class name so a
+  // regression to a raw Tailwind palette (bg-red-50 and friends) fails here
+  // instead of silently bypassing packages/ui-tokens/test/compliance.test.ts.
+  const PANEL_CLASSES: Array<[LeadNoteColor, string[], string]> = [
+    ['RED', ['bg-destructive', 'text-destructive-foreground'], 'bg-red-50'],
+    ['YELLOW', ['bg-warning', 'text-warning-foreground'], 'bg-amber-50'],
+    ['GREEN', ['bg-success', 'text-success-foreground'], 'bg-emerald-50'],
+  ];
+
+  it.each(PANEL_CLASSES)(
+    'fills the %s panel with semantic tokens and keeps its border and padding',
+    async (noteColor, tokens, rawPalette) => {
+      const el = await mount({ leadId: 'lead-1', notes: 'Hot lead', noteColor });
+      const panel = el.querySelector(`[data-note-color="${noteColor}"]`);
+      expect(panel).not.toBeNull();
+      for (const token of tokens) {
+        expect(panel?.className).toContain(token);
+      }
+      expect(panel?.className).not.toContain(rawPalette);
+      // A panel, not a slab: the border and padding survive the solid fill.
+      expect(panel?.className).toContain('border');
+      expect(panel?.className).toContain('px-3');
+      expect(panel?.className).toContain('py-2');
+    },
+  );
+
+  it('leaves the NONE panel untinted, keeping only the top border', async () => {
+    const el = await mount({ leadId: 'lead-1', notes: 'Hot lead', noteColor: 'NONE' });
+    const panel = el.querySelector('[data-note-color="NONE"]');
     expect(panel).not.toBeNull();
-    expect(panel?.className).toContain('bg-emerald-50');
+    expect(panel?.className).toContain('border-t');
+    expect(panel?.className).not.toContain('bg-');
+    expect(panel?.className).not.toContain('text-destructive-foreground');
   });
 });

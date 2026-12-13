@@ -20,7 +20,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { JwtPayload } from '@shadhil/auth';
 import type { TelephonyDutyState, TelephonySeatState } from '@shadhil/api-types';
-import { SEAT_CALL_MAX_AGE_MS } from '@shadhil/api-types';
+import {
+  SEAT_ANSWERED_MAX_AGE_MS,
+  SEAT_INITIATING_MAX_AGE_MS,
+  SEAT_RINGING_MAX_AGE_MS,
+} from '@shadhil/api-types';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { rlsContextFrom, withRlsContext, type PrismaClient } from '@shadhil/database';
 
@@ -36,9 +40,26 @@ const ACTIVE_STATUSES = ['INITIATING', 'RINGING', 'ANSWERED'] as const;
  */
 export const LIVE_CALL_STATUSES = ACTIVE_STATUSES;
 
-/** The oldest start time still counted as live. Older rows have been abandoned. */
-export function liveCutoff(now: number = Date.now()): Date {
-  return new Date(now - SEAT_CALL_MAX_AGE_MS);
+/**
+ * The oldest start time still counted as live, PER STATUS (2026-12-13).
+ *
+ * A single bound could not be right for both a dial that never rang and a
+ * conversation in progress - see the constants in @shadhil/api-types for the
+ * measurements that forced the split. Anything reading "is the line free" must
+ * use this, and the SQL helper app_seat_live_call() takes the same three bounds.
+ */
+export const LIVE_STATUS_MAX_AGE_MS = {
+  INITIATING: SEAT_INITIATING_MAX_AGE_MS,
+  RINGING: SEAT_RINGING_MAX_AGE_MS,
+  ANSWERED: SEAT_ANSWERED_MAX_AGE_MS,
+} as const;
+
+/** The oldest start time still counted as live for one status. */
+export function liveCutoffFor(
+  status: (typeof ACTIVE_STATUSES)[number],
+  now: number = Date.now(),
+): Date {
+  return new Date(now - LIVE_STATUS_MAX_AGE_MS[status]);
 }
 
 /**
@@ -155,10 +176,14 @@ export class FrejunSeatService {
    */
   async liveSeat(actor: JwtPayload): Promise<TelephonySeatState> {
     return withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
-      // The age bound travels as an argument so SEAT_CALL_MAX_AGE_MS stays the
-      // one place that decides how long a silent call may hold the line.
+      // The bounds travel as arguments so api-types stays the one place that
+      // decides how long a silent call may hold the line, per status.
       const rows = await tx.$queryRaw<LiveSeatRow[]>`
-        SELECT * FROM app_seat_live_call(${SEAT_CALL_MAX_AGE_MS}::int)
+        SELECT * FROM app_seat_live_call(
+          ${SEAT_INITIATING_MAX_AGE_MS}::int,
+          ${SEAT_RINGING_MAX_AGE_MS}::int,
+          ${SEAT_ANSWERED_MAX_AGE_MS}::int
+        )
       `;
       const row = rows[0];
       if (row === undefined) {
@@ -203,7 +228,11 @@ export class FrejunSeatService {
       SELECT pg_advisory_xact_lock(hashtext(${organizationId}))
     `;
     const rows = await tx.$queryRaw<LiveSeatRow[]>`
-      SELECT * FROM app_seat_live_call(${SEAT_CALL_MAX_AGE_MS}::int)
+      SELECT * FROM app_seat_live_call(
+        ${SEAT_INITIATING_MAX_AGE_MS}::int,
+        ${SEAT_RINGING_MAX_AGE_MS}::int,
+        ${SEAT_ANSWERED_MAX_AGE_MS}::int
+      )
     `;
     const row = rows[0];
     if (row === undefined) {
@@ -235,38 +264,52 @@ export class FrejunSeatService {
    *
    * The CRM can only learn that a call ended from a webhook. When one is lost -
    * or placement half-succeeds and the browser session never rings - the row
-   * stays INITIATING/RINGING/ANSWERED forever and the whole office loses the
-   * dialler. Closing them on a timer keeps the data honest with the age bound
-   * the seat read already applies.
+   * stays INITIATING/RINGING/ANSWERED and the whole office loses the dialler.
+   *
+   * SWEPT PER STATUS SINCE 2026-12-13, and it runs every minute rather than
+   * every five. On the local stack a call sat INITIATING for ten minutes and the
+   * Call button read "On a call" the whole time, because the sweep waited for one
+   * blanket age bound; a call that has not even reached RINGING after 90 seconds
+   * is dead and there is no reason to make the office wait. The old behaviour was
+   * also unsafe in the other direction - an ANSWERED call past the same bound was
+   * reaped while it was still being spoken.
    */
-  @Cron('*/5 * * * *')
+  @Cron('* * * * *')
   async reapAbandonedCalls(): Promise<void> {
-    const before = liveCutoff();
+    // Cutoffs are computed per status, so each row is judged by its own bound.
+    const cutoffs = ACTIVE_STATUSES.map((status) => ({
+      status,
+      before: liveCutoffFor(status),
+    }));
     try {
       const result = await forEachOrganization(
         this.prisma.$client,
         this.logger,
         'Abandoned-call sweep',
         async (ctx, organizationId) => {
-          const swept = await withRlsContext(this.prisma.$client, ctx, (tx) =>
-            tx.call.updateMany({
-              where: {
-                organizationId,
-                status: { in: [...ACTIVE_STATUSES] },
-                startedAt: { lt: before },
-              },
-              data: {
-                status: 'FAILED',
-                endedAt: new Date(),
-                failureReason:
-                  'No call-end event arrived from the provider, so the shared line was released.',
-              },
-            }),
-          );
-          if (swept.count > 0) {
-            this.logger.warn(
-              `Released ${swept.count} abandoned call(s) for organization ${organizationId}`,
+          for (const { status, before } of cutoffs) {
+            const swept = await withRlsContext(this.prisma.$client, ctx, (tx) =>
+              tx.call.updateMany({
+                where: {
+                  organizationId,
+                  status,
+                  startedAt: { lt: before },
+                },
+                data: {
+                  status: 'FAILED',
+                  endedAt: new Date(),
+                  failureReason:
+                    status === 'ANSWERED'
+                      ? 'The call passed the runaway bound with no call-end event from the provider.'
+                      : 'No call event arrived from the provider, so the shared line was released.',
+                },
+              }),
             );
+            if (swept.count > 0) {
+              this.logger.warn(
+                `Released ${swept.count} abandoned ${status} call(s) for organization ${organizationId}`,
+              );
+            }
           }
         },
       );

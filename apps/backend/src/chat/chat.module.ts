@@ -17,6 +17,7 @@ import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
 import { InboundChatNotifierService } from './inbound-chat-notifier.service';
+import { InternalMessagesController } from './internal-messages.controller';
 
 @Module({
   // T-MENTION-TARGET (2026-09-29): ChatService injects UsersService to bound
@@ -24,7 +25,7 @@ import { InboundChatNotifierService } from './inbound-chat-notifier.service';
   // the module must import it or DI resolves the @Optional() dep to undefined
   // and the bound silently disappears in production while tests stay green.
   imports: [UsersModule],
-  controllers: [ChatController],
+  controllers: [ChatController, InternalMessagesController],
   // InboundChatNotifierService is exported for the WhatsApp webhook: an inbound
   // customer message has to reach the lead's owner and co-owner, and the
   // webhook is where that message is created.

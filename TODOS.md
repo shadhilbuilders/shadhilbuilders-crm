@@ -715,3 +715,36 @@ a FreJun plan that allows multiple users.
 
 **Trigger:** the client asks for ring-back targeting, a second telecaller starts
 dialling, or the first customer complaint about a call reaching the wrong person.
+
+## Deferred from the lead-workspace / Messages plan (2026-12-13)
+
+### Bulk "mark all read" for the Messages inbox
+
+**Why deferred:** convenience, not correctness. The per-thread read on open is
+what makes the count honest; a bulk action needs a write path over many threads
+(`ChatReadState` upserts across every lead the actor can see) and its own failure
+handling when one thread in the batch is out of scope.
+
+**Do it when:** a manager with more than ~30 noted leads asks, or the inbox count
+regularly sits above 20 unread.
+
+### Publish the `@paalstack/react-ui` `autoComplete` default
+
+**Why deferred:** the app-level fix (`inputProps: { autoComplete: 'off' }` on every
+Combobox call site) ships in this branch; the library default is the durable fix
+so the next Combobox cannot regress. Publishing needs the owner's npm 2FA and the
+batched build, so it is a separate, owner-triggered release.
+
+**Do it when:** the next library release happens for any other reason. The change
+is one default prop on `ComboboxInput`; add a changeset for both
+`@paalstack/react-components` and `@paalstack/react-ui`.
+
+### Internal notes are append-only
+
+**Why deferred:** the owner did not ask for editing, and an edit/delete policy for
+an operational record (who may delete, whether deletion is soft, what the audit
+trail says) is a decision, not an implementation detail. The composer says so in
+its hint text rather than pretending.
+
+**Do it when:** someone writes a note they need to correct, or a note is cited in
+a dispute.
