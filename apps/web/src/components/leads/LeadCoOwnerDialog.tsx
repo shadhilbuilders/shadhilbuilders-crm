@@ -22,7 +22,10 @@ import { z } from 'zod';
 
 import { api, qs, type Role } from '@/apis/client';
 import { useSetLeadCoOwner } from '@/hooks/queries/crm';
-import { ReasonSuggestions } from '@/components/shared/ReasonSuggestions';
+import {
+  ASSIGN_REASON_SUGGESTIONS,
+  ReasonSuggestions,
+} from '@/components/shared/ReasonSuggestions';
 import { useProjectId } from '@/lib/tenant-context';
 import { useUsers } from '@/hooks/queries/users';
 import { isLinkableStaffRole } from '@/lib/session';
@@ -161,6 +164,7 @@ export function CoOwnerFormBody({
             data-qa="lead-co-owner-reason"
           />
           <ReasonSuggestions
+            phrases={ASSIGN_REASON_SUGGESTIONS}
             value={typeof field.value === 'string' ? field.value : ''}
             onChange={field.onChange}
             disabled={isPending}

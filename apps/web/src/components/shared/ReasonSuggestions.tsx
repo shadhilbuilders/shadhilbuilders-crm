@@ -20,6 +20,31 @@
 // would otherwise fire the mutation halfway through the form.
 import { Button } from '@paalstack/react-ui';
 
+/**
+ * What a manager tells the person taking a lead over (2026-12-13, owner's list).
+ *
+ * Ten of the thirty-odd lines the owner pasted, chosen so each chip answers a
+ * different question: how fast, what to ask, what to offer, what to check, and
+ * which handover it is. Near-duplicates were cut - "call the customer" appears
+ * four times in the original list and would have produced four chips that read
+ * the same on a screen a manager scans in two seconds.
+ *
+ * These are INSTRUCTIONS to the assignee, not the audit reasons offered by the
+ * status-change field, which is why they are a separate list.
+ */
+export const ASSIGN_REASON_SUGGESTIONS = [
+  'Please contact this lead as soon as possible.',
+  'Call the customer and understand their requirements.',
+  'Connect with the customer and share the relevant property details.',
+  'Please take ownership of this lead and follow up regularly.',
+  'Verify the lead details and update the CRM.',
+  "Check the customer's availability and schedule a site visit.",
+  'Explain the project details and encourage a property visit.',
+  'Share the latest project updates with the customer.',
+  'Customer has shown strong interest. Prioritize this lead.',
+  "Confirm the customer's budget and payment preferences.",
+] as const;
+
 /** The phrases a manager actually writes - the same list on every surface. */
 export const REASON_SUGGESTIONS = [
   'On leave - load rebalanced',

@@ -26,7 +26,10 @@ import { useForm, type ControllerFieldState, type ControllerRenderProps } from '
 import { z } from 'zod';
 
 import { api, qs, type Role } from '@/apis/client';
-import { ReasonSuggestions } from '@/components/shared/ReasonSuggestions';
+import {
+  ASSIGN_REASON_SUGGESTIONS,
+  ReasonSuggestions,
+} from '@/components/shared/ReasonSuggestions';
 import { useReassignLead } from '@/hooks/queries/crm';
 import { useTeams } from '@/hooks/queries/teams';
 import { useUsers } from '@/hooks/queries/users';
@@ -221,6 +224,7 @@ export function LeadReassignFormBody({
             data-qa="lead-reassign-reason"
           />
           <ReasonSuggestions
+            phrases={ASSIGN_REASON_SUGGESTIONS}
             value={typeof field.value === 'string' ? field.value : ''}
             onChange={field.onChange}
             disabled={isPending}

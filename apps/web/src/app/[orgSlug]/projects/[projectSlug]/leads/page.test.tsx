@@ -458,6 +458,12 @@ describe('LeadInboxPage - CSV controls', () => {
     expect(sample).toBeLessThan(importButton);
   });
 
+  it('makes Name sortable, not just Last Activity', () => {
+    const html = renderFor('ADMIN');
+    expect(html).toContain('aria-label="Sort by Name"');
+    expect(html).toContain('aria-label="Sort by Last Activity"');
+  });
+
   it('gives a TELECALLER Import but no Export', () => {
     const html = renderFor('TELECALLER');
     expect(html).toContain('Import CSV');

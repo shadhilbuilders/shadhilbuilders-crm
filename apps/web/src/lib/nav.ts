@@ -70,6 +70,7 @@ import {
   LuMessageCircleQuestion,
   LuFolderKanban,
   LuMessageSquareText,
+  LuInbox,
   LuSatellite,
   LuSend,
   LuSettings,
@@ -247,7 +248,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/feedback',
     label: 'Feedback',
-    icon: LuMessageSquareText,
+    // Not LuMessageSquareText: Messages already owns that shape (2026-12-13,
+    // owner: "feedback path and Messages path has same icon, change it"). A
+    // landing-page submission is something that ARRIVED and needs triage, so an
+    // inbox reads right beside the messages and notification bells.
+    icon: LuInbox,
     group: 'work',
     scoped: false,
   },

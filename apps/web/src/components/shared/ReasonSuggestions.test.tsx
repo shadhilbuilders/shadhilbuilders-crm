@@ -14,7 +14,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { REASON_SUGGESTIONS, ReasonSuggestions, reasonWithSuggestion } from './ReasonSuggestions';
+import {
+  ASSIGN_REASON_SUGGESTIONS,
+  REASON_SUGGESTIONS,
+  ReasonSuggestions,
+  reasonWithSuggestion,
+} from './ReasonSuggestions';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -73,8 +78,35 @@ describe('reasonWithSuggestion', () => {
   });
 });
 
+describe('the assign vocabulary', () => {
+  it('offers ten distinct instructions, each one shippable as an audit sentence', () => {
+    expect(ASSIGN_REASON_SUGGESTIONS).toHaveLength(10);
+    expect(new Set(ASSIGN_REASON_SUGGESTIONS).size).toBe(10);
+    for (const phrase of ASSIGN_REASON_SUGGESTIONS) {
+      // The list a manager scans in two seconds: no stubs, no trailing blanks.
+      expect(phrase.length).toBeGreaterThan(20);
+      expect(phrase).toBe(phrase.trim());
+      expect(phrase.endsWith('.')).toBe(true);
+    }
+  });
+
+  it('renders the assign list when asked for it, with the same sm chips', async () => {
+    const host = await mount(
+      <ReasonSuggestions value="" onChange={vi.fn()} phrases={ASSIGN_REASON_SUGGESTIONS} />,
+    );
+    const chips = host.querySelectorAll<HTMLButtonElement>(
+      '[data-qa="reassign-reason-suggestion"]',
+    );
+    expect(chips).toHaveLength(10);
+    expect([...chips].map((c) => c.textContent)).toEqual([...ASSIGN_REASON_SUGGESTIONS]);
+    for (const chip of chips) {
+      expect(chip.getAttribute('type')).toBe('button');
+    }
+  });
+});
+
 describe('ReasonSuggestions', () => {
-  it('renders all six phrases as non-submitting buttons', async () => {
+  it('renders all six audit phrases as non-submitting buttons', async () => {
     const host = await mount(<ReasonSuggestions value="" onChange={vi.fn()} />);
     const chips = host.querySelectorAll<HTMLButtonElement>(
       '[data-qa="reassign-reason-suggestion"]',

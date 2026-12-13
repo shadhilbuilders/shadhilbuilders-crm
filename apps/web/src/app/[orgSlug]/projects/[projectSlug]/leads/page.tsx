@@ -37,16 +37,11 @@ import {
   TypographyP,
   toast,
 } from '@paalstack/react-ui';
-import {
-  AlertDialog,
-  Checkbox,
-  DataTable,
-  DataTableColumnHeaderToggle,
-  DataTableRowActions,
-} from '@paalstack/react-ui';
+import { AlertDialog, Checkbox, DataTable, DataTableRowActions } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { LEAD_BUDGET_BANDS, LEAD_OWNER_UNASSIGNED, type LeadBudgetBand } from '@shadhil/api-types';
 import { dateIntl } from '@paalstack/react-ui/lib';
+import { SortableHeader } from '@/components/shared/SortableHeader';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -871,7 +866,11 @@ function LeadTable({
         : []),
       {
         accessorKey: 'name',
-        header: 'Name',
+        // Name sorts server-side, like Last Activity: `sortBy=name` is already in
+        // the API's whitelist, and the page's `onSortingChange` already accepts it.
+        // A list of 42 leads is read alphabetically as often as by recency.
+        header: ({ column }) => <SortableHeader column={column} title="Name" />,
+        enableSorting: true,
         cell: ({ row }) => (
           <div className="min-w-45">
             <Button
@@ -899,7 +898,6 @@ function LeadTable({
             ) : null}
           </div>
         ),
-        enableSorting: false,
       },
       {
         accessorKey: 'status',
@@ -924,9 +922,7 @@ function LeadTable({
       },
       {
         accessorKey: 'updatedAt',
-        header: ({ column }) => (
-          <DataTableColumnHeaderToggle column={column} title="Last Activity" />
-        ),
+        header: ({ column }) => <SortableHeader column={column} title="Last Activity" />,
         cell: ({ row }) => (
           <span className="text-muted-foreground text-sm">
             {relativeTime(row.original.updatedAt)}
