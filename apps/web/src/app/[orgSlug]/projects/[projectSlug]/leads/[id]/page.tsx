@@ -30,6 +30,7 @@ import { LeadActionPanel } from '@/components/shared/LeadActionPanel';
 import { LeadFactsPanel } from '@/components/leads/lead-facts-panel';
 import { LeadMarketingConsent } from '@/components/leads/lead-marketing-consent';
 import { LeadNotes } from '@/components/leads/lead-notes';
+import { AddNote } from '@/components/leads/AddNote';
 import { LeadChatPane } from '@/components/shared/LeadChatPane';
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
 import { LeadVisitPanel } from '@/components/shared/LeadVisitPanel';
@@ -428,6 +429,9 @@ function LeadInfoCard({ lead }: { lead: LeadDetail }) {
             T-LEAD-NOTE-COLOR (2026-12-10): the three colour buttons ride beside
             the heading and the panel behind the text takes the tint. */}
         <LeadNotes leadId={lead.id} notes={lead.notes} noteColor={lead.noteColor} />
+        {/* Write side of the Messages feature: a note left here is what the
+            Messages inbox lists for the next person who opens this lead. */}
+        <AddNote leadId={lead.id} />
       </CardContent>
     </Card>
   );

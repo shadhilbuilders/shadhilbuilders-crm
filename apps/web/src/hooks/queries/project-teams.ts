@@ -16,6 +16,14 @@ export type TeamMembership = {
   isManagerSlot: boolean;
   /** Project-scoped only: this member is the project's photo lead (issue #7). */
   photoLead: boolean;
+  /**
+   * Per-member load on this project (2026-12-13). `null` means the database would
+   * not let THIS viewer count that person's rows (a rep cannot read a
+   * colleague's leads), and the UI renders a dash rather than a confident 0.
+   */
+  openLeads: number | null;
+  closedLeads: number | null;
+  unitsAssigned: number | null;
 };
 
 export type ProjectTeamRow = {

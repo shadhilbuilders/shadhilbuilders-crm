@@ -69,6 +69,14 @@ vi.mock('@/lib/session', () => ({
   // 2026-12-11: the page now asks these before rendering the CSV controls.
   canImportLeads: (role: string) => role !== 'CUSTOMER',
   canExportLeads: (role: string) => role === 'ADMIN' || role === 'OWNER' || role === 'MANAGER',
+  // 2026-12-13: the owner filter is manager-and-above; the page asks this.
+  isAdminLike: (role: string) => role === 'ADMIN' || role === 'OWNER',
+}));
+
+// 2026-12-13: the owner filter reads the project roster for its options. Mocked
+// for the same reason as the CSV hooks: this suite renders outside a provider.
+vi.mock('@/hooks/queries/project-teams', () => ({
+  useProjectTeams: vi.fn(() => ({ data: { teams: [] }, isLoading: false, error: null })),
 }));
 
 // Mock the reassign dialog (jsdom portal rule - it calls useMutation /

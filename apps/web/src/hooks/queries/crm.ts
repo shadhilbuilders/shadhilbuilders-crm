@@ -77,7 +77,12 @@ function unwrapRows<T>(payload: unknown): T[] {
 
 export type LeadFilterInput = {
   state?: string[];
-  ownerId?: string;
+  /**
+   * OWNER FILTER (2026-12-13): one id or several. The server takes the same
+   * param repeated or comma-joined; the client joins, the way `state` already
+   * does, so the cache key stays one string per filter shape.
+   */
+  ownerId?: string | string[];
   /**
    * Leads the user is LINKED to: owner OR co-owner (T-USER-LEADS,
    * 2026-09-24). Distinct from `ownerId`, which stays strict owner-only.
@@ -115,7 +120,7 @@ export function useLeads(filter: LeadFilterInput = {}) {
       api<unknown>(
         `/leads${qs({
           state: filter.state?.join(','),
-          ownerId: filter.ownerId,
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
           linkedUserId: filter.linkedUserId,
           teamId: filter.teamId,
           projectId: filter.projectId,
@@ -175,7 +180,7 @@ export function useLeadsEnvelope(filter: LeadFilterInput = {}): LeadsEnvelope | 
       api<unknown>(
         `/leads${qs({
           state: filter.state?.join(','),
-          ownerId: filter.ownerId,
+          ownerId: Array.isArray(filter.ownerId) ? filter.ownerId.join(',') : filter.ownerId,
           linkedUserId: filter.linkedUserId,
           teamId: filter.teamId,
           projectId: filter.projectId,
@@ -1014,6 +1019,62 @@ const CHAT_CONVERSATIONS_POLL_MS = 15_000;
 const CHAT_CONTACT_POLL_MS = 60_000;
 
 /** GET /api/chat/conversations - the inbox list (server-filtered). */
+/** One row of the Messages inbox: a lead with at least one internal note. */
+export type InternalConversationRow = {
+  leadId: string;
+  leadName: string;
+  lastBody: string;
+  lastAt: string;
+  lastAuthorName: string | null;
+  /** True when someone else wrote a note newer than this viewer's internal read. */
+  unread: boolean;
+};
+
+export type InternalConversationsResult = {
+  rows: InternalConversationRow[];
+  total: number;
+  /** Threads (not messages) with an unseen note from someone else. */
+  totalUnread: number;
+};
+
+/**
+ * GET /api/internal-messages/conversations - the Messages inbox (2026-12-13).
+ *
+ * Project-scoped on purpose: the nav item resolves under the active project, so
+ * a count that spanned the whole org would disagree with the list under it. With
+ * no active project the query simply does not run (`enabled`), which is also how
+ * the badge hides itself off a project route.
+ */
+export function useInternalConversations(
+  filter: {
+    projectId?: string | null;
+    search?: string;
+    limit?: number;
+    offset?: number;
+    enabled?: boolean;
+  } = {},
+) {
+  const projectId = filter.projectId ?? null;
+  return useQuery({
+    queryKey: [
+      'internal-conversations',
+      { projectId, search: filter.search, limit: filter.limit, offset: filter.offset },
+    ] as const,
+    enabled: filter.enabled !== false && projectId !== null,
+    queryFn: ({ signal }) =>
+      api<InternalConversationsResult>(
+        `/internal-messages/conversations${qs({
+          projectId,
+          search: filter.search,
+          limit: filter.limit ?? 20,
+          offset: filter.offset ?? 0,
+        })}`,
+        { signal },
+      ),
+    staleTime: 0,
+  });
+}
+
 export function useChatConversations(filter: ChatConversationFilter = {}) {
   return useQuery({
     // `enabled` and `poll` are not part of the request, so they must not
@@ -1115,10 +1176,16 @@ export function useSendContactMessage(contactId: string) {
 export function useMarkChatRead() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (thread: { leadId?: string; contactId?: string }) =>
+    // 2026-12-13: `kind` keys the read position, so reading the WhatsApp thread
+    // cannot clear the internal-notes unread (and the reverse). Omitted, it
+    // stays CUSTOMER for every existing caller.
+    mutationFn: (thread: { leadId?: string; contactId?: string; kind?: 'CUSTOMER' | 'INTERNAL' }) =>
       api<{ ok: true }>('/chat/read', { method: 'POST', json: thread }),
-    onSuccess: () => {
+    onSuccess: (_data, thread) => {
       void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+      if (thread.kind === 'INTERNAL') {
+        void queryClient.invalidateQueries({ queryKey: ['internal-conversations'] });
+      }
     },
   });
 }

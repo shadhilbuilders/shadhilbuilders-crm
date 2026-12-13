@@ -502,6 +502,8 @@ export default function BookingsPage() {
               maxSelectedChips={2}
               className="max-w-96 min-w-48"
               data-qa="bookings-status-filter"
+
+              chipsInputProps={{ autoComplete: 'off' }}
             />
           }
           showPagination

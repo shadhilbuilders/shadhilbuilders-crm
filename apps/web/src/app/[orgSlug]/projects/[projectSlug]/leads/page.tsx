@@ -66,8 +66,10 @@ import {
   canExportLeads,
   canImportLeads,
   canReassign,
+  isAdminLike,
   useSessionUser,
 } from '@/lib/session';
+import { useProjectTeams } from '@/hooks/queries/project-teams';
 import {
   bulkDeleteSummary,
   isOverdue,
@@ -177,6 +179,16 @@ function LeadInboxPageInner() {
   // Server-driven status filter (replaces the DataTable's client-side
   // facet filter, which only sees the loaded page).
   const [selectedStates, setSelectedStates] = useState<string[]>([]);
+  // OWNER FILTER (2026-12-13, owner: "facet Filter options based on lead owners
+  // only for manager/admin/owner" + "multiple owners at once"). Server-driven for
+  // the same reason as status: the DataTable's built-in facet filters the loaded
+  // page, which under server pagination is a lie. The selection lives in the URL
+  // so a refresh or a shared link keeps it.
+  const [selectedOwners, setSelectedOwners] = useState<string[]>(() => {
+    const raw = searchParams.get('ownerId');
+    if (raw === null || raw.length === 0) return [];
+    return raw.split(',').filter((v) => v.length > 0);
+  });
   // Server-side sort (T-SRVPG): the DataTable sorts client-side over the
   // loaded page, which is wrong under server pagination. The page passes
   // the sort column + direction to the API. Default: NO sort (undefined) -
@@ -190,6 +202,7 @@ function LeadInboxPageInner() {
     projectId: projectId ?? undefined,
     search: serverSearch,
     state: selectedStates.length > 0 ? selectedStates : undefined,
+    ownerId: selectedOwners.length > 0 ? selectedOwners : undefined,
     limit: pageSize,
     offset: (page - 1) * pageSize,
     sortBy,
@@ -227,6 +240,26 @@ function LeadInboxPageInner() {
   const canExport = user !== null && canExportLeads(user.role);
   const staffLane = user !== null && (user.role === 'TELECALLER' || user.role === 'SALES_EXEC');
 
+  // OWNER FILTER (item 2, 2026-12-13): manager/admin/owner only, and the option
+  // list is the people who can actually hold a lead on THIS project (the team
+  // roster), not every user in the org. A role that cannot reassign a lead has
+  // no business filtering by owner, so the control is not rendered for them.
+  const canFilterByOwner = user !== null && (isAdminLike(user.role) || user.role === 'MANAGER');
+  // Only the roles that get the control fetch the roster; for everyone else the
+  // hook is disabled, so a rep's inbox does not pay for a list they cannot use.
+  const teamsQuery = useProjectTeams(canFilterByOwner ? (projectId ?? undefined) : undefined);
+  const ownerOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const team of teamsQuery.data?.teams ?? []) {
+      for (const member of team.members) {
+        if (!seen.has(member.userId)) seen.set(member.userId, member.name);
+      }
+    }
+    return [...seen.entries()]
+      .map(([value, label]) => ({ value, label }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+  }, [teamsQuery.data]);
+
   const [editTarget, setEditTarget] = useState<LeadRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeadRow | null>(null);
   const [reassignTarget, setReassignTarget] = useState<LeadRow | null>(null);
@@ -260,9 +293,10 @@ function LeadInboxPageInner() {
     setSelectedIds(next ? new Set(deletableRows.map((row) => row.id)) : new Set());
   };
 
-  function syncUrl(nextQ: string) {
+  function syncUrl(nextQ: string, owners: string[] = selectedOwners) {
     const usp = new URLSearchParams();
     if (nextQ.length >= 2) usp.set('q', nextQ);
+    if (owners.length > 0) usp.set('ownerId', owners.join(','));
     const qs = usp.toString();
     void router.replace(qs.length > 0 ? `?${qs}` : '?', { scroll: false });
   }
@@ -278,12 +312,26 @@ function LeadInboxPageInner() {
     setPage(1); // a new filter starts back at page 1
   }
 
+  function applyOwners(next: string[]) {
+    setSelectedOwners(next);
+    setPage(1);
+    syncUrl(serverSearch ?? '', next);
+  }
+
   // A selection belongs to the rows the operator is looking at. Paging, sorting,
   // searching or filtering replaces that slice, so the selection goes with it
   // rather than turning into a deletion of rows nobody can see any more.
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [page, pageSize, serverSearch, selectedStates.join(','), sortBy, sortDir]);
+  }, [
+    page,
+    pageSize,
+    serverSearch,
+    selectedStates.join(','),
+    selectedOwners.join(','),
+    sortBy,
+    sortDir,
+  ]);
 
   const summaryParts: string[] = [];
   if (overdueCount > 0) summaryParts.push(`${overdueCount} overdue`);
@@ -295,7 +343,8 @@ function LeadInboxPageInner() {
         ? 'Nothing overdue for you right now.'
         : 'No overdue first-touch. Queue is clear.';
 
-  const isFiltered = serverSearch !== undefined || selectedStates.length > 0;
+  const isFiltered =
+    serverSearch !== undefined || selectedStates.length > 0 || selectedOwners.length > 0;
 
   return (
     <div className="space-y-4">
@@ -430,6 +479,10 @@ function LeadInboxPageInner() {
           }}
           selectedStates={selectedStates}
           onStatesChange={applyStates}
+          selectedOwners={selectedOwners}
+          onOwnersChange={applyOwners}
+          ownerOptions={ownerOptions}
+          canFilterByOwner={canFilterByOwner}
           projectSlug={projectSlug}
           orgSlug={orgSlug}
           canDelete={canDelete}
@@ -629,6 +682,10 @@ function LeadTable({
   onSortChange,
   selectedStates,
   onStatesChange,
+  selectedOwners,
+  onOwnersChange,
+  ownerOptions,
+  canFilterByOwner,
   projectSlug,
   orgSlug,
   canDelete,
@@ -657,6 +714,10 @@ function LeadTable({
   onSortChange: (by: 'updatedAt' | 'createdAt' | 'name', dir: 'asc' | 'desc') => void;
   selectedStates: string[];
   onStatesChange: (states: string[]) => void;
+  selectedOwners: string[];
+  onOwnersChange: (owners: string[]) => void;
+  ownerOptions: Array<{ value: string; label: string }>;
+  canFilterByOwner: boolean;
   projectSlug: string | null;
   orgSlug: string | null;
   canDelete: boolean;
@@ -935,17 +996,37 @@ function LeadTable({
       // under server pagination. A Combobox multiple in the toolbar's left
       // side feeds the `state` query param instead.
       toolbarLeftSideContent={
-        <Combobox
-          multiple
-          value={selectedStates}
-          onValueChange={(next) => onStatesChange((next as string[]) ?? [])}
-          options={statusOptions}
-          placeholder="Filter by status"
-          selectOptionAsValue
-          maxSelectedChips={2}
-          className="max-w-96 min-w-48"
-          data-qa="leads-status-filter"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Combobox
+            multiple
+            value={selectedStates}
+            onValueChange={(next) => onStatesChange((next as string[]) ?? [])}
+            options={statusOptions}
+            placeholder="Filter by status"
+            selectOptionAsValue
+            maxSelectedChips={2}
+            className="max-w-96 min-w-48"
+            data-qa="leads-status-filter"
+            // A multiple Combobox renders its text input through
+            // `chipsInputProps` - `inputProps` never reaches the element with the
+            // caret, so the browser autocomplete would stay on.
+            chipsInputProps={{ autoComplete: 'off' }}
+          />
+          {canFilterByOwner ? (
+            <Combobox
+              multiple
+              value={selectedOwners}
+              onValueChange={(next) => onOwnersChange((next as string[]) ?? [])}
+              options={ownerOptions}
+              placeholder="Filter by owner"
+              selectOptionAsValue
+              maxSelectedChips={2}
+              className="max-w-96 min-w-48"
+              data-qa="leads-owner-filter"
+              chipsInputProps={{ autoComplete: 'off' }}
+            />
+          ) : null}
+        </div>
       }
       showPagination
       paginationProps={{

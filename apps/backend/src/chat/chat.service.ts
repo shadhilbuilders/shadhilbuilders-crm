@@ -32,6 +32,8 @@ import type {
   SendMessageDto,
   ChatConversationsQuery,
   ChatConversationsResult,
+  InternalMessagesQuery,
+  InternalMessagesResult,
   SendContactMessageDto,
   MarkChatReadDto,
   ChatThreadState,
@@ -988,6 +990,176 @@ export class ChatService {
   }
 
   /**
+   * GET /api/internal-messages/conversations (2026-12-13) - the Messages inbox:
+   * one row per lead that has at least one kind = INTERNAL note the caller may
+   * read, newest note first, server-paged, with the lead name joined in the
+   * SAME query (never a per-row lookup).
+   *
+   * WHY ITS OWN SQL AND NOT `conversations()`. That query hard-codes
+   * channel = 'WHATSAPP' AND kind = 'CUSTOMER' in the last-message lateral and
+   * counts unread on direction = 'IN' (chat.service.ts:874/893). An internal
+   * note is staff-authored (OUT/IN_APP) and kind = INTERNAL, so every one of
+   * those predicates excludes it: reusing the query would return an empty list
+   * and a badge stuck at 0.
+   *
+   * UNREAD (the rule): a thread is unread when it holds an INTERNAL note written
+   * by somebody other than the viewer (`userId IS DISTINCT FROM $1`) newer than
+   * that viewer's ChatReadState(kind = 'INTERNAL').lastReadAt. Your own notes
+   * never make a thread unread. `totalUnread` counts THREADS.
+   *
+   * RLS is unchanged and is what scopes both queries: the actor's GUCs are set
+   * by withRlsContext, so `Lead` and `Message` policies decide which threads and
+   * notes exist for this caller (owner/admin org-wide, manager = teams they
+   * manage plus own, telecaller/sales = own or co-owned).
+   */
+  async listInternal(
+    actor: JwtPayload,
+    dto: InternalMessagesQuery,
+  ): Promise<InternalMessagesResult> {
+    return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
+      const client = tx as unknown as PrismaClient;
+      const search = dto.search?.trim();
+      const searchLike = search !== undefined && search.length > 0 ? `%${search}%` : null;
+
+      const rows = await client.$queryRawUnsafe<
+        Array<{
+          lead_id: string;
+          lead_name: string;
+          last_body: string;
+          last_at: Date;
+          last_author_name: string | null;
+          unread_count: number;
+        }>
+      >(
+        `
+        WITH internal_threads AS (
+          SELECT
+            l.id                                AS lead_id,
+            l.name                              AS lead_name,
+            last_msg.body                       AS last_body,
+            last_msg."createdAt"                AS last_at,
+            last_msg.author_name                AS last_author_name,
+            COALESCE(unread.cnt, 0) AS unread_count
+          FROM "Lead" l
+          -- Only leads that HAVE an internal note belong in this inbox. The
+          -- lateral picks the newest one; JOIN ... ON TRUE keeps it one query,
+          -- and the lead name above rides along instead of a lookup per row.
+          JOIN LATERAL (
+            SELECT m.body, m."createdAt", u.name AS author_name
+            FROM "Message" m
+            LEFT JOIN "User" u ON u.id = m."userId"
+            WHERE m."leadId" = l.id AND m.kind = 'INTERNAL'
+            ORDER BY m."createdAt" DESC
+            LIMIT 1
+          ) last_msg ON TRUE
+          -- The internal unread branch. Deliberately NOT the WhatsApp
+          -- direction = 'IN' sub-select: a staff note is OUT/IN_APP, so that
+          -- rule can never fire. A NULL author (deleted user) still counts as
+          -- "somebody else" - showing an unread is the safer failure than
+          -- hiding a colleague's note.
+          LEFT JOIN LATERAL (
+            SELECT count(*)::int AS cnt
+            FROM "Message" m
+            WHERE m."leadId" = l.id
+              AND m.kind = 'INTERNAL'
+              AND m."userId" IS DISTINCT FROM $1
+              AND m."createdAt" > COALESCE(
+                    (SELECT rs."lastReadAt" FROM "ChatReadState" rs
+                     WHERE rs."userId" = $1
+                       AND rs."leadId" = l.id
+                       AND rs.kind = 'INTERNAL'),
+                    TIMESTAMP '1970-01-01')
+            LIMIT 1
+          ) unread ON TRUE
+          WHERE ($2::text IS NULL OR l.name ILIKE $2)
+            AND ($3::text IS NULL OR l."projectId" = $3)
+        )
+        SELECT * FROM internal_threads
+        ORDER BY last_at DESC
+        LIMIT $4 OFFSET $5
+        `,
+        actor.sub,
+        searchLike,
+        dto.projectId ?? null,
+        dto.limit,
+        dto.offset,
+      );
+
+      // `total` honours the search (it pages the filtered list). `totalUnread`
+      // deliberately ignores it: the badge must be honest regardless of what is
+      // typed in the search box, matching the WhatsApp totals rule.
+      const totals = await client.$queryRawUnsafe<
+        Array<{ total: bigint | number; total_unread: bigint | number }>
+      >(
+        `
+        WITH internal_threads AS (
+          SELECT
+            l.id   AS lead_id,
+            l.name AS lead_name,
+            COALESCE(unread.cnt, 0) AS unread_count
+          FROM "Lead" l
+          JOIN LATERAL (
+            SELECT 1
+            FROM "Message" m
+            WHERE m."leadId" = l.id AND m.kind = 'INTERNAL'
+            LIMIT 1
+          ) has_note ON TRUE
+          LEFT JOIN LATERAL (
+            SELECT count(*)::int AS cnt
+            FROM "Message" m
+            WHERE m."leadId" = l.id
+              AND m.kind = 'INTERNAL'
+              AND m."userId" IS DISTINCT FROM $1
+              AND m."createdAt" > COALESCE(
+                    (SELECT rs."lastReadAt" FROM "ChatReadState" rs
+                     WHERE rs."userId" = $1
+                       AND rs."leadId" = l.id
+                       AND rs.kind = 'INTERNAL'),
+                    TIMESTAMP '1970-01-01')
+            LIMIT 1
+          ) unread ON TRUE
+          WHERE ($2::text IS NULL OR l."projectId" = $2)
+        )
+        SELECT
+          count(*) FILTER (WHERE ($3::text IS NULL OR lead_name ILIKE $3)) AS total,
+          COALESCE(sum(unread_count), 0)                                     AS total_unread
+        FROM internal_threads
+        `,
+        actor.sub,
+        dto.projectId ?? null,
+        searchLike,
+      );
+
+      return {
+        rows: rows.map((r) => ({
+          leadId: r.lead_id,
+          leadName: r.lead_name,
+          lastBody: r.last_body,
+          lastAt: r.last_at.toISOString(),
+          lastAuthorName: r.last_author_name,
+          unread: Number(r.unread_count) > 0,
+        })),
+        total: Number(totals[0]?.total ?? 0),
+        totalUnread: Number(totals[0]?.total_unread ?? 0),
+      };
+    });
+  }
+
+  /**
+   * GET /api/internal-messages/:leadId (2026-12-13) - the internal-notes thread
+   * for one lead. Delegates to `list()` with kind pinned to INTERNAL, so there
+   * is ONE thread query implementation, not a second copy that could drift
+   * (media URLs, template repair, mention recipients all stay identical).
+   */
+  async listInternalThread(
+    actor: JwtPayload,
+    leadId: string,
+    limit = 200,
+  ): Promise<MessageListResult> {
+    return this.list(actor, leadId, undefined, limit, 'INTERNAL');
+  }
+
+  /**
    * List messages on a CONTACT thread. Mirrors list() but keys on contactId;
    * kept as a sibling rather than a branch inside list() so the lead path
    * (which the lead detail page depends on) is not destabilised.
@@ -1185,17 +1357,23 @@ export class ChatService {
   /**
    * POST /api/chat/read - move THIS user's read position on a thread to now.
    * Upsert rather than update: the first visit to a thread has no row yet.
+   *
+   * 2026-12-13: the position is keyed on (user, lead, KIND). A lead has two
+   * independent threads over the Message table - CUSTOMER (WhatsApp) and
+   * INTERNAL (staff notes) - so reading one must not clear the other's unread.
+   * `kind` defaults to CUSTOMER for every pre-existing caller.
    */
   async markRead(actor: JwtPayload, dto: MarkChatReadDto): Promise<{ ok: true }> {
     return withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       const client = tx as unknown as PrismaClient;
       const now = new Date();
       if (dto.leadId !== undefined) {
+        const kind: 'CUSTOMER' | 'INTERNAL' = dto.kind ?? 'CUSTOMER';
         // The thread must be one this user can actually see; the RLS policy
         // on ChatReadState also enforces userId = app.user_id, so a forged
         // userId cannot be written.
         const existing = await client.chatReadState.findFirst({
-          where: { userId: actor.sub, leadId: dto.leadId },
+          where: { userId: actor.sub, leadId: dto.leadId, kind },
           select: { id: true },
         });
         if (existing === null) {
@@ -1203,6 +1381,7 @@ export class ChatService {
             data: {
               userId: actor.sub,
               leadId: dto.leadId,
+              kind,
               lastReadAt: now,
             },
           });

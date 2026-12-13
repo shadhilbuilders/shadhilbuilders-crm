@@ -124,6 +124,13 @@ export type NavItem = {
    */
   badgeKey?: NavBadgeKey;
   /**
+   * A pulsing dot beside the label while the badge is non-zero AND this item's
+   * route is not the one on screen (2026-12-13, owner: "shows count and blink
+   * ... once user clicked the nav path then don't show the blink, only count").
+   * Colour separates the two chat surfaces; it carries no severity.
+   */
+  badgePulse?: 'green' | 'yellow';
+  /**
    * Optional collapsed-submenu children. When present, the item renders as
    * a `Collapsible` trigger and its children (`children.map`) render as
    * `SidebarMenuSub` items (e.g. the WhatsApp submenu: WA Unknown / Webhooks
@@ -134,7 +141,7 @@ export type NavItem = {
 
 /** Badge source identifiers. The actual count fetch lives in
  *  `useNavBadge` so the data layer can be swapped without touching this file. */
-export type NavBadgeKey = 'leadCount' | 'unreadNotifications' | 'unreadChats';
+export type NavBadgeKey = 'leadCount' | 'unreadNotifications' | 'unreadChats' | 'unreadInternal';
 
 // ---------------------------------------------------------------------------
 // Authoritative nav tree (T1 - single source of truth)
@@ -212,6 +219,19 @@ export const NAV_ITEMS: readonly NavItem[] = [
     // `scoped: true` is the default; the route resolves through `projectHref`
     // to `/{orgSlug}/projects/{projectSlug}/whatsapp-chat`.
     badgeKey: 'unreadChats',
+    badgePulse: 'green',
+  },
+  // MESSAGES (2026-12-13, owner): internal notes about leads - staff-only,
+  // never WhatsApp. A separate surface from WhatsApp Chats because the two
+  // answer different questions ("what did we tell the customer" vs "what did we
+  // tell each other about this lead"), and the badges are separate counts.
+  {
+    href: '/messages',
+    label: 'Messages',
+    icon: LuMessageSquareText,
+    group: 'work',
+    badgeKey: 'unreadInternal',
+    badgePulse: 'yellow',
   },
   {
     href: '/notifications',
@@ -491,6 +511,13 @@ function isNavItemVisible(item: Pick<NavItem, 'href' | 'group'>, role: Role | un
   if (item.href === '/whatsapp-chat') {
     return canUseWhatsappInbox(role);
   }
+  // Messages is for everyone who WORKS a lead, not manager-and-above: a
+  // telecaller owns first-touch leads and writes notes on them, and a surface
+  // only a manager can read leaves those notes invisible again. What each role
+  // may SEE inside is the Message RLS policy's job, not this gate.
+  if (item.href === '/messages') {
+    return canUseWhatsappInbox(role);
+  }
   // T-FEEDBACK-WORK (2026-12-04): feedback triage is MANAGER/ADMIN/OWNER and now
   // lives in the Work group, so it needs its own arm - the catch-all below would
   // otherwise advertise it to every authenticated role, including a telecaller
@@ -535,7 +562,7 @@ export function useNavBadge(key: NavBadgeKey | undefined, projectId: string | nu
   // Lazy-require to avoid a circular import in the test harness (T15 builds
   // a pure-function test that never mounts the app, so the queries module's
   // session/BFF dependencies must not be loaded at import time).
-  const { useNewLeadsBadge, useNotifications, useChatConversations } =
+  const { useNewLeadsBadge, useNotifications, useChatConversations, useInternalConversations } =
     require('@/hooks/queries/crm') as {
       useNewLeadsBadge: (projectId: string | null) => { data: { newLeads: number } | undefined };
       useNotifications: (params: { unreadOnly?: boolean }) => {
@@ -544,6 +571,11 @@ export function useNavBadge(key: NavBadgeKey | undefined, projectId: string | nu
       useChatConversations: (params: { limit?: number; enabled?: boolean; poll?: boolean }) => {
         data: { totalUnread: number } | undefined;
       };
+      useInternalConversations: (params: {
+        projectId: string | null;
+        limit?: number;
+        enabled?: boolean;
+      }) => { data: { totalUnread: number } | undefined };
     };
 
   const newLeads = useNewLeadsBadge(projectId);
@@ -560,6 +592,14 @@ export function useNavBadge(key: NavBadgeKey | undefined, projectId: string | nu
   // every open tab. SSE invalidation of the chat-conversations key refreshes it,
   // and the inbox page polls the list it is actually showing.
   const chats = useChatConversations({ limit: 1, enabled: key === 'unreadChats', poll: false });
+  // Same guard shape as `chats`: only the Messages item asks for the internal
+  // count. `projectId` is the ACTIVE project, so the badge matches the list the
+  // item opens; with no active project the hook is disabled and reads 0.
+  const internal = useInternalConversations({
+    projectId,
+    limit: 1,
+    enabled: key === 'unreadInternal',
+  });
 
   if (key === undefined) return FALLBACK_BADGE;
   if (key === 'leadCount') {
@@ -574,6 +614,11 @@ export function useNavBadge(key: NavBadgeKey | undefined, projectId: string | nu
     // `useNotifications` returns `{ rows, total, unread }`. The badge should
     // show the server-computed `unread` count, not the rows array length.
     const unread = notifications.data?.unread;
+    return typeof unread === 'number' ? unread : FALLBACK_BADGE;
+  }
+  if (key === 'unreadInternal') {
+    // Server-computed thread count; 0 until the query resolves (never a guess).
+    const unread = internal.data?.totalUnread;
     return typeof unread === 'number' ? unread : FALLBACK_BADGE;
   }
   if (key === 'unreadChats') {
@@ -629,6 +674,7 @@ export const PROJECT_SCOPED_PATHS = new Set([
   '/dashboard',
   '/staff',
   '/whatsapp-chat',
+  '/messages',
 ]);
 
 export function isProjectScopedNavPath(href: string): boolean {

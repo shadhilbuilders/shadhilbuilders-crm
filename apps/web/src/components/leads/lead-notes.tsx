@@ -26,7 +26,24 @@ import { toast } from '@paalstack/react-ui';
 
 import { useUpdateLead } from '@/hooks/queries/crm';
 
-/** The palette, in the order the owner named the colours. */
+/**
+ * The palette, in the order the owner named the colours.
+ *
+ * The panel fill is a SOLID semantic token pair, not a raw Tailwind palette
+ * tint (2026-12-13). `bg-destructive` / `bg-warning` / `bg-success` are the
+ * same tokens `Badge variant="success|warning|destructive"` uses, so the flag
+ * speaks the app's one colour language and stays inside the contrast gate
+ * (`packages/ui-tokens/test/compliance.test.ts`). A raw `bg-red-600` would be
+ * invisible to that gate and break silently at the next theme change.
+ *
+ * The panel keeps its border and padding: a solid fill behind prose at the
+ * green pair's 4.53:1 has no headroom, so the fill must stay a panel, not a
+ * full-bleed slab. The editor stays neutral on purpose - the tint belongs to
+ * the recorded note, not to a half-written sentence.
+ *
+ * `label` names the MEANING, not the hue (owner: three wordless squares). The
+ * words live in `aria-label` and `title` so colour is never the only signal.
+ */
 const NOTE_COLORS: ReadonlyArray<{
   value: Exclude<LeadNoteColor, 'NONE'>;
   label: string;
@@ -37,21 +54,21 @@ const NOTE_COLORS: ReadonlyArray<{
 }> = [
   {
     value: 'RED',
-    label: 'Red',
+    label: 'Urgent',
     swatch: 'bg-red-500 hover:bg-red-600 focus-visible:ring-red-500',
-    panel: 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40',
+    panel: 'bg-destructive text-destructive-foreground',
   },
   {
     value: 'YELLOW',
-    label: 'Yellow',
+    label: 'Follow up',
     swatch: 'bg-amber-400 hover:bg-amber-500 focus-visible:ring-amber-400',
-    panel: 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40',
+    panel: 'bg-warning text-warning-foreground',
   },
   {
     value: 'GREEN',
-    label: 'Green',
+    label: 'On track',
     swatch: 'bg-emerald-500 hover:bg-emerald-600 focus-visible:ring-emerald-500',
-    panel: 'border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40',
+    panel: 'bg-success text-success-foreground',
   },
 ];
 
@@ -106,7 +123,11 @@ export function LeadNotes({
                     : `Flag notes ${colour.label.toLowerCase()}`
                 }
                 aria-pressed={active}
-                title={active ? `${colour.label} (click to clear)` : colour.label}
+                title={
+                  active
+                    ? `${colour.label} - click to clear the flag`
+                    : `Flag notes as ${colour.label.toLowerCase()}`
+                }
                 disabled={update.isPending}
                 onClick={() => {
                   setColor(active ? 'NONE' : colour.value);

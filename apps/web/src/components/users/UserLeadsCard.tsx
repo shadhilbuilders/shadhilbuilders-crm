@@ -284,6 +284,8 @@ export function UserLeadsCard({ userId }: { userId: string }) {
               selectOptionAsValue
               className="max-w-72 min-w-48"
               data-qa="user-leads-project-filter"
+
+              inputProps={{ autoComplete: 'off' }}
             />
           }
           showPagination

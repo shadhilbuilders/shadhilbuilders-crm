@@ -77,8 +77,37 @@ import { syncVisitsToLeadState } from '../visits/sync-visits-to-lead-state';
 import { leadPhoneColumns, phoneSearchTerms, toPhoneInput } from '@shadhil/api-types';
 // 2026-12-11: CSV import/export. The row cap and the source enum come from the
 // same api-types file the BFF validates against, so the two cannot disagree.
-import { LEAD_IMPORT_MAX_ROWS, LeadSourceSchema, type LeadImportResult } from '@shadhil/api-types';
+import {
+  LEAD_IMPORT_MAX_ROWS,
+  LEAD_OWNER_UNASSIGNED,
+  LeadSourceSchema,
+  type LeadImportResult,
+} from '@shadhil/api-types';
 import { parseCsv, toCsv } from './csv';
+
+/**
+ * Split the set-valued owner filter (2026-12-13) into the two things the query
+ * builders can express: user ids for `in`, and a separate "owner is unassigned"
+ * arm. `null` is never a member of an `in` list, so folding the UNASSIGNED
+ * sentinel into the ids would silently drop every ownerless row - the exact
+ * "a person plus nobody" combination this filter exists for.
+ *
+ * NOTE (2026-12-13): `Lead.ownerId` is currently NOT NULL (schema.prisma Lead),
+ * so the unassigned arm legitimately matches zero rows today. It is still
+ * emitted (rather than rejected) so the contract is correct the moment ownerless
+ * leads become expressible; the caller sees an honest empty list, not a lie
+ * about a filter that was silently ignored.
+ */
+function ownerFilterArms(
+  ownerId: LeadFilterDto['ownerId'],
+): { ids: string[]; includeUnassigned: boolean } | undefined {
+  if (ownerId === undefined) return undefined;
+  const values = Array.isArray(ownerId) ? ownerId : [ownerId];
+  const ids = values.filter((v) => v !== LEAD_OWNER_UNASSIGNED);
+  const includeUnassigned = values.includes(LEAD_OWNER_UNASSIGNED);
+  if (ids.length === 0 && !includeUnassigned) return undefined;
+  return { ids, includeUnassigned };
+}
 
 // 2026-12-11: the one predicate that decides whether a lead's phone, email and
 // notes are projected. Lives in users/roles.ts so the API and the RLS policies
@@ -371,7 +400,30 @@ export class LeadsService {
     if (dto.state !== undefined) {
       where['state'] = Array.isArray(dto.state) ? { in: dto.state } : dto.state;
     }
-    if (dto.ownerId !== undefined) where['ownerId'] = dto.ownerId;
+    // OWNER FILTER (2026-12-13, set-valued). Pushed into `AND` rather than
+    // assigned to `where['OR']`: search and linked-user already own that key
+    // (see the comment below), and a third writer would silently clobber one
+    // of them - the list would widen instead of narrowing.
+    const ownerArms = ownerFilterArms(dto.ownerId);
+    if (ownerArms !== undefined) {
+      if (ownerArms.ids.length === 1 && !ownerArms.includeUnassigned) {
+        // B2-owner-filter: a single owner keeps the plain equality predicate it
+        // always had (the owner-ONLY contract, pinned by the test below). Only
+        // two or more ids need `in`, and only the UNASSIGNED sentinel needs a
+        // limb of its own.
+        where['ownerId'] = ownerArms.ids[0];
+      } else {
+        const and = (where['AND'] as unknown[] | undefined) ?? [];
+        if (ownerArms.ids.length === 0) {
+          and.push({ ownerId: null });
+        } else if (!ownerArms.includeUnassigned) {
+          and.push({ ownerId: { in: ownerArms.ids } });
+        } else {
+          and.push({ OR: [{ ownerId: { in: ownerArms.ids } }, { ownerId: null }] });
+        }
+        where['AND'] = and;
+      }
+    }
     if (dto.teamId !== undefined) where['teamId'] = dto.teamId;
     // T-USER-LEADS (2026-09-24): "linked to this user" = owner OR co-owner.
     // Set as its own OR key rather than merging into `where['OR']` (the
@@ -424,19 +476,22 @@ export class LeadsService {
       //   - anything I own or co-own myself.
       // The RLS select policy (lead_select_manager) carries the same limbs, so
       // this mirrors the database instead of hiding rows it would return.
-      // `AND` (not `OR`) so the search/linkedUser predicates above survive.
-      where['AND'] = [
-        {
-          OR: [
-            ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
-            ...(memberIds.length > 0
-              ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
-              : []),
-            { ownerId: actor.sub },
-            { coOwnerId: actor.sub },
-          ],
-        },
-      ];
+      // `AND` (not `OR`) so the search/linkedUser/owner predicates above
+      // survive. APPENDED, not assigned: the owner filter puts its arms in this
+      // same array earlier, and overwriting it here would silently ignore the
+      // manager's own owner selection.
+      const managerAnd = (where['AND'] as unknown[] | undefined) ?? [];
+      managerAnd.push({
+        OR: [
+          ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+          ...(memberIds.length > 0
+            ? [{ ownerId: { in: memberIds } }, { coOwnerId: { in: memberIds } }]
+            : []),
+          { ownerId: actor.sub },
+          { coOwnerId: actor.sub },
+        ],
+      });
+      where['AND'] = managerAnd;
     }
     // OWNER/ADMIN: no narrowing (RLS policies enforce cross-tenant
     // boundaries; role-scoping is the role lane only).
@@ -468,7 +523,22 @@ export class LeadsService {
       );
     }
     if (dto.ownerId !== undefined) {
-      conditions.push(Prisma.sql`"ownerId" = ${dto.ownerId}`);
+      // Set-valued sibling of listWhere's owner arm: repeated ids become an
+      // `IN`, the UNASSIGNED sentinel becomes its own `IS NULL` limb inside the
+      // same parenthesised group. `null` is never a member of `IN`, so folding
+      // the sentinel in would drop every ownerless row.
+      const ownerArms = ownerFilterArms(dto.ownerId);
+      if (ownerArms !== undefined) {
+        if (ownerArms.ids.length === 0) {
+          conditions.push(Prisma.sql`"ownerId" IS NULL`);
+        } else if (!ownerArms.includeUnassigned) {
+          conditions.push(Prisma.sql`"ownerId" IN (${Prisma.join(ownerArms.ids)})`);
+        } else {
+          conditions.push(
+            Prisma.sql`("ownerId" IN (${Prisma.join(ownerArms.ids)}) OR "ownerId" IS NULL)`,
+          );
+        }
+      }
     }
     if (dto.teamId !== undefined) {
       conditions.push(Prisma.sql`"teamId" = ${dto.teamId}`);

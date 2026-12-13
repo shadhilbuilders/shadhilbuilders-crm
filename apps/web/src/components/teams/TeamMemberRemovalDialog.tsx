@@ -323,6 +323,8 @@ export function TeamMemberRemovalDialogBody({
             className="w-full"
             aria-invalid={replacementFieldError !== null && replacementFieldError !== undefined}
             data-qa="team-member-removal-replacement"
+
+            inputProps={{ autoComplete: 'off' }}
           />
           {/* SELF_REPLACEMENT/TARGET_NOT_TEAM_MEMBER/TARGET_ROLE_INELIGIBLE
               render inline on this field, not a toast (design doc). */}

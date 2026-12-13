@@ -137,6 +137,9 @@ export function CustomerLeadField({
         setPicked(next ? (lastResults.current.find((o) => o.value === next) ?? null) : null);
         onChange(next ?? undefined);
       }}
+      // 2026-12-13: this is a remote-search picker; the browser's own
+      // autocomplete list would sit on top of the results we just fetched.
+      inputProps={{ autoComplete: 'off' }}
     />
   );
 }

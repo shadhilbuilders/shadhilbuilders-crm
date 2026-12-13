@@ -20,6 +20,14 @@ vi.mock('@shadhil/database', () => {
       async (_client: unknown, _ctx: unknown, callback: (t: unknown) => unknown) =>
         callback((globalThis as { __tx?: unknown }).__tx),
     ),
+    // The service builds its grouped-count queries with Prisma.join inside a
+    // tagged template. The fake tx.$queryRaw below never executes SQL, so the
+    // stub only has to exist and stay inert.
+    Prisma: {
+      join: (values: readonly unknown[]) => ({ __join: values }),
+      sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }),
+      empty: { __empty: true },
+    },
   };
 });
 
@@ -58,6 +66,8 @@ type TxMock = {
   teamMember: { findMany: ReturnType<typeof vi.fn> };
   projectStaffRole: { findMany: ReturnType<typeof vi.fn> };
   lead: { count: ReturnType<typeof vi.fn> };
+  /** The grouped per-member load queries (2026-12-13). */
+  $queryRaw: ReturnType<typeof vi.fn>;
   user: { findUnique: ReturnType<typeof vi.fn> };
   auditLog: { create: ReturnType<typeof vi.fn> };
 };
@@ -96,6 +106,10 @@ function makeTx(
     }>;
     photoLeads: Array<{ userId: string }>;
     leadCount: number;
+    /** Rows the lead-count raw query returns: one per (owner, state). */
+    leadGroupRows: Array<{ owner_id: string; state: string; n: number }>;
+    /** Rows the villa-count raw query returns: one per engineer. */
+    unitGroupRows: Array<{ user_id: string; n: number }>;
     managers: Record<string, { id: string; name: string } | null>;
   }> = {},
 ): TxMock {
@@ -156,6 +170,15 @@ function makeTx(
     lead: {
       count: vi.fn(async () => overrides.leadCount ?? 0),
     },
+    // Two raw queries run per list(): the lead groups, then the villa groups.
+    // Dispatched on the SQL text rather than call order, because the lead query
+    // is skipped entirely when the viewer sees no teams.
+    $queryRaw: vi.fn(async (strings: unknown) => {
+      const text = Array.isArray(strings) ? (strings as string[]).join('?') : '';
+      return text.includes('FROM "Unit"')
+        ? (overrides.unitGroupRows ?? [])
+        : (overrides.leadGroupRows ?? []);
+    }),
     user: {
       findUnique: vi.fn(
         async ({ where }: { where: { id: string } }) => overrides.managers?.[where.id] ?? null,

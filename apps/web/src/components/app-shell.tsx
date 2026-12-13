@@ -476,6 +476,21 @@ function NavMenuItem({
           className="min-h-11 pointer-fine:min-h-8"
         >
           <Icon className="size-4 shrink-0" />
+          {/* "Blink" while unread and the user is somewhere else; once they open
+              the item's route the dot stops and the number stays (owner's rule).
+              aria-hidden because the badge number already says how many. */}
+          {item.badgePulse !== undefined && badge > 0 && !active ? (
+            <span
+              aria-hidden="true"
+              data-qa={`nav-pulse-${item.badgePulse}`}
+              className={[
+                'size-2 shrink-0 rounded-full',
+                item.badgePulse === 'green' ? 'bg-success' : 'bg-warning',
+                // motion-safe keeps it static for anyone who asked for less motion
+                'motion-safe:animate-pulse',
+              ].join(' ')}
+            />
+          ) : null}
           <span className="min-w-0 truncate">{item.label}</span>
         </Link>
       </SidebarMenuButton>

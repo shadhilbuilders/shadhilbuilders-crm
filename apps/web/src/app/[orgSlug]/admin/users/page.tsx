@@ -855,6 +855,8 @@ function UserTable({
             maxSelectedChips={2}
             className="max-w-96 min-w-48"
             data-qa="users-role-filter"
+
+            chipsInputProps={{ autoComplete: 'off' }}
           />
         }
         emptyContent={

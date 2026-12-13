@@ -47,6 +47,25 @@ export const TeamMembershipSchema = z.object({
    * switch's rendered state.
    */
   photoLead: z.boolean(),
+  /**
+   * Per-member load on THIS project (2026-12-13). The owner asked for an open
+   * count and a separate closed count so "42 leads" cannot hide that 38 of them
+   * are dead.
+   *
+   * Closed = state WON or LOST. Open = every other LeadState, including RNR,
+   * RESCHEDULED and NO_SHOW: those are still work somebody owes. A member with
+   * no leads reports 0/0, not "—": a zero is information.
+   *
+   * Both counts are computed by ONE grouped query over the whole page, never a
+   * query per member. They are RLS-scoped: a role that cannot read a
+   * colleague's leads (telecaller/sales exec) gets `null` for that colleague
+   * and the UI renders a dash - never a 0, which would read as "this person has
+   * no work" and be a lie. The viewer's own row is always a number.
+   */
+  openLeads: z.number().int().nonnegative().nullable(),
+  closedLeads: z.number().int().nonnegative().nullable(),
+  /** Villas of this project assigned to this member as site engineer (Unit.assignedEngineerId). */
+  unitsAssigned: z.number().int().nonnegative().nullable(),
 });
 export type TeamMembership = z.infer<typeof TeamMembershipSchema>;
 

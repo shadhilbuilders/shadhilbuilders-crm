@@ -36,6 +36,8 @@ export function UserSelect() {
       placeholder="Filter by exec"
       emptyOptionMessage="No execs in this project"
       className="flex-1 md:w-48"
+
+      inputProps={{ autoComplete: 'off' }}
     />
   );
 }

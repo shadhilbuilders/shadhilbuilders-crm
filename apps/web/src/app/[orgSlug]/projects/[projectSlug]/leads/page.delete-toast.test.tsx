@@ -53,6 +53,13 @@ vi.mock('@/lib/session', () => ({
   // 2026-12-11: the page now asks these before rendering the CSV controls.
   canImportLeads: () => true,
   canExportLeads: () => true,
+  // 2026-12-13: the owner filter is manager-and-above; the page asks this.
+  isAdminLike: () => true,
+}));
+
+// 2026-12-13: the owner filter reads the project roster for its options.
+vi.mock('@/hooks/queries/project-teams', () => ({
+  useProjectTeams: () => ({ data: { teams: [] }, isLoading: false, error: null }),
 }));
 
 const LEAD_ROW = {

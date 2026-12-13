@@ -87,6 +87,8 @@ describe('lib/nav', () => {
       // 2026-12-10: the chat inbox is not manager-only any more. Everyone who
       // works a lead may open it; the Message RLS policies limit what they see.
       '/whatsapp-chat',
+      // MESSAGES (2026-12-13): internal notes, for everyone who works a lead.
+      '/messages',
       '/notifications',
     ];
     // T-TEAM-AUTHORITATIVE (2026-09-13): MANAGER additionally sees
@@ -110,6 +112,8 @@ describe('lib/nav', () => {
       '/plots',
       '/bookings',
       '/whatsapp-chat',
+      // MESSAGES (2026-12-13): internal notes, for everyone who works a lead.
+      '/messages',
       '/notifications',
       // T-FEEDBACK-WORK (2026-12-04): feedback triage moved from the admin
       // group to Work, so a manager now sees it here - last in NAV_ITEMS order.
@@ -129,6 +133,7 @@ describe('lib/nav', () => {
         '/plots',
         '/bookings',
         '/whatsapp-chat',
+        '/messages',
         '/notifications',
       ]);
       expect(hrefs).not.toContain('/inventory');

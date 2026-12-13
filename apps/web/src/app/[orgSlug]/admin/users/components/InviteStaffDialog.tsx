@@ -283,6 +283,8 @@ function InviteStaffDialogBody({
           data-qa="invite-team"
           isInvalid={fieldState.invalid}
           onValueChange={(value) => field.onChange(value ?? undefined)}
+
+          inputProps={{ autoComplete: 'off' }}
         />
       ),
     });

@@ -137,6 +137,8 @@ export function InvitesTab({ createTrigger }: { createTrigger: ReactNode }) {
           maxSelectedChips={2}
           className="max-w-96 min-w-48"
           data-qa="invites-status-filter"
+
+          chipsInputProps={{ autoComplete: 'off' }}
         />
       }
       emptyContent={<InvitesEmptyState createTrigger={createTrigger} />}

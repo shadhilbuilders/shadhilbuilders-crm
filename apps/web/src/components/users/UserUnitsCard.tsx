@@ -104,6 +104,8 @@ export function UserUnitsCard({ engineerId }: { engineerId: string }) {
           emptyOptionMessage="No projects."
           className="w-56"
           data-qa="user-units-project"
+
+          inputProps={{ autoComplete: 'off' }}
         />
       </div>
 

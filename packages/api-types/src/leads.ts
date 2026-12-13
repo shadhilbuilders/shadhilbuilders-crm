@@ -179,12 +179,39 @@ export type BulkDeleteLeadsResult = z.infer<typeof BulkDeleteLeadsResultSchema>;
 
 /**
  * Query filter for GET /api/leads - the Lead Inbox. `state` accepts an array
- * so the UI can filter "show me VISIT_SCHEDULED + VISITED". `ownerId` filters
- * to a single owner; `teamId` filters to a team (manager view).
+ * so the UI can filter "show me VISIT_SCHEDULED + VISITED". `ownerId` is
+ * set-valued (repeated or comma-joined; see the field); `teamId` filters to a
+ * team (manager view).
  */
+/**
+ * Owner-filter sentinel (2026-12-13): "leads nobody owns".
+ *
+ * It cannot live inside a Prisma `in` list - `null` is not a member of `in`, so
+ * putting the sentinel there would silently drop every ownerless row, which is
+ * the exact combination a manager reaches for first (a person plus "nobody").
+ * The service therefore turns it into an explicit second OR arm
+ * (`ownerId IS NULL`) instead.
+ */
+export const LEAD_OWNER_UNASSIGNED = 'UNASSIGNED' as const;
+
+/** One accepted owner-filter value: a user id or the unassigned sentinel. */
+export const LeadOwnerFilterValueSchema = z.union([
+  z.string().cuid2(),
+  z.literal(LEAD_OWNER_UNASSIGNED),
+]);
+export type LeadOwnerFilterValue = z.infer<typeof LeadOwnerFilterValueSchema>;
+
 export const LeadFilterDtoSchema = z.object({
   state: z.union([LeadStateSchema, z.array(LeadStateSchema)]).optional(),
-  ownerId: z.string().cuid2().optional(),
+  /**
+   * OWNER FILTER, now set-valued (2026-12-13, owner: "multiple owners at
+   * once"). Parsed the same way `state` is: the query param may REPEAT
+   * (`?ownerId=a&ownerId=b`) or arrive comma-joined (`?ownerId=a,b`). A single
+   * string stays valid, so every existing caller keeps working. The
+   * UNASSIGNED sentinel adds an "owner is null" arm rather than being folded
+   * into the `in` list.
+   */
+  ownerId: z.union([LeadOwnerFilterValueSchema, z.array(LeadOwnerFilterValueSchema)]).optional(),
   teamId: z.cuid2().optional(),
   // T-USER-LEADS (2026-09-24): match a lead the user is LINKED to, meaning
   // owner OR co-owner. `ownerId` above stays strict owner-only (its existing

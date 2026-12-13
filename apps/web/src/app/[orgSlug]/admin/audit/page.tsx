@@ -368,6 +368,8 @@ function AuditTable({
           maxSelectedChips={2}
           className="max-w-96 min-w-48"
           data-qa="audit-action-filter"
+
+          chipsInputProps={{ autoComplete: 'off' }}
         />
       </div>
 

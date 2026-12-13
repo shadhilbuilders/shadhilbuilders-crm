@@ -99,6 +99,16 @@ export function LeadImportButton({ projectId }: { projectId: string | null }) {
         </FileUploadTrigger>
       </FileUpload>
 
+      {/* A sample the operator can open before their first import (2026-12-13).
+          It teaches the header AND the quoting rule - one row carries a comma
+          inside a quoted cell - because the failure a spreadsheet actually
+          produces is a name like `Ravi, Sr.` split into two columns. */}
+      <Button asChild variant="ghost" size="sm" data-qa="lead-csv-sample-link">
+        <a href="/samples/leads-import-sample.csv" download>
+          Download sample
+        </a>
+      </Button>
+
       <Dialog
         open={resultOpen}
         onOpenChange={setResultOpen}

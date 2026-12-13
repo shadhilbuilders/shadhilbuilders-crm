@@ -171,6 +171,8 @@ export function MarketingGrantsCard({ userId, userName }: { userId: string; user
             selectOptionAsValue
             className="min-w-0 flex-1"
             data-qa="user-marketing-grant-picker"
+
+            inputProps={{ autoComplete: 'off' }}
           />
           <Button
             type="button"

@@ -145,15 +145,29 @@ export class ChatController {
     return this.chat.sendToContact(actor, dto);
   }
 
-  /** POST /api/chat/read - mark a thread read for the current user. */
+  /**
+   * POST /api/chat/read - mark a thread read for the current user.
+   *
+   * 2026-12-13: accepts `kind` (default CUSTOMER) and keys the read state on
+   * (user, lead, kind), so reading a lead's WhatsApp thread does not clear its
+   * internal-notes unread and vice versa.
+   *
+   * The WhatsApp-inbox role gate applies to CUSTOMER reads only. Internal notes
+   * are read by every staff role that can see the lead (Message RLS decides
+   * which), so a telecaller marking their own note thread read must not get a
+   * 403 from a gate that exists for the WhatsApp surface.
+   */
   @Post('read')
   @ApiOperation({
-    summary: 'Mark a chat thread read for the calling user (per-user unread).',
+    summary:
+      'Mark a chat thread read for the calling user (per-user, per-kind unread). kind defaults to CUSTOMER.',
   })
   async markRead(@Req() req: AuthedRequest, @Body() body: unknown): Promise<{ ok: true }> {
     const actor = req.user!;
-    this.assertInboxAccess(actor);
     const dto: MarkChatReadDto = parseBody(MarkChatReadDtoSchema, body);
+    if ((dto.kind ?? 'CUSTOMER') !== 'INTERNAL') {
+      this.assertInboxAccess(actor);
+    }
     return this.chat.markRead(actor, dto);
   }
 

@@ -553,6 +553,8 @@ function AssignManagerButton({
             selectOptionAsValue
             className="w-full"
             data-qa="user-assign-manager-picker"
+
+            inputProps={{ autoComplete: 'off' }}
           />
           <div className="flex justify-end gap-2 pt-1">
             <Button
