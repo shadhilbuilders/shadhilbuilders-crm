@@ -449,6 +449,15 @@ describe('LeadInboxPage - CSV controls', () => {
     expect(html).toContain('data-qa="leads-export-button"');
   });
 
+  it('offers the sample before the import, because that is the order the screen asks for', () => {
+    const html = renderFor('ADMIN');
+    const sample = html.indexOf('Download sample');
+    const importButton = html.indexOf('Import CSV');
+    expect(sample).toBeGreaterThan(-1);
+    expect(importButton).toBeGreaterThan(-1);
+    expect(sample).toBeLessThan(importButton);
+  });
+
   it('gives a TELECALLER Import but no Export', () => {
     const html = renderFor('TELECALLER');
     expect(html).toContain('Import CSV');

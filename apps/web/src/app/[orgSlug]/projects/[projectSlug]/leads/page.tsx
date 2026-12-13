@@ -1094,7 +1094,7 @@ function LeadTable({
             options={statusOptions}
             placeholder="Filter by status"
             selectOptionAsValue
-            maxSelectedChips={2}
+            maxSelectedChips={1}
             className="min-w-0 sm:flex-1"
             data-qa="leads-status-filter"
             // A multiple Combobox renders its text input through
@@ -1110,7 +1110,7 @@ function LeadTable({
               options={ownerOptions}
               placeholder="Filter by owner"
               selectOptionAsValue
-              maxSelectedChips={2}
+              maxSelectedChips={1}
               className="min-w-0 sm:flex-1"
               data-qa="leads-owner-filter"
               chipsInputProps={{ autoComplete: 'off' }}

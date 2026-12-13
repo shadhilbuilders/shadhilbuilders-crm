@@ -68,6 +68,19 @@ export function LeadImportButton({ projectId }: { projectId: string | null }) {
 
   return (
     <>
+      {/* A sample the operator can open before their first import (2026-12-13).
+          It teaches the header AND the quoting rule - one row carries a comma
+          inside a quoted cell - because the failure a spreadsheet actually
+          produces is a name like `Ravi, Sr.` split into two columns.
+
+          Ordered before the import trigger: read the shape first, then hand over
+          a file, which is the sequence the screen is asking for. */}
+      <Button asChild variant="ghost" size="sm" data-qa="lead-csv-sample-link">
+        <a href="/samples/leads-import-sample.csv" download>
+          Download sample
+        </a>
+      </Button>
+
       <FileUpload
         // `contents` keeps the trigger a direct flex item of the header's
         // action row: the root is otherwise a flex column wrapper.
@@ -98,16 +111,6 @@ export function LeadImportButton({ projectId }: { projectId: string | null }) {
           </Button>
         </FileUploadTrigger>
       </FileUpload>
-
-      {/* A sample the operator can open before their first import (2026-12-13).
-          It teaches the header AND the quoting rule - one row carries a comma
-          inside a quoted cell - because the failure a spreadsheet actually
-          produces is a name like `Ravi, Sr.` split into two columns. */}
-      <Button asChild variant="ghost" size="sm" data-qa="lead-csv-sample-link">
-        <a href="/samples/leads-import-sample.csv" download>
-          Download sample
-        </a>
-      </Button>
 
       <Dialog
         open={resultOpen}
