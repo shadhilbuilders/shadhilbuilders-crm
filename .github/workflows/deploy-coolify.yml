@@ -123,7 +123,13 @@ jobs:
             exit 0
           fi
           echo "files in $SHA:"; echo "$files" | sed 's/^/  /'
-          if echo "$files" | grep -qE '^(apps/|packages/|docker/|\.github/workflows/deploy-coolify\.yml)'; then
+          # Root-level manifests count. A Dependabot override lands in
+          # pnpm-workspace.yaml + pnpm-lock.yaml, and the images are built with
+          # `pnpm install` - so a lockfile-only commit CHANGES what ships while
+          # matching none of apps/ packages/ docker/. On 2026-12-14 that skipped
+          # a security bump entirely: the run went green, prod kept the old
+          # images, and the vulnerabilities stayed live in the deployed code.
+          if echo "$files" | grep -qE '^(apps/|packages/|docker/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|turbo\.json|\.npmrc|\.github/workflows/deploy-coolify\.yml)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "nothing that ships in this commit - stopping after CI"
