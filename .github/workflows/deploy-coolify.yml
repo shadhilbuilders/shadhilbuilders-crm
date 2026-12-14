@@ -469,41 +469,96 @@ jobs:
       # images; the image tags on the running containers answer exactly that. This
       # fails the run rather than warning, because "could not check" is not
       # "verified" and the whole point of the step is to notice the difference.
+      #
+      # 2026-12-14: this step turned a deploy GREEN-in-substance red. The deploy
+      # job finished at 19:06 and swapped all three images; at 19:11 the runner
+      # got `ssh: connect to host ... port 22: Connection timed out` (exit 255)
+      # and the step blamed the deploy ("the deploy did not swap this image"),
+      # which is the wrong diagnosis and sends the reader to the wrong place.
+      # The box showed no SSH attempt at all in that window - no fail2ban ban,
+      # no log line - so the packets never arrived. Two changes:
+      #
+      #   1. retry the read like the deploy job does, instead of one connect
+      #      with ConnectionAttempts=3 inside a 20s ConnectTimeout;
+      #   2. when port 22 is unreachable, ask Coolify over HTTPS (443) which
+      #      IMAGE_TAG it holds, and say plainly that container-level proof was
+      #      skipped. A tag Coolify does NOT hold is still a hard failure - that
+      #      is the fb0e73b lie - but a dropped SYN is not.
       - name: Verify the running stack is this commit
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/vps_key
           chmod 600 ~/.ssh/vps_key
 
-          ssh -i ~/.ssh/vps_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-              -o ConnectTimeout=20 -o ConnectionAttempts=3 \
-              deploy@187.126.115.174 \
-              "docker ps --format '{{.Names}}|{{.Image}}'" > /tmp/running.txt
-
-          echo "running containers:"
-          sed 's/^/  /' /tmp/running.txt
-
           expected="prod-${TARGET_SHA::7}"
-          missing=0
-          for repo in api web sse; do
-            image="ghcr.io/shadhilbuilders/shadhil-crm-${repo}:${expected}"
-            # tolerate a digest suffix: some docker versions print
-            # repo:tag@sha256:... instead of the bare tag.
-            if grep -qE "shadhil-crm-${repo}:${expected}(@|$)" /tmp/running.txt; then
-              echo "  ${repo}: running ${expected}"
-            else
-              echo "::error::${repo} is not running ${expected} - the deploy did not swap this image"
-              missing=$((missing + 1))
+          rc=0
+          got=0
+          for attempt in 1 2 3 4 5; do
+            ssh -i ~/.ssh/vps_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                -o ConnectTimeout=20 -o ConnectionAttempts=1 \
+                deploy@187.126.115.174 \
+                "docker ps --format '{{.Names}}|{{.Image}}'" > /tmp/running.txt 2>/tmp/ssh.err && { got=1; break; }
+            rc=$?
+            msg=$(tr -d '\r' < /tmp/ssh.err | tr '\n' ' ')
+            echo "attempt ${attempt} failed (rc=${rc}): ${msg}"
+            # A refused KEY is not a flaky path: retrying burns a minute and then
+            # reports a transport fallback, hiding a rotated or wrong secret.
+            if printf '%s' "${msg}" | grep -qi 'permission denied'; then
+              echo "::error::the VPS refused the deploy key - VPS_SSH_KEY is not authorized for deploy@187.126.115.174 (no retry: this is a key problem, not packet loss)"
+              exit 1
             fi
+            [ "${attempt}" = "5" ] || sleep 15
           done
 
-          if [ "$missing" -gt 0 ]; then
-            echo "Images actually running for those repos:"
-            grep -oE "ghcr\.io/shadhilbuilders/shadhil-crm-(api|web|sse):[^ ]+" /tmp/running.txt | sort -u | sed 's/^/  /' || true
+          if [ "${got}" = "1" ] && [ -s /tmp/running.txt ]; then
+            echo "running containers:"
+            sed 's/^/  /' /tmp/running.txt
+
+            missing=0
+            for repo in api web sse; do
+              image="ghcr.io/shadhilbuilders/shadhil-crm-${repo}:${expected}"
+              # tolerate a digest suffix: some docker versions print
+              # repo:tag@sha256:... instead of the bare tag.
+              if grep -qE "shadhil-crm-${repo}:${expected}(@|$)" /tmp/running.txt; then
+                echo "  ${repo}: running ${expected}"
+              else
+                echo "::error::${repo} is not running ${expected} - the deploy did not swap this image"
+                missing=$((missing + 1))
+              fi
+            done
+
+            if [ "$missing" -gt 0 ]; then
+              echo "Images actually running for those repos:"
+              grep -oE "ghcr\.io/shadhilbuilders/shadhil-crm-(api|web|sse):[^ ]+" /tmp/running.txt | sort -u | sed 's/^/  /' || true
+              exit 1
+            fi
+            echo "stack VERIFIED: all three images are ${expected}, the commit that triggered this run"
+            exit 0
+          fi
+
+          # Port 22 never answered. That is a transport failure from this runner,
+          # not a statement about the deploy, so stop claiming otherwise and use
+          # the HTTPS control plane as the second route.
+          echo "::notice::could not read the VPS over ssh (rc=${rc}); asking Coolify which IMAGE_TAG it holds"
+          SVC="0bjahklz8gtdtr4do4r7ae6m"
+          BASE="https://coolify.shadhilbuilders.in/api/v1"
+          if curl -sS -f -m 45 -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
+                  -H "Accept: application/json" "$BASE/services/$SVC/envs" -o /tmp/envs.json; then
+            held=$(python3 -c "import json;d=json.load(open('/tmp/envs.json'));print(next((e.get('value','') for e in d if e.get('key')=='IMAGE_TAG'),''))")
+            if [ "${held}" = "${expected}" ]; then
+              echo "Coolify holds IMAGE_TAG=${held}, the commit that triggered this run"
+              echo "::warning::container-level proof skipped: this runner could not reach 187.126.115.174:22 (rc=${rc}), so the image tags on the running containers were not read"
+              exit 0
+            fi
+            echo "::error::Coolify holds IMAGE_TAG='${held}', expected '${expected}' - the deploy never reached Coolify"
             exit 1
           fi
-          echo "stack VERIFIED: all three images are ${expected}, the commit that triggered this run"
+
+          echo "::error::verification did not run: port 22 timed out from this runner (rc=${rc}) and Coolify could not be read either"
+          exit 1
 
       # The image check above catches "green run, old images still serving". This
       # one catches the other half of the same lie: a compose edit that never
