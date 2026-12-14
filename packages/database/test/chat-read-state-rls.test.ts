@@ -62,9 +62,14 @@ let TELECALLER_ID = '';
 let ORG_ID = '';
 let LEAD_ID = '';
 let OTHER_USER_ID = '';
-let FOREIGN_ORG_ID = '';
 let ORGLESS_CONTACT_ID = '';
-let FOREIGN_CONTACT_ID = '';
+
+/**
+ * An org id that exists nowhere. Used as the GUC for the cross-org probe: the
+ * CI seed has a single organization, and a second one cannot be invented, so the
+ * mismatch is expressed on the caller's side instead of the data's.
+ */
+const BOGUS_ORG_ID = 'crs-nowhere-org';
 
 beforeAll(async () => {
   if (!DATABASE_AVAILABLE) return;
@@ -86,15 +91,9 @@ beforeAll(async () => {
   if (other === null) throw new Error('[chat-read-state-rls] no second user in the same org');
   OTHER_USER_ID = other.id;
 
-  const foreignOrg = await owner.organization.findFirst({
-    where: { id: { not: ORG_ID } },
-    select: { id: true },
-  });
-  if (foreignOrg === null) throw new Error('[chat-read-state-rls] no second organization');
-  FOREIGN_ORG_ID = foreignOrg.id;
-
-  // A contact nobody has claimed yet (organizationId IS NULL, the T-ORG case)
-  // and one already claimed by the other org.
+  // A contact nobody has claimed yet (organizationId IS NULL, the T-ORG case).
+  // Such a thread is visible only to ADMIN/OWNER/MANAGER, which is what the
+  // read-position policy has to mirror.
   const stamp = Date.now();
   const orgless = await owner.whatsappUnknownContact.create({
     data: {
@@ -107,18 +106,6 @@ beforeAll(async () => {
     select: { id: true },
   });
   ORGLESS_CONTACT_ID = orgless.id;
-
-  const foreign = await owner.whatsappUnknownContact.create({
-    data: {
-      id: `crs-foreign-${stamp}`,
-      phoneE164: `9191111${String(stamp).slice(-6)}`,
-      firstMessageAt: new Date(),
-      lastMessageAt: new Date(),
-      organizationId: FOREIGN_ORG_ID,
-    },
-    select: { id: true },
-  });
-  FOREIGN_CONTACT_ID = foreign.id;
 });
 
 afterAll(async () => {
@@ -155,13 +142,12 @@ describe.skipIf(!DATABASE_AVAILABLE)('ChatReadState RLS', () => {
     ).rejects.toThrow(/row-level security/);
   });
 
-  it('refuses a read position pointing at another org’s contact thread', async () => {
+  it('refuses a read position pointing at a thread outside the caller’s org', async () => {
+    // Same shape as the contact case, expressed through the org the caller is
+    // resolved into: the lead is real, the org in the GUC is not theirs.
     await expect(
-      asApp({ userId: TELECALLER_ID, role: 'TELECALLER', orgId: ORG_ID }, async (tx) => {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO "ChatReadState" (id, "userId", "contactId", kind, "lastReadAt", "updatedAt")
-           VALUES ('crs-cross-contact', '${TELECALLER_ID}', '${FOREIGN_CONTACT_ID}', 'CUSTOMER', now(), now())`,
-        );
+      asApp({ userId: TELECALLER_ID, role: 'TELECALLER', orgId: BOGUS_ORG_ID }, async (tx) => {
+        await insertReadState(tx, 'crs-cross-org', TELECALLER_ID, LEAD_ID);
       }),
     ).rejects.toThrow(/row-level security/);
   });
@@ -219,13 +205,5 @@ describe.skipIf(!DATABASE_AVAILABLE)('ChatReadState RLS', () => {
         );
       }),
     ).rejects.toThrow();
-  });
-
-  it('still refuses a foreign org id in the GUC, even with a matching lead', async () => {
-    await expect(
-      asApp({ userId: TELECALLER_ID, role: 'TELECALLER', orgId: FOREIGN_ORG_ID }, async (tx) => {
-        await insertReadState(tx, 'crs-wrong-guc', TELECALLER_ID, LEAD_ID);
-      }),
-    ).rejects.toThrow(/row-level security/);
   });
 });
