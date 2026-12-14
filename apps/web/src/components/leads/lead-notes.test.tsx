@@ -147,6 +147,8 @@ describe('LeadNotes', () => {
     const panel = el.querySelector('[data-note-color="NONE"]');
     expect(panel).not.toBeNull();
     expect(panel?.className).toContain('border-t');
+    // The top border needs air under it, so the untinted panel pads itself.
+    expect(panel?.className).toContain('pt-2');
     expect(panel?.className).not.toContain('bg-');
     expect(panel?.className).not.toContain('text-destructive-foreground');
   });

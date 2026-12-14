@@ -50,7 +50,7 @@ export function LeadNotes({
         </div>
         <NoteColorButtons leadId={leadId} noteColor={noteColor} />
       </div>
-      <div className={`mt-2 ${panelClass(noteColor)}`} data-note-color={noteColor}>
+      <div className={`mt-2 pt-2 ${panelClass(noteColor)}`} data-note-color={noteColor}>
         <p className="text-sm whitespace-pre-wrap">{notes}</p>
       </div>
     </div>
