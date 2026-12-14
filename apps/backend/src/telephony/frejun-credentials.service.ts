@@ -64,6 +64,20 @@ export class FreJunCredentialsService {
    * page and a 4xx per page view would be a console error per page view.
    */
   async sessionState(actor: JwtPayload): Promise<SoftphoneSessionState> {
+    // CALLING OFF BY AN ADMIN COMES FIRST (owner, 2026-12-14: "don't open
+    // softphone-dock section when telephony calls off by admin, only show the
+    // toast message"). Before this, a switched-off office looked like "connect
+    // FreJun", so the dock offered a Connect button that could not help: the
+    // org-level switch would still refuse the call. The browser needs to know
+    // the difference between "you have not connected" and "nobody can call".
+    const calling = await this.callingEnabled(actor);
+    if (!calling) {
+      return {
+        connected: false,
+        reason: 'CALLS_DISABLED',
+        message: 'Calling is switched off for this office. An admin turns it on in Settings.',
+      };
+    }
     if (!tokenCryptoReady()) {
       return {
         connected: false,
@@ -79,6 +93,31 @@ export class FreJunCredentialsService {
         return { connected: false, reason: 'RECONNECT_REQUIRED', message: error.message };
       }
       throw error;
+    }
+  }
+
+  /**
+   * The org's own switch, read under RLS like every other business query.
+   *
+   * A read failure is reported as "calling is on": this is the softphone's
+   * cosmetic gate, and turning a transient database error into "an admin
+   * switched calling off" would send people to the wrong screen. The placement
+   * service enforces the switch for real.
+   */
+  private async callingEnabled(actor: JwtPayload): Promise<boolean> {
+    try {
+      return await withRlsContext(this.prisma.$client, rlsContextFrom(actor), async (tx) => {
+        const org = await tx.organization.findUnique({
+          where: { id: actor.organizationId },
+          select: { telephonyEnabled: true },
+        });
+        // Only an explicit false means switched off. A row that somehow lacks the
+        // column (`undefined`) must not be read as "nobody may call": that would
+        // take the dialler away from the whole office on a plumbing mistake.
+        return org === null ? true : org.telephonyEnabled !== false;
+      });
+    } catch {
+      return true;
     }
   }
 

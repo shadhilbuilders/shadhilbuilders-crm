@@ -27,6 +27,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -38,6 +39,7 @@ import {
   type CallDto,
   type SoftphoneSessionState,
   type TelephonyDutyState,
+  type TelephonySeatLookup,
   type TelephonySeatState,
 } from '@shadhil/api-types';
 import { BadRequestException } from '@nestjs/common';
@@ -47,6 +49,7 @@ import { randomBytes } from 'node:crypto';
 import type { AuthedRequest } from '../auth/jwt-auth.guard';
 import { CallsService } from './calls.service';
 import { FrejunSeatService } from './frejun-seat.service';
+import { FrejunSeatLookupService } from './frejun-seat-lookup.service';
 import { FreJunCredentialsService, NeedsReconnectError } from './frejun-credentials.service';
 import { FreJunOAuthError, buildAuthorizeUrl } from './frejun-oauth.client';
 
@@ -60,6 +63,7 @@ export class TelephonyController {
     @Inject(CallsService) private readonly calls: CallsService,
     @Inject(FreJunCredentialsService) private readonly credentials: FreJunCredentialsService,
     @Inject(FrejunSeatService) private readonly seats: FrejunSeatService,
+    @Inject(FrejunSeatLookupService) private readonly seatLookup: FrejunSeatLookupService,
   ) {}
 
   /**
@@ -71,6 +75,22 @@ export class TelephonyController {
   @ApiOperation({ summary: 'Which call holds the shared account right now' })
   seat(@Req() req: AuthedRequest): Promise<TelephonySeatState> {
     return this.seats.liveSeat(req.user!);
+  }
+
+  /**
+   * Resolve the shared account's FreJun `user_id` from its email (2026-12-14).
+   *
+   * The admin form used to ask for this id with a note saying FreJun shows it.
+   * It does not: the dashboard has no such field, it exists only in the users
+   * API. So the admin types the email they can see and the server asks FreJun.
+   */
+  @Get('seat/lookup')
+  @ApiOperation({ summary: 'Resolve a FreJun agent id from the account email' })
+  lookupSeat(
+    @Req() req: AuthedRequest,
+    @Query('email') email?: string,
+  ): Promise<TelephonySeatLookup> {
+    return this.seatLookup.lookup(req.user!, typeof email === 'string' ? email : '');
   }
 
   /**

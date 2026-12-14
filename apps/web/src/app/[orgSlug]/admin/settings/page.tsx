@@ -12,6 +12,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { useEffect, useRef, useState } from 'react';
 
+import { cn } from '@paalstack/react-ui/lib';
+
 import {
   Button,
   Card,
@@ -37,7 +39,11 @@ import {
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Skeleton } from '@/components/shared/Skeleton';
 import { useOrgSettings, useUpdateOrgSettings } from '@/hooks/queries/org-settings';
-import { useSetTelephonyDuty, useTelephonyDuty } from '@/hooks/queries/telephony';
+import {
+  useSetTelephonyDuty,
+  useLookupSeatAgentId,
+  useTelephonyDuty,
+} from '@/hooks/queries/telephony';
 import { useUsers } from '@/hooks/queries/users';
 import { formatMarkedAt } from '@/lib/marked-at';
 
@@ -174,6 +180,40 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
   const [seatAgentId, setSeatAgentId] = useState(initial.telephonySeatAgentId ?? '');
   const [seatEmail, setSeatEmail] = useState(initial.telephonySeatEmail ?? '');
   const [error, setError] = useState<string | null>(null);
+  // What the last "Look up" said. Its own line of state so the field's own
+  // validation error and a vendor answer can never overwrite each other.
+  const lookup = useLookupSeatAgentId();
+  const [lookupNote, setLookupNote] = useState<{
+    found: boolean;
+    text: string;
+  } | null>(null);
+
+  function lookUpAgentId(): void {
+    const email = seatEmail.trim();
+    if (email === '') return;
+    setLookupNote(null);
+    lookup.mutate(email, {
+      onSuccess: (result) => {
+        if (result.found) {
+          // Fill it in rather than just showing it: the point is that nobody
+          // has to retype a vendor id.
+          setSeatAgentId(result.userId);
+          setLookupNote({
+            found: true,
+            text: `FreJun account ${result.name} (${result.email}). The id is filled in.`,
+          });
+          return;
+        }
+        setLookupNote({ found: false, text: result.message });
+      },
+      onError: (cause) => {
+        setLookupNote({
+          found: false,
+          text: cause instanceof Error ? cause.message : 'Could not reach FreJun',
+        });
+      },
+    });
+  }
 
   const savedDid = initial.telephonyDid ?? '';
   const dirty =
@@ -304,16 +344,6 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="telephony-seat-agent-id">Agent id</Label>
-              <Input
-                id="telephony-seat-agent-id"
-                value={seatAgentId}
-                onChange={(event) => setSeatAgentId(event.currentTarget.value)}
-                placeholder="50aVB9g"
-                data-qa="telephony-seat-agent-id"
-              />
-            </div>
-            <div className="space-y-2">
               <Label htmlFor="telephony-seat-email">FreJun account email</Label>
               <Input
                 id="telephony-seat-email"
@@ -324,10 +354,49 @@ function TelephonyCard({ initial }: { initial: OrganizationSettings }) {
                 data-qa="telephony-seat-email"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="telephony-seat-agent-id">Agent id</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="telephony-seat-agent-id"
+                  value={seatAgentId}
+                  onChange={(event) => setSeatAgentId(event.currentTarget.value)}
+                  placeholder="50aVB9g"
+                  data-qa="telephony-seat-agent-id"
+                />
+                {/* FreJun's dashboard does not show this id anywhere, so a
+                    typo is undiscoverable until a call fails. One button asks
+                    the vendor for it instead. */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={lookUpAgentId}
+                  disabled={lookup.isPending || seatEmail.trim() === ''}
+                  data-qa="telephony-seat-agent-lookup"
+                >
+                  {lookup.isPending ? 'Looking...' : 'Look up'}
+                </Button>
+              </div>
+              {lookupNote !== null && (
+                <p
+                  className={cn(
+                    'text-sm',
+                    lookup.isError || lookupNote.found === false
+                      ? 'text-destructive'
+                      : 'text-muted-foreground',
+                  )}
+                  data-qa="telephony-seat-agent-lookup-note"
+                >
+                  {lookupNote.text}
+                </p>
+              )}
+            </div>
           </div>
           <p className="text-muted-foreground text-sm">
-            The agent id is the <code>user_id</code> FreJun shows for that account. The email is
-            what FreJun uses to find it, so the rota cannot move the seat without both.
+            The agent id is the <code>user_id</code> FreJun keeps for that account. It is not shown
+            anywhere in the FreJun dashboard, so press <strong>Look up</strong> with the email
+            filled in and the id is taken from FreJun directly. The email is what FreJun uses to
+            find it, so the rota cannot move the seat without both.
           </p>
         </div>
 

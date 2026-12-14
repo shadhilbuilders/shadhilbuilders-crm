@@ -243,3 +243,82 @@ describe('FrejunProvider.updateSeat', () => {
     });
   });
 });
+
+describe('FrejunProvider.findUserByEmail', () => {
+  // The payload below is copied from a LIVE response on 2026-12-14 (with the
+  // phone masked): GET /api/v2/integrations/users/?email= answers with
+  // { success, message, data: [ … ] } and the id lives in `user_id`. The same
+  // path under /api/v1/ answers 500 "Something went wrong", so both the version
+  // and the shape are pinned here.
+  const livePayload = {
+    success: true,
+    message: 'Successfully retrieved users for organization',
+    data: [
+      {
+        first_name: 'Shadhil',
+        last_name: 'Builders',
+        email: 'contact@shadhilbuilders.in',
+        is_active: true,
+        virtual_numbers: [{ id: 62214, number: '8645625049', default_calling_number: true }],
+        date_joined: '2026-12-10T20:38:47.474474',
+        roles: ['Owner'],
+        user_id: '50aVB9g',
+        phone: '+917****7877',
+        status: 'ONLINE',
+      },
+    ],
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('reads user_id out of the live v2 users payload', async () => {
+    const calls: string[] = [];
+    vi.stubEnv('FREJUN_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return new Response(JSON.stringify(livePayload), { status: 200 });
+    });
+
+    await expect(
+      new FrejunProvider().findUserByEmail('contact@shadhilbuilders.in'),
+    ).resolves.toEqual({
+      userId: '50aVB9g',
+      name: 'Shadhil Builders',
+      email: 'contact@shadhilbuilders.in',
+      phone: '+917****7877',
+    });
+    expect(calls[0]).toContain('/api/v2/integrations/users/');
+    expect(calls[0]).toContain('email=contact%40shadhilbuilders.in');
+  });
+
+  it('matches the email case-insensitively, since the filter is the vendor’s', async () => {
+    vi.stubEnv('FREJUN_API_KEY', 'test-key');
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(JSON.stringify(livePayload), {
+          status: 200,
+        }),
+    );
+
+    await expect(
+      new FrejunProvider().findUserByEmail('CONTACT@shadhilbuilders.in'),
+    ).resolves.toMatchObject({ userId: '50aVB9g' });
+  });
+
+  it('returns null when the vendor answers with a different account', async () => {
+    vi.stubEnv('FREJUN_API_KEY', 'test-key');
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(JSON.stringify(livePayload), {
+          status: 200,
+        }),
+    );
+
+    await expect(new FrejunProvider().findUserByEmail('nobody@example.in')).resolves.toBeNull();
+  });
+});

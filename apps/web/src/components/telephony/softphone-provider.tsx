@@ -169,6 +169,17 @@ export function SoftphoneProvider({
 
   const showOutgoing = useCallback(
     (target: SoftphoneTarget) => {
+      // CALLING OFF IS A TOAST, NOT A DOCK (owner, 2026-12-14). The server refuses
+      // the placement anyway, and the call site already toasts that refusal, so
+      // opening the strip here would say the same thing twice and leave a bar
+      // pinned to the bottom of the page that nothing can clear.
+      if (
+        sessionState !== null &&
+        !sessionState.connected &&
+        sessionState.reason === 'CALLS_DISABLED'
+      ) {
+        return;
+      }
       setCollapsed(false);
       const party = { name: target.name, phone: target.number };
       if (sessionData === null) {
@@ -189,7 +200,7 @@ export function SoftphoneProvider({
       // which is true: the customer's phone has not rung yet either.
       setState({ phase: 'connecting', party, since: Date.now() });
     },
-    [sessionData],
+    [sessionData, sessionState],
   );
 
   const api = useMemo<SoftphoneApi>(

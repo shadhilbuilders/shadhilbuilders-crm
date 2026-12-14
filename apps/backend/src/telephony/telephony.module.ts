@@ -12,6 +12,7 @@ import { PublicLeadsModule } from '../public-leads/public-leads.module';
 import { CallEventsService } from './call-events.service';
 import { CallsService } from './calls.service';
 import { FrejunSeatService } from './frejun-seat.service';
+import { FrejunSeatLookupService } from './frejun-seat-lookup.service';
 import { FreJunCredentialsService } from './frejun-credentials.service';
 import { InboundCallLeadService } from './inbound-call-lead.service';
 import { FREJUN_OAUTH, FreJunOAuthClient } from './frejun-oauth.client';
@@ -32,6 +33,7 @@ import { TELEPHONY_PROVIDER } from './telephony.provider';
     RecordingArchiveService,
     FreJunCredentialsService,
     FrejunSeatService,
+    FrejunSeatLookupService,
     { provide: TELEPHONY_PROVIDER, useClass: FrejunProvider },
     // useFactory, not useClass: FreJunOAuthClient's constructor takes a fetch
     // for tests, and Nest's reflection would try to resolve it and fail at boot

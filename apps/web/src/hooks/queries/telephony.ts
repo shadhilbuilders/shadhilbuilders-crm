@@ -9,6 +9,7 @@ import type {
   CallDto,
   SoftphoneSessionState,
   TelephonyDutyState,
+  TelephonySeatLookup,
   TelephonySeatState,
 } from '@shadhil/api-types';
 
@@ -108,7 +109,10 @@ export function useStartCall() {
 export function callRefusalMessage(code: string | null, fallback: string): string {
   switch (code) {
     case 'TELEPHONY_NOT_CONFIGURED':
-      return 'Telephony is not set up for this office yet. Ask an admin to add the number.';
+      // One sentence for both causes behind this code - no number saved, or the
+      // office's switch is off - because the caller cannot tell them apart and
+      // the fix is the same screen either way.
+      return 'Calling is off for this office. An admin turns it on in Settings.';
     case 'AGENT_NOT_PROVISIONED':
       return 'Your account has no phone identity yet. Ask an admin to add your FreJun agent id.';
     case 'LEAD_HAS_NO_PHONE':
@@ -201,6 +205,24 @@ export function useTelephonyDuty(enabled = true) {
     // be a request per tab switch for a value that almost never moves.
     staleTime: 60_000,
     enabled,
+  });
+}
+
+/**
+ * Resolve the shared account's FreJun agent id from its email (2026-12-14).
+ *
+ * The owner went looking for this id in FreJun's dashboard and it is not there:
+ * the vendor only exposes `user_id` through its users API. So the picker asks
+ * the server, which holds the API key, instead of asking a person to copy
+ * something no screen shows.
+ *
+ * A mutation rather than a query: this is a button press with a vendor call
+ * behind it, and it must not run on mount for every visitor of Settings.
+ */
+export function useLookupSeatAgentId() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      api<TelephonySeatLookup>(`/telephony/seat/lookup?email=${encodeURIComponent(email)}`),
   });
 }
 

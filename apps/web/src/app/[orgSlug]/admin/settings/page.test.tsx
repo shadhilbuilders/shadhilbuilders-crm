@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   useUpdateOrgSettings: vi.fn(),
   useTelephonyDuty: vi.fn(),
   useSetTelephonyDuty: vi.fn(),
+  useLookupSeatAgentId: vi.fn(),
   useUsers: vi.fn(),
 }));
 
@@ -24,6 +25,7 @@ vi.mock('@/hooks/queries/org-settings', () => ({
 vi.mock('@/hooks/queries/telephony', () => ({
   useTelephonyDuty: mocks.useTelephonyDuty,
   useSetTelephonyDuty: mocks.useSetTelephonyDuty,
+  useLookupSeatAgentId: mocks.useLookupSeatAgentId,
 }));
 
 vi.mock('@/hooks/queries/users', () => ({ useUsers: mocks.useUsers }));
@@ -49,6 +51,12 @@ describe('AdminSettingsPage - telephony card', () => {
     mocks.useUpdateOrgSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
     mocks.useTelephonyDuty.mockReturnValue({ data: undefined, isLoading: false });
     mocks.useSetTelephonyDuty.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    // The seat lookup is a button press, so it only has to exist here.
+    mocks.useLookupSeatAgentId.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+    });
     mocks.useUsers.mockReturnValue({ data: { rows: [] } });
 
     const html = renderToStaticMarkup(<OrgSettingsPage />);
@@ -73,6 +81,12 @@ describe('AdminSettingsPage - telephony card', () => {
     mocks.useUpdateOrgSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
     mocks.useTelephonyDuty.mockReturnValue({ data: undefined, isLoading: false });
     mocks.useSetTelephonyDuty.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    // The seat lookup is a button press, so it only has to exist here.
+    mocks.useLookupSeatAgentId.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+    });
     mocks.useUsers.mockReturnValue({ data: { rows: [] } });
 
     const html = renderToStaticMarkup(<OrgSettingsPage />);
@@ -83,5 +97,37 @@ describe('AdminSettingsPage - telephony card', () => {
     expect(saveAt).toBeGreaterThan(seatEmailAt);
     // Exactly one commit for the section.
     expect(html.split('data-qa="telephony-save"').length - 1).toBe(1);
+  });
+
+  it('offers Look up for the agent id, and says the dashboard does not show it', () => {
+    // Owner, 2026-12-14: "for agent id, i didn't find the user_id in frejun
+    // official dashboard". The id exists only in FreJun's API, so the card has
+    // to offer the lookup rather than send an admin hunting for a screen.
+    mocks.useOrgSettings.mockReturnValue({
+      data: {
+        visitReminderLeadMinutes: 60,
+        telephonyEnabled: true,
+        telephonyDid: DID,
+        telephonySeatAgentId: '50aVB9g',
+        telephonySeatEmail: 'contact@shadhilbuilders.in',
+      },
+      isLoading: false,
+      error: null,
+    });
+    mocks.useUpdateOrgSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    mocks.useTelephonyDuty.mockReturnValue({ data: undefined, isLoading: false });
+    mocks.useSetTelephonyDuty.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    mocks.useLookupSeatAgentId.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+    });
+    mocks.useUsers.mockReturnValue({ data: { rows: [] } });
+
+    const html = renderToStaticMarkup(<OrgSettingsPage />);
+
+    expect(html).toContain('data-qa="telephony-seat-agent-lookup"');
+    expect(html).toContain('Look up');
+    expect(html).not.toContain('FreJun shows for that account');
   });
 });

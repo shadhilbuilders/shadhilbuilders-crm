@@ -98,7 +98,17 @@ export interface SoftphoneSessionDto {
  * reason rather than a 4xx: a failing request on every page load puts an error
  * in every visitor's console and teaches everyone to ignore console errors.
  */
-export type SoftphoneUnavailableReason = 'NOT_CONNECTED' | 'NOT_CONFIGURED' | 'RECONNECT_REQUIRED';
+export type SoftphoneUnavailableReason =
+  | 'NOT_CONNECTED'
+  | 'NOT_CONFIGURED'
+  | 'RECONNECT_REQUIRED'
+  /**
+   * An admin switched calling off for this office (Organization.telephonyEnabled).
+   * Distinct from the other three because it is not something the telecaller can
+   * fix, and because the UI must NOT open the softphone dock for it - the answer
+   * is a toast, not a bottom strip that says the same thing and stays there.
+   */
+  | 'CALLS_DISABLED';
 
 export type SoftphoneSessionState =
   | SoftphoneSessionDto
@@ -200,6 +210,20 @@ export interface TelephonySeatState {
   /** ISO when the call started, so the screen can show how long it has run. */
   since: string | null;
 }
+
+/**
+ * The shared FreJun account, resolved from the email an admin typed.
+ *
+ * WHY THIS EXISTS (owner, 2026-12-14: "for agent id, i didn't find the user_id
+ * in frejun official dashboard"): FreJun's dashboard never prints the agent id.
+ * It is the `user_id` field of GET /api/v2/integrations/users/, visible only
+ * through the API - so asking an admin to copy it out of a screen is asking for
+ * something no screen shows. The CRM holds the API key, so it asks for the id
+ * itself and fills the field.
+ */
+export type TelephonySeatLookup =
+  | { found: true; userId: string; name: string; email: string; phone: string | null }
+  | { found: false; message: string };
 
 /**
  * The sentence a colleague sees while someone else holds the line.

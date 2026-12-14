@@ -21,6 +21,7 @@ import {
   type TelephonyProvider,
   type CallStatusName,
   type SeatTarget,
+  type SeatUser,
 } from './telephony.provider';
 
 /** Placement has no v2 equivalent in the reference; this is the only path. */
@@ -231,6 +232,49 @@ export class FrejunProvider implements TelephonyProvider {
       method: 'PATCH',
       body: JSON.stringify({ number: target.number, browser_calls: target.browserCalls }),
     });
+  }
+
+  /**
+   * The seat's `user_id`, resolved from its email (2026-12-14).
+   *
+   * VERIFIED AGAINST THE LIVE ACCOUNT: GET /api/v2/integrations/users/?email=
+   * with the Api-Key header returns { data: [ { user_id, first_name,
+   * last_name, email, phone } ] }; the same path under /api/v1/ answers 500
+   * "Something went wrong", so the version matters. `user_id` is the value a
+   * placement sends as `agent_id`, and the vendor's dashboard never shows it -
+   * which is exactly why this lookup exists.
+   *
+   * The exact email is matched again here, case-insensitively: `email` is a
+   * filter on the vendor side, not a promise that only one user comes back.
+   */
+  async findUserByEmail(email: string): Promise<SeatUser | null> {
+    const url = `${v2('/integrations/users/')}?email=${encodeURIComponent(email)}`;
+    const response = await this.get(url);
+    // The live payload is { success, message, data: [ user, ... ] }; the nested
+    // form is accepted too because the v2 reference documents `data.results` for
+    // its other list endpoints and a future change there must not look like
+    // "no such user".
+    const direct = response['data'];
+    const nested = asRecord(direct)['data'] ?? asRecord(direct)['results'];
+    const rows = Array.isArray(direct) ? direct : Array.isArray(nested) ? nested : [];
+    const wanted = email.trim().toLowerCase();
+    for (const row of rows) {
+      const user = asRecord(row);
+      const found = asString(user['email']);
+      if (found === null || found.toLowerCase() !== wanted) continue;
+      const userId = asString(user['user_id']);
+      if (userId === null) continue;
+      const first = asString(user['first_name']) ?? '';
+      const last = asString(user['last_name']) ?? '';
+      const name = `${first} ${last}`.trim();
+      return {
+        userId,
+        name: name.length > 0 ? name : found,
+        email: found,
+        phone: asString(user['phone']),
+      };
+    }
+    return null;
   }
 
   private async post(url: string, body: unknown): Promise<Record<string, unknown>> {

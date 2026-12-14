@@ -76,6 +76,21 @@ export interface SeatTarget {
 }
 
 /**
+ * A vendor user resolved from an email.
+ *
+ * `userId` is the `user_id` FreJun returns from its users API, and it is the
+ * value a placement must send as `agent_id`. It is deliberately NOT named
+ * agentId here: the vendor has one field and two names for it depending on which
+ * direction the data travels, and this type records which direction it is.
+ */
+export interface SeatUser {
+  userId: string;
+  name: string;
+  email: string;
+  phone: string | null;
+}
+
+/**
  * A webhook delivery, already parsed into our vocabulary. Null fields mean the
  * event did not carry them (FreJun omits `end_time` and `duration` on every
  * status except "completed", and `answer_time` except on answered/completed).
@@ -109,6 +124,15 @@ export interface TelephonyProvider {
   startCall(input: StartCallInput): Promise<StartCallResult>;
   /** A fresh, time-limited download URL. The provider expires them on purpose. */
   fetchRecordingUrl(providerCallId: string): Promise<{ url: string }>;
+  /**
+   * The vendor account behind an email, including the id a placement needs
+   * (`agent_id`). Null when the vendor has no user with that email.
+   *
+   * WHY THE SEAM AND NOT A SCREEN: the id is only readable through the vendor's
+   * API, never from its dashboard, so the CRM has to resolve it for the admin
+   * instead of asking them to copy something they cannot see.
+   */
+  findUserByEmail?(email: string): Promise<SeatUser | null>;
   /**
    * Move a shared seat's number and browser-calling flag (T-FREJUN-ROTA,
    * 2026-12-12). UNUSED today: on an INR plan the vendor refuses placement with
