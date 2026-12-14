@@ -68,6 +68,19 @@ describe('SoftphoneDock', () => {
     expect(dock?.className).toContain('hidden');
   });
 
+  it('says the roster is empty instead of letting two dialers ring silently', async () => {
+    // Idle normally hides the dock. A missing duty holder is the one idle state
+    // worth a strip: it explains a colleague answering a call somebody else
+    // reached for, and it names who can fix it.
+    const el = await mount('idle', { dutyNotice: 'No one is marked on duty.' });
+    const dock = el.querySelector('[data-qa="softphone-dock"]');
+    expect(dock?.className).not.toContain('hidden');
+    const notice = el.querySelector('[data-qa="softphone-duty-notice"]');
+    expect(text(notice as HTMLElement)).toBe('No one is marked on duty.');
+    // The strip still exists, but a real call outranks the notice.
+    expect(text(el.querySelector('[data-qa="softphone-timer"]') as HTMLElement)).toBe('0:07');
+  });
+
   it('grants the iframe the microphone and names it for assistive tech', async () => {
     const el = await mount('in-call');
     const frame = el.querySelector('iframe');

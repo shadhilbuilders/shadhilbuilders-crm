@@ -1351,14 +1351,14 @@ export class WebhooksController {
     if (this.notifications === undefined) return;
     if (applied.direction !== 'INBOUND' || !applied.becameRinging) return;
 
-    const recipient = applied.assigneeId === '' ? applied.userId : applied.assigneeId;
-    if (recipient === null || recipient === '') {
+    const owner = applied.assigneeId === '' ? applied.userId : applied.assigneeId;
+    if (owner === null || owner === '') {
       this.logger.warn(`Incoming call ${applied.callId} has no owner to alert`);
       return;
     }
 
     try {
-      const lineTaken = await withRlsContext(
+      const { lineTaken, dutyUserId } = await withRlsContext(
         barePrisma,
         cronContextFor(organizationId),
         async (tx) => {
@@ -1371,7 +1371,11 @@ export class WebhooksController {
             },
             select: { id: true },
           });
-          return other !== null;
+          const org = await tx.organization.findUnique({
+            where: { id: organizationId },
+            select: { telephonyDutyUserId: true },
+          });
+          return { lineTaken: other !== null, dutyUserId: org?.telephonyDutyUserId ?? null };
         },
       );
       if (lineTaken) {
@@ -1381,13 +1385,28 @@ export class WebhooksController {
         return;
       }
 
-      await this.notifications.emit(recipient, {
-        type: 'call.incoming' satisfies CallNotificationType,
-        title: 'Incoming call',
-        body: 'A customer is calling your number now. Open the lead and answer in the FreJun dialler.',
-        leadId: applied.leadId,
-        organizationId,
-      });
+      // ONE RING, TWO PEOPLE (2026-12-14). The alert used to reach the lead's
+      // owner only, which is the wrong single recipient when the account is
+      // shared: with two telecallers logged in, both browsers ring, but only the
+      // owner's screen said who was calling. The person deliberately marked on
+      // duty is the one actually expected to pick up, so they are told too.
+      // Set-deduped: when the duty holder IS the lead's owner they get one
+      // notification, not two rows for the same ring.
+      const recipients = Array.from(
+        new Set(
+          [owner, dutyUserId].filter((id): id is string => typeof id === 'string' && id !== ''),
+        ),
+      );
+
+      for (const recipient of recipients) {
+        await this.notifications.emit(recipient, {
+          type: 'call.incoming' satisfies CallNotificationType,
+          title: 'Incoming call',
+          body: 'A customer is calling your number now. Open the lead and answer in the FreJun dialler.',
+          leadId: applied.leadId,
+          organizationId,
+        });
+      }
     } catch (error) {
       this.logger.warn(
         `Incoming-call notification for ${applied.callId} failed: ${

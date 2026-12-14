@@ -23,7 +23,7 @@ import {
 import type { ReactNode } from 'react';
 import type { SoftphoneSessionState } from '@shadhil/api-types';
 
-import { useSoftphoneSession } from '@/hooks/queries/telephony';
+import { useSoftphoneSession, useTelephonyDuty } from '@/hooks/queries/telephony';
 import {
   FREJUN_DIALER_ORIGIN,
   INITIAL_SOFTPHONE_STATE,
@@ -81,6 +81,21 @@ export function SoftphoneProvider({
 
   const sessionState = (session.data as SoftphoneSessionState | undefined) ?? null;
   const sessionData = sessionState?.connected === true ? sessionState : null;
+
+  // WHO ANSWERS (2026-12-14): the shared FreJun account is one agent, so every
+  // logged-in dialer rings at once. With nobody marked on duty the roster cannot
+  // say who is meant to pick up, and telecallers find that out by hearing a
+  // colleague answer a call they were reaching for. Ask only once there is a
+  // session to warn about.
+  const duty = useTelephonyDuty(enabled && sessionData !== null);
+  const dutyState = duty.data;
+  const dutyNotice =
+    dutyState !== undefined &&
+    dutyState.sharedSeatInUse &&
+    dutyState.dutyUserId === null &&
+    sessionData !== null
+      ? 'No one is marked on duty, so every open dialer rings. An admin picks who answers in Settings.'
+      : undefined;
   // Consent is offered from the failure that needs it: press Call with no
   // grant, and the dock's error state carries the button.
   const frejun = useFreJunConnect();
@@ -197,6 +212,7 @@ export function SoftphoneProvider({
         iframeSrc={sessionData === null ? undefined : `${FREJUN_DIALER_ORIGIN}/`}
         iframeRef={frameRef}
         errorMessage={state.errorMessage}
+        dutyNotice={dutyNotice}
         onCancel={() => {
           // Best effort: the widget owns hang-up, and this message is only sent
           // so a mis-dial does not keep ringing. A vendor that ignores it costs

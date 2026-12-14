@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   apply: vi.fn(),
   parseEvent: vi.fn(),
   callFindFirst: vi.fn(),
+  // The org row answers who is marked on duty, so an inbound ring can reach
+  // them as well as the lead's owner (2026-12-14).
+  orgFindUnique: vi.fn(),
 }));
 
 vi.mock('@shadhil/database', () => ({
@@ -38,13 +41,13 @@ vi.mock('@shadhil/database', () => ({
       _client: unknown,
       _ctx: unknown,
       fn: (tx: {
-        organization: { findFirst: unknown };
+        organization: { findFirst: unknown; findUnique: unknown };
         webhookEvent: { findUnique: unknown; create: unknown };
         call: { findFirst: unknown };
       }) => Promise<unknown>,
     ) =>
       fn({
-        organization: { findFirst: mocks.orgFindFirst },
+        organization: { findFirst: mocks.orgFindFirst, findUnique: mocks.orgFindUnique },
         webhookEvent: {
           findUnique: mocks.webhookEventFindUnique,
           create: mocks.webhookEventCreate,
@@ -98,7 +101,12 @@ const missedInbound = {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // reset, not clear: `clearAllMocks` keeps implementations, so one test that
+  // stubs `emit` to reject would leave every later test in this file emitting
+  // into a rejection - which reads as "only one recipient was paged" and cost a
+  // real debugging round (2026-12-14). Every default is re-set immediately below.
+  vi.resetAllMocks();
+  mocks.emit.mockResolvedValue(undefined);
   mocks.webhookEventFindUnique.mockResolvedValue(null);
   mocks.webhookEventCreate.mockResolvedValue({ id: 'evt-1' });
   mocks.listOrgIds.mockResolvedValue([ORG]);
@@ -123,6 +131,8 @@ beforeEach(() => {
   mocks.apply.mockResolvedValue(missedInbound);
   // Default: the shared line is free, so an inbound ring is announced.
   mocks.callFindFirst.mockResolvedValue(null);
+  // Default: nobody is marked on duty, so only the lead's owner is paged.
+  mocks.orgFindUnique.mockResolvedValue({ telephonyDutyUserId: null });
 });
 
 describe('POST /webhooks/frejun', () => {
@@ -257,6 +267,43 @@ describe('POST /webhooks/frejun - incoming call', () => {
         leadId: LEAD,
         organizationId: ORG,
       }),
+    );
+  });
+
+  const DUTY = 'user-duty-1';
+
+  it('pages the person on duty as well as the lead owner', async () => {
+    // Two telecallers logged in, one shared FreJun account: both browsers ring,
+    // so both screens have to say who is calling. The duty holder is the person
+    // the org decided should pick up.
+    mocks.apply.mockResolvedValue(ringingInbound);
+    mocks.orgFindUnique.mockResolvedValue({ telephonyDutyUserId: DUTY });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.emit).toHaveBeenCalledWith(
+      OWNER,
+      expect.objectContaining({ type: 'call.incoming' }),
+    );
+    expect(mocks.emit).toHaveBeenCalledWith(
+      DUTY,
+      expect.objectContaining({ type: 'call.incoming' }),
+    );
+    expect(mocks.emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('pages the duty holder once when they are also the lead owner', async () => {
+    mocks.apply.mockResolvedValue(ringingInbound);
+    mocks.orgFindUnique.mockResolvedValue({ telephonyDutyUserId: OWNER });
+    const controller = await build();
+
+    await controller.frejunInbound({ event: 'call.status' });
+
+    expect(mocks.emit).toHaveBeenCalledTimes(1);
+    expect(mocks.emit).toHaveBeenCalledWith(
+      OWNER,
+      expect.objectContaining({ type: 'call.incoming' }),
     );
   });
 

@@ -193,13 +193,14 @@ export function useDisconnectFreJun() {
  * Call is told whose phone will ring instead of being surprised by a colleague
  * answering. Cheap: two counts and one row, no vendor call.
  */
-export function useTelephonyDuty() {
+export function useTelephonyDuty(enabled = true) {
   return useQuery({
     queryKey: ['telephony', 'duty'] as const,
     queryFn: ({ signal }) => api<TelephonyDutyState>('/telephony/duty', { signal }),
     // A rota changes a few times a day at most. Refetching on every focus would
     // be a request per tab switch for a value that almost never moves.
     staleTime: 60_000,
+    enabled,
   });
 }
 

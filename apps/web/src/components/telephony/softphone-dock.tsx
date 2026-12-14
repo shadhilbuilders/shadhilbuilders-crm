@@ -92,6 +92,7 @@ export function SoftphoneDock({
   iframeTitle = 'FreJun softphone',
   iframeRef,
   errorMessage,
+  dutyNotice,
   onCancel,
   onCollapse,
   onConnect,
@@ -106,6 +107,13 @@ export function SoftphoneDock({
   /** The provider needs the element to post into; the dock still owns it. */
   iframeRef?: RefObject<HTMLIFrameElement | null>;
   errorMessage?: string;
+  /**
+   * Shown in the strip when the shared seat has no one marked on duty
+   * (2026-12-14). It makes the dock visible at idle: a telecaller who is about
+   * to wonder why two laptops ring deserves to see the reason before a customer
+   * calls, not after.
+   */
+  dutyNotice?: string;
   /** Hangs up the outbound leg while it is still ringing. */
   onCancel?: () => void;
   /** Hides the dock without touching the call. */
@@ -114,7 +122,10 @@ export function SoftphoneDock({
   onConnect?: () => void;
   connectBusy?: boolean;
 }) {
-  const visible = phase !== 'idle';
+  const idle = phase === 'idle';
+  // Idle normally hides the dock, because there is nothing to say. A missing
+  // duty holder IS something to say.
+  const visible = !idle || dutyNotice !== undefined;
   const regionRef = useRef<HTMLElement | null>(null);
 
   // Escape collapses, never hangs up. Bound to the window because a telecaller
@@ -164,13 +175,13 @@ export function SoftphoneDock({
             aria-hidden="true"
             className={cn(
               'size-2 shrink-0 rounded-full',
-              DOT_TONE[phase as Exclude<SoftphonePhase, 'idle'>],
+              idle ? 'bg-amber-500' : DOT_TONE[phase as Exclude<SoftphonePhase, 'idle'>],
             )}
           />
           <div className="min-w-0 flex-1" aria-hidden="true">
             <div className="flex items-baseline gap-2">
               <span className="text-xs font-semibold tracking-wide uppercase">
-                {PHASE_LABEL[phase as Exclude<SoftphonePhase, 'idle'>]}
+                {idle ? 'Softphone' : PHASE_LABEL[phase as Exclude<SoftphonePhase, 'idle'>]}
               </span>
               {party !== null && <span className="truncate text-sm font-medium">{party.name}</span>}
               {party !== null && (
@@ -181,6 +192,11 @@ export function SoftphoneDock({
             </div>
             {phase === 'error' && errorMessage !== undefined && (
               <p className="text-destructive truncate text-xs">{errorMessage}</p>
+            )}
+            {dutyNotice !== undefined && phase !== 'error' && (
+              <p className="text-muted-foreground truncate text-xs" data-qa="softphone-duty-notice">
+                {dutyNotice}
+              </p>
             )}
           </div>
 
