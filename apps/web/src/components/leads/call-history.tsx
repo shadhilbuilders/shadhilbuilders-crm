@@ -90,7 +90,7 @@ export function CallHistory({
           // root clipped the list with overflow-hidden and it could not scroll -
           // reported from prod. The card header stays fixed above this box.
           <div
-            className="max-h-80 overflow-y-auto"
+            className="mt-2 max-h-80 overflow-y-auto"
             tabIndex={0}
             role="region"
             aria-label="Call history"

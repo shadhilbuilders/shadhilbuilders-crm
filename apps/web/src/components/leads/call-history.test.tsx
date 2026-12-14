@@ -37,6 +37,14 @@ describe('CallHistory', () => {
     expect(html).not.toContain('COMPLETED');
   });
 
+  it('keeps the log clear of the Calls title', () => {
+    // The title sits in the card header and the log in the content: with no gap
+    // the first call row crowds the heading, which is the report. Margin on the
+    // scroll box, not padding on the list, so the gap does not scroll away.
+    const html = renderToStaticMarkup(<CallHistory calls={[call()]} isLoading={false} />);
+    expect(html).toContain('mt-2 max-h-80 overflow-y-auto');
+  });
+
   it('offers a player only when there is audio to play', () => {
     const withAudio = renderToStaticMarkup(<CallHistory calls={[call()]} isLoading={false} />);
     expect(withAudio).toContain('<audio');
