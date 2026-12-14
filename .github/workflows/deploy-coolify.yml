@@ -280,21 +280,48 @@ jobs:
           EOF
           cat > "$HOME/.ssh/vps_ssh_retry" <<'EOF'
           #!/usr/bin/env bash
-          # Same, but retries the CONNECT phase up to 3 times. Only for short,
-          # idempotent commands (probes, docker ps/images, prisma migrate
-          # deploy) - never for a 10+ minute image stream.
+          # Same, but retries the CONNECT phase up to 8 times, 20s apart (about
+          # 2.5 minutes). Only for short, idempotent commands (probes,
+          # docker ps/images, prisma migrate deploy) - never for a 10+ minute
+          # image stream.
+          #
+          # Was 3 x 15s (45s), measured 2026-12-14: the runner could not reach
+          # port 22 for one 2-minute burst while the deploy four minutes earlier
+          # and a dev box throughout had no trouble. The window is the fix; a
+          # burst that short is packet loss, not a dead host.
           set -o pipefail
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5 6 7 8; do
             "$HOME/.ssh/vps_ssh" "$@" && exit 0
             rc=$?
-            echo "vps ssh attempt $attempt failed (rc=$rc); retrying in 15s" >&2
-            sleep 15
+            echo "vps ssh attempt $attempt/8 failed (rc=$rc); retrying in 20s" >&2
+            [ "$attempt" = "8" ] || sleep 20
           done
-          echo "::error::could not reach 187.126.115.174:22 after 3 attempts - check the VPS is up and that GitHub runner ranges are not blocked on port 22" >&2
+          echo "::error::could not reach 187.126.115.174:22 in 8 attempts over ~2.5 minutes - see the path diagnostic below" >&2
           exit 1
           EOF
           chmod +x "$HOME/.ssh/vps_ssh" "$HOME/.ssh/vps_ssh_retry"
           echo "$HOME/.ssh" >> "$GITHUB_PATH"
+
+      # Only runs when something above failed, and it answers the question the
+      # failure leaves open: is the box down, or is this runner's path to port 22
+      # filtered? Comparing 22 against 443 TO THE SAME HOST separates the two in
+      # ten seconds, and the egress IP is what a host support ticket needs.
+      - name: Diagnose the runner -> VPS path
+        if: failure()
+        run: |
+          echo "runner egress IP: $(curl -s --max-time 15 https://ifconfig.me || echo unknown)"
+          echo "dns: $(getent hosts 187.126.115.174 | head -1 || echo 'reverse lookup empty')"
+          echo "--- https 443 to the same host (proves the box is up and the runner has egress) ---"
+          curl -sS -o /dev/null -w 'crm https: %{http_code} in %{time_total}s\n' --max-time 20 https://crm.shadhilbuilders.in/login || echo "https 443 FAILED too - this looks like a broader network problem, not port 22"
+          echo "--- raw tcp to port 22, 5 probes 5s apart ---"
+          for i in 1 2 3 4 5; do
+            if timeout 8 bash -c 'cat < /dev/null > /dev/tcp/187.126.115.174/22' 2>/dev/null; then
+              echo "  probe $i: tcp 22 open"
+            else
+              echo "  probe $i: tcp 22 timed out/refused"
+            fi
+            [ "$i" = "5" ] || sleep 5
+          done
 
       - name: Transfer images to the VPS (docker save | docker load)
         run: |
@@ -496,21 +523,21 @@ jobs:
           expected="prod-${TARGET_SHA::7}"
           rc=0
           got=0
-          for attempt in 1 2 3 4 5; do
+          for attempt in 1 2 3 4 5 6 7 8; do
             ssh -i ~/.ssh/vps_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
                 -o ConnectTimeout=20 -o ConnectionAttempts=1 \
                 deploy@187.126.115.174 \
                 "docker ps --format '{{.Names}}|{{.Image}}'" > /tmp/running.txt 2>/tmp/ssh.err && { got=1; break; }
             rc=$?
             msg=$(tr -d '\r' < /tmp/ssh.err | tr '\n' ' ')
-            echo "attempt ${attempt} failed (rc=${rc}): ${msg}"
+            echo "attempt ${attempt}/8 failed (rc=${rc}): ${msg}"
             # A refused KEY is not a flaky path: retrying burns a minute and then
             # reports a transport fallback, hiding a rotated or wrong secret.
             if printf '%s' "${msg}" | grep -qi 'permission denied'; then
               echo "::error::the VPS refused the deploy key - VPS_SSH_KEY is not authorized for deploy@187.126.115.174 (no retry: this is a key problem, not packet loss)"
               exit 1
             fi
-            [ "${attempt}" = "5" ] || sleep 15
+            [ "${attempt}" = "8" ] || sleep 20
           done
 
           if [ "${got}" = "1" ] && [ -s /tmp/running.txt ]; then
