@@ -1041,7 +1041,11 @@ describe.skipIf(!HAS_DB)('WhatsApp inbound webhook - notifies the lead owner', (
     await controller.whatsappInbound(
       envelope(knownPhone, `wamid.test.${Date.now()}.notifymedia`, {
         type: 'image',
-        image: { id: 'media-1', mime_type: 'image/jpeg' },
+        // A caption is the only text the customer typed, so it IS the body. The
+        // kind travels alongside for the notification's icon and wording
+        // (2026-12-14: before this, the caption was dropped and the rep got an
+        // empty bubble).
+        image: { id: 'media-1', mime_type: 'image/jpeg', caption: 'This is the plot' },
       }),
     );
 
@@ -1049,7 +1053,7 @@ describe.skipIf(!HAS_DB)('WhatsApp inbound webhook - notifies the lead owner', (
       body: string;
       mediaKind: string | null;
     };
-    expect(call.body).toBe('');
+    expect(call.body).toBe('This is the plot');
     expect(call.mediaKind).toBe('image');
   });
 

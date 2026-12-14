@@ -65,6 +65,7 @@ import { CallEventsService, type AppliedCallEvent } from '../telephony/call-even
 import { TELEPHONY_PROVIDER, type TelephonyProvider } from '../telephony/telephony.provider';
 import { MetaLeadgenService } from './meta-leadgen.service';
 import { WhatsAppInboundLeadService } from './whatsapp-inbound-lead.service';
+import { readInboundBody, type MetaInboundMessage } from './inbound-message-body';
 
 // ─── Meta envelope shape (subset we use) ─────────────────────────────
 // Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/components
@@ -618,17 +619,10 @@ export class WebhooksController {
   // upserted), 'deduped' (already processed), 'ignored' (e.g. not a
   // text/message-supported media type, or no message id).
   private async handleInboundMessage(
-    message: {
+    message: MetaInboundMessage & {
       from?: string;
       id?: string;
       timestamp?: string | number;
-      type?: string;
-      image?: { id?: string; mime_type?: string };
-      video?: { id?: string; mime_type?: string };
-      audio?: { id?: string; mime_type?: string };
-      document?: { id?: string; mime_type?: string; filename?: string };
-      text?: { body?: string };
-      [k: string]: unknown;
     },
     /** Sender's WhatsApp profile name, when Meta sent one. */
     profileName?: string | null,
@@ -747,7 +741,7 @@ export class WebhooksController {
               mediaFilename = stored.filename;
             }
           }
-          const body = isText ? message.text!.body! : '';
+          const body = readInboundBody(message, mediaKey !== null);
           const msgId = `wa_msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           await tx.$executeRawUnsafe(
             `INSERT INTO "Message" (id, "organizationId", "leadId", "userId", direction, channel, body, "externalId", "mediaKey", "mediaType", "mediaFilename", "createdAt") VALUES ($1, $2, $3, NULL, 'IN', 'WHATSAPP', $4, $5, $6, $7, $8, NOW())`,
@@ -770,11 +764,23 @@ export class WebhooksController {
         // MEDIA (2B): store a generic "(attachment)" body label so the
         // follow-up queue isn't empty for non-text contact messages.
         const ts = message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date();
-        const body = isText
-          ? message.text!.body!
-          : mediaInfo !== null
-            ? `📎 ${mediaInfo.type}`
-            : '';
+        // Media is stored with the same provider-neutral key + type + filename
+        // shape the known-lead branch uses, so the inbox renders inbound
+        // attachments for unknown numbers identically (images inline,
+        // documents as a download link). It happens BEFORE the upsert because
+        // the stored body depends on whether the download worked.
+        let contactMediaKey: string | null = null;
+        let contactMediaType: string | null = null;
+        let contactMediaFilename: string | null = null;
+        if (mediaInfo !== null) {
+          const stored = await this.downloadAndStoreInboundMedia(mediaInfo, owningOrgId);
+          if (stored !== null) {
+            contactMediaKey = stored.mediaKey;
+            contactMediaType = stored.mediaType;
+            contactMediaFilename = stored.filename;
+          }
+        }
+        const body = readInboundBody(message, contactMediaKey !== null);
         // T-WA-INBOX (2026-09-25): store the message itself, not just counters.
         //
         // Before this, an unknown number's individual messages were DISCARDED -
@@ -815,22 +821,8 @@ export class WebhooksController {
           select: { id: true },
         });
 
-        // Media is stored with the same provider-neutral key + type + filename
-        // shape the known-lead branch uses, so the inbox renders inbound
-        // attachments for unknown numbers identically (images inline,
-        // documents as a download link).
-        let contactMediaKey: string | null = null;
-        let contactMediaType: string | null = null;
-        let contactMediaFilename: string | null = null;
-        if (mediaInfo !== null) {
-          const stored = await this.downloadAndStoreInboundMedia(mediaInfo, owningOrgId);
-          if (stored !== null) {
-            contactMediaKey = stored.mediaKey;
-            contactMediaType = stored.mediaType;
-            contactMediaFilename = stored.filename;
-          }
-        }
-        // One placeholder per bound value: the column list has 12 columns, of
+        // Media was downloaded above (the body depends on whether it landed);
+        // one placeholder per bound value: the column list has 12 columns, of
         // which userId is NULL and createdAt is NOW(), leaving 9 bound params.
         const contactMsgId = `wa_msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         await tx.$executeRawUnsafe(
@@ -1496,6 +1488,7 @@ function extractMedia(message: {
   video?: { id?: string };
   audio?: { id?: string };
   document?: { id?: string; filename?: string };
+  sticker?: { id?: string };
 }): { type: string; mediaId: string; filename?: string } | null {
   if (message.type === 'image' && typeof message.image?.id === 'string') {
     return { type: 'image', mediaId: message.image.id };
@@ -1508,6 +1501,12 @@ function extractMedia(message: {
   }
   if (message.type === 'document' && typeof message.document?.id === 'string') {
     return { type: 'document', mediaId: message.document.id, filename: message.document.filename };
+  }
+  // A sticker is an image with no words. Meta sends it as its own type with a
+  // media id like any photo, so it is fetched and shown rather than stored as an
+  // empty bubble (2026-12-14).
+  if (message.type === 'sticker' && typeof message.sticker?.id === 'string') {
+    return { type: 'image', mediaId: message.sticker.id, filename: 'sticker.webp' };
   }
   return null;
 }
