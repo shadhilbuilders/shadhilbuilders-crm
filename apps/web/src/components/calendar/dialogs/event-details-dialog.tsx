@@ -243,7 +243,7 @@ export function EventDetailsDialog({ event, children }: IProps) {
             <div>
               <p className="text-sm font-medium">Scheduled for</p>
               <p className="text-muted-foreground text-sm">
-                {format(startDate, 'MMM d, yyyy h:mm a')} - {format(endDate, 'h:mm a')}
+                {format(startDate, 'd MMM yyyy h:mm a')} - {format(endDate, 'h:mm a')}
               </p>
             </div>
           </div>

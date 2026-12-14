@@ -1,11 +1,11 @@
 'use client';
 
 import { Button, Card, CardContent, CardHeader, CardTitle, TypographyP } from '@paalstack/react-ui';
-import { dateIntl } from '@paalstack/react-ui/lib';
 import type { LeadActivity } from '@shadhil/api-types';
 
 import { Skeleton } from '@/components/shared/Skeleton';
 import { labelFor } from '@/lib/labels';
+import { dateIntl } from '@/lib/format';
 
 /** Timeline - the lead's activity feed, rendered in the order given (newest first). */
 export function LeadTimeline({

@@ -29,7 +29,6 @@ import { useMemo, useState } from 'react';
 import { Button, DataTable, TypographyP } from '@paalstack/react-ui';
 import { Combobox } from '@/components/shared/AppCombobox';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
-import { dateIntl } from '@paalstack/react-ui/lib';
 
 import { LeadStatusBadge } from '@/components/shared/LeadStatusBadge';
 import { PhoneNumber } from '@/components/shared/PhoneNumber';
@@ -39,6 +38,7 @@ import { useProjects } from '@/hooks/queries/projects';
 import { labelFor } from '@/lib/labels';
 import { projectHref } from '@/lib/nav';
 import { useOrgSlug } from '@/lib/tenant-context';
+import { dateIntl } from '@/lib/format';
 
 /** Minimal row projection (mirrors LeadRow in leads.service.ts). */
 type UserLeadRow = {

@@ -17,6 +17,7 @@ import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { Tooltip } from '@paalstack/react-ui';
 
 import type { InviteRow } from '@shadhil/api-types';
+import { dateIntl } from '@/lib/format';
 import { formatPhone } from '@/lib/phone';
 import { labelFor } from '@/lib/labels';
 
@@ -123,11 +124,10 @@ export function buildInviteColumns({
       header: 'Expires',
       cell: ({ row }) => (
         <span className="text-muted-foreground text-sm">
-          {new Date(row.original.expiresAt).toLocaleDateString(undefined, {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          })}
+          {/* Browser locale is not a date format: `undefined` printed 12/14 or
+              14/12 depending on the machine. The shared formatter is day-first
+              and IST everywhere (2026-12-14). */}
+          {dateIntl.formatDate(row.original.expiresAt)}
         </span>
       ),
       enableSorting: false,

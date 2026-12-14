@@ -1209,6 +1209,10 @@ export function ChatMessage({
 }) {
   const mediaIsImage =
     mediaType !== null && mediaType !== undefined && mediaType.startsWith('image/');
+  const mediaIsVideo =
+    mediaType !== null && mediaType !== undefined && mediaType.startsWith('video/');
+  const mediaIsAudio =
+    mediaType !== null && mediaType !== undefined && mediaType.startsWith('audio/');
   const mediaIsPdf = mediaType === 'application/pdf';
   // MEDIA: a stored key can outlive its bytes (e.g. MEDIA_STORAGE switched
   // between local disk and imagekit - see the chat-media-storage skill note).
@@ -1279,6 +1283,27 @@ export function ChatMessage({
                         {mediaFilename ?? 'Image'} (preview unavailable)
                       </span>
                     </a>
+                  ) : mediaIsVideo ? (
+                    // A video is played in place: WhatsApp sends voice notes and
+                    // site clips this way, and turning those into a download link
+                    // makes the rep save a file to answer a question they could
+                    // have watched in the thread.
+                    <video
+                      src={mediaUrl}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="border-border max-h-56 w-auto max-w-full rounded-lg border"
+                      data-qa="chat-media-video"
+                    />
+                  ) : mediaIsAudio ? (
+                    <audio
+                      src={mediaUrl}
+                      controls
+                      preload="metadata"
+                      className="w-full max-w-70"
+                      data-qa="chat-media-audio"
+                    />
                   ) : mediaIsPdf ? (
                     <a
                       href={mediaUrl}
@@ -1304,14 +1329,16 @@ export function ChatMessage({
                   )}
                 </div>
               ) : null}
-              <p
-                className="text-sm wrap-break-word"
-                data-qa="chat-message"
-                data-direction={isOut ? 'out' : 'in'}
-                data-kind={isInternal ? 'internal' : 'customer'}
-              >
-                {body}
-              </p>
+              {body.trim().length > 0 ? (
+                <p
+                  className="text-sm wrap-break-word"
+                  data-qa="chat-message"
+                  data-direction={isOut ? 'out' : 'in'}
+                  data-kind={isInternal ? 'internal' : 'customer'}
+                >
+                  {body}
+                </p>
+              ) : null}
             </BubbleContent>
           </Bubble>
           <MessageFooter

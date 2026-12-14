@@ -40,7 +40,6 @@ import { Combobox } from '@/components/shared/AppCombobox';
 import { AlertDialog, Checkbox, DataTable, DataTableRowActions } from '@paalstack/react-ui';
 import type { DataTableColumnDef } from '@paalstack/react-ui';
 import { LEAD_BUDGET_BANDS, LEAD_OWNER_UNASSIGNED, type LeadBudgetBand } from '@shadhil/api-types';
-import { dateIntl } from '@paalstack/react-ui/lib';
 import { SortableHeader } from '@/components/shared/SortableHeader';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -82,6 +81,7 @@ import {
 } from '@/lib/leads';
 import { useAgingTick } from '@/lib/use-aging-tick';
 import { labelFor } from '@/lib/labels';
+import { dateIntl } from '@/lib/format';
 
 import { PageHeader } from '@/components/shared/PageHeader';
 import { LuInfo, LuPlus, LuTrash2 } from '@paalstack/react-icons/lu';
@@ -953,6 +953,23 @@ function LeadTable({
         // client-side over the loaded page, which is wrong under server
         // pagination. Enable the column header so the user can click it;
         // the sort state is forwarded to the API via onSortingChange.
+        enableSorting: true,
+      },
+      {
+        accessorKey: 'createdAt',
+        // Created, next to Last Activity and deliberately not merged into it:
+        // "when the lead arrived" and "when anyone last touched it" answer
+        // different questions, and a lead created 3 days ago that was called a
+        // minute ago reads as a new lead unless the two are side by side.
+        header: ({ column }) => <SortableHeader column={column} title="Created" />,
+        cell: ({ row }) => (
+          <span className="text-muted-foreground text-sm">
+            {dateIntl.formatDateTime(row.original.createdAt)}
+          </span>
+        ),
+        // Server-side sort, same reason as Last Activity: `sortBy=createdAt` is
+        // already on the API whitelist, and client-side sorting over one page
+        // would reorder the page while claiming to order all 42 leads.
         enableSorting: true,
       },
       {

@@ -464,6 +464,15 @@ describe('LeadInboxPage - CSV controls', () => {
     expect(html).toContain('aria-label="Sort by Last Activity"');
   });
 
+  it('shows when the lead was created, sortable from the server', () => {
+    // Created and Last Activity are two different questions. Without the
+    // column, a lead that arrived three days ago and was called a minute ago
+    // reads as a brand-new lead, which is exactly the misreading the owner
+    // reported (2026-12-14).
+    const html = renderFor('ADMIN');
+    expect(html).toContain('aria-label="Sort by Created"');
+  });
+
   it('gives a TELECALLER Import but no Export', () => {
     const html = renderFor('TELECALLER');
     expect(html).toContain('Import CSV');

@@ -547,6 +547,86 @@ describe('LeadChatPane - WhatsApp reply-window gate', () => {
     expect(html).not.toContain('Welcome Message');
   });
 
+  it('plays a customer video in the thread instead of offering a download', () => {
+    withThreadState({
+      leadId: 'lead-1',
+      lastInboundAt: new Date().toISOString(),
+      lastTemplateSentAt: null,
+      windowOpen: true,
+      windowExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    const html = renderPane([
+      {
+        id: 'm-video',
+        leadId: 'lead-1',
+        direction: 'IN',
+        channel: 'WHATSAPP',
+        body: '',
+        senderName: 'Priya Sharma',
+        createdAt: '2026-12-13T05:00:00Z',
+        mediaUrl: '/api/chat/media/abc',
+        mediaType: 'video/mp4',
+        mediaFilename: 'clip.mp4',
+      },
+    ]);
+    expect(html).toContain('data-qa="chat-media-video"');
+    // An empty body must not leave an empty paragraph under the player.
+    expect(html).not.toContain('data-qa="chat-message"');
+  });
+
+  it('gives a voice note controls, because it is meant to be listened to', () => {
+    withThreadState({
+      leadId: 'lead-1',
+      lastInboundAt: new Date().toISOString(),
+      lastTemplateSentAt: null,
+      windowOpen: true,
+      windowExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    const html = renderPane([
+      {
+        id: 'm-audio',
+        leadId: 'lead-1',
+        direction: 'IN',
+        channel: 'WHATSAPP',
+        body: '',
+        senderName: 'Priya Sharma',
+        createdAt: '2026-12-13T05:01:00Z',
+        mediaUrl: '/api/chat/media/def',
+        mediaType: 'audio/ogg; codecs=opus',
+        mediaFilename: 'voice.ogg',
+      },
+    ]);
+    expect(html).toContain('data-qa="chat-media-audio"');
+  });
+
+  it('renders the note we write when WhatsApp hands over a type it cannot read', () => {
+    // The production shape from 2026-12-14: two leads whose customer message was
+    // stored with an empty body and shown as a blank bubble. The webhook now
+    // composes this sentence; the pane's job is to print it like any other body.
+    withThreadState({
+      leadId: 'lead-1',
+      lastInboundAt: new Date().toISOString(),
+      lastTemplateSentAt: null,
+      windowOpen: true,
+      windowExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    const note =
+      'WhatsApp delivered this as "unsupported", a type its API cannot hand over (Meta code 131051, Message type unknown). Open the WhatsApp app on the phone to read it, or ask the customer to resend it as text.';
+    const html = renderPane([
+      {
+        id: 'm-unsupported',
+        leadId: 'lead-1',
+        direction: 'IN',
+        channel: 'WHATSAPP',
+        body: note,
+        senderName: 'New User',
+        createdAt: '2026-12-13T05:02:00Z',
+      },
+    ]);
+    expect(html).toContain('131051');
+    expect(html).toContain('WhatsApp app on the phone');
+  });
+
   it('a window that expired shows the closed notice, not the composer', () => {
     const lastInbound = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
     withThreadState({

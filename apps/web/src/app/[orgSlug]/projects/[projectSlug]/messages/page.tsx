@@ -36,7 +36,6 @@ import {
   TypographyMuted,
   TypographyP,
 } from '@paalstack/react-ui';
-import { dateIntl } from '@paalstack/react-ui/lib';
 import { LuArrowLeft, LuMessageSquareText } from '@paalstack/react-icons/lu';
 import { useEffect, useRef, useState } from 'react';
 
@@ -48,6 +47,7 @@ import { useInternalConversations, useLead, useMarkChatRead } from '@/hooks/quer
 import { canUseWhatsappInbox, useSessionUser } from '@/lib/session';
 import { useOrgSlug, useProjectId, useProjectSlug } from '@/lib/tenant-context';
 import { projectHref } from '@/lib/nav';
+import { dateIntl } from '@/lib/format';
 
 export default function MessagesPage() {
   const { user, isPending: sessionPending } = useSessionUser();

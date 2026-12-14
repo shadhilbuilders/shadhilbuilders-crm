@@ -25,7 +25,6 @@ import type { ReactNode } from 'react';
 //     scrubbing for free. preload="none" so a lead with twenty calls does not
 //     fetch twenty files on open.
 import { Card, CardContent, CardHeader, CardTitle, TypographyMuted } from '@paalstack/react-ui';
-import { dateIntl } from '@paalstack/react-ui/lib';
 import type { CallDto } from '@shadhil/api-types';
 
 import { Skeleton } from '@/components/shared/Skeleton';
@@ -35,6 +34,7 @@ import {
   CALL_STATUS_TONE,
   formatCallDuration,
 } from '@/lib/call-labels';
+import { dateIntl } from '@/lib/format';
 
 const DOT_CLASS: Record<'neutral' | 'positive' | 'negative', string> = {
   neutral: 'bg-muted-foreground/50',

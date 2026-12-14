@@ -236,7 +236,7 @@ export function CalendarDayView({ singleDayEvents, multiDayEvents }: IProps) {
 
                       <div className="text-muted-foreground flex items-center gap-1.5">
                         <LuCalendar className="size-3.5" />
-                        <span className="text-sm">{format(new Date(), 'MMM d, yyyy')}</span>
+                        <span className="text-sm">{format(new Date(), 'd MMM yyyy')}</span>
                       </div>
 
                       <div className="text-muted-foreground flex items-center gap-1.5">

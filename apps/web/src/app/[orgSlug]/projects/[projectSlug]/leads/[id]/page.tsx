@@ -22,7 +22,6 @@ import {
   CardTitle,
   toast,
 } from '@paalstack/react-ui';
-import { dateIntl } from '@paalstack/react-ui/lib';
 import { useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ApiError } from '@/apis/client';
@@ -53,6 +52,7 @@ import { labelFor } from '@/lib/labels';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { projectHref } from '@/lib/nav';
 import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
+import { dateIntl } from '@/lib/format';
 import type { LeadDetail } from '@shadhil/api-types';
 import { seatBusyMessage } from '@shadhil/api-types';
 import { LeadTimeline } from '@/components/leads/lead-timeline';
