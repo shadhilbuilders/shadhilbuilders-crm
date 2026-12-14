@@ -113,6 +113,7 @@ export default function WhatsappChatPage() {
             selectedKey={selected === null ? null : `${selected.kind}:${selected.id}`}
             onSelect={setSelected}
             orgSlug={orgSlug}
+            {...(projectSlug !== null ? { projectSlug } : {})}
           />
         </div>
 

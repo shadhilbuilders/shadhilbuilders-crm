@@ -66,10 +66,18 @@ export function ChatConversationList({
   selectedKey,
   onSelect,
   orgSlug,
+  projectSlug,
 }: {
   selectedKey: string | null;
   onSelect: (thread: ChatThreadSelection) => void;
   orgSlug: string;
+  /**
+   * The project the reader is standing in, when the page knows it (2026-12-14).
+   * The conversations row carries no project slug, so without this the lead
+   * link cannot be built and the WhatsApp chat panel showed no "Open lead" - the
+   * one panel that most needed a way out to the lead it is about.
+   */
+  projectSlug?: string;
 }) {
   const [filter, setFilter] = useState<FilterMode>('ALL');
   const [search, setSearch] = useState('');
@@ -165,7 +173,7 @@ export function ChatConversationList({
                 <li key={row.threadKey}>
                   <button
                     type="button"
-                    onClick={() => onSelect(toSelection(row, orgSlug))}
+                    onClick={() => onSelect(toSelection(row, orgSlug, projectSlug))}
                     aria-current={isSelected ? 'true' : undefined}
                     className={`border-border hover:bg-muted/60 flex w-full items-start gap-3 border-b px-3 py-2.5 text-left transition-colors ${
                       isSelected ? 'bg-muted' : ''
