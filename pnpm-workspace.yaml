@@ -152,7 +152,7 @@ overrides:
   # config array, @nestjs/cli, ts-eslint) still load; `pnpm lint` is the proof.
   'qs': '6.17.1'
   'glob@>=13 <15': '14.0.6'
-  'minimatch@>=10 <11': '11.0.8'
+  'minimatch@>=10 <11': '11.0.10'
 
   # zod - GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion while validating
   # oversized constrained collections) is patched at 4.6.6, so it is the only
@@ -187,3 +187,42 @@ overrides:
   # `pnpm db:generate` (which loads @prisma/config) and `pnpm build` are the
   # proofs to re-run after any prisma bump.
   'effect@<3.22.1': '3.22.1'
+
+  # ── Dependabot 2026-12-14 - 14 open advisories across 5 transitive packages. ──
+  # All five are transitive (no parent can be bumped to fix them), all five are
+  # runtime-reachable through dependencies rather than dev-only tooling except
+  # where noted. Each pin sits inside the parent's declared range unless the
+  # comment says otherwise.
+  #
+  # cross-spawn - three advisories (one CRITICAL: CVE re `cmd` + shell:true
+  # argument injection on Windows; two high) patched at 7.1.1. Declared by
+  # execa/foreground-child and the lint/webpack toolchain as ^7.0.x, so 7.1.1
+  # is a legal re-resolve.
+  'cross-spawn@>=7 <8': '7.1.1'
+
+  # minimatch - #91 (>= 11.0.6 <= 11.0.9) covers the 11.0.8 that the 2026-11-14
+  # pin introduced, and #82/#87 are already covered by 11.0.10 - so both
+  # selectors move to 11.0.10. The 3.1.5 copy (glob 7, eslint internals) is
+  # outside every affected range and is deliberately left alone: dragging it to
+  # 11.x would break the v3 API callers.
+  'minimatch@>=11 <12': '11.0.10'
+
+  # react-router - three advisories (two high) patched at 7.18.5, all inside the
+  # installed 7.18.3 minor line. 7.18.5 is a patch on the same major, so the
+  # router API surface the app uses does not move.
+  'react-router@>=7 <8': '7.18.5'
+
+  # terser - GHSA (medium) patched at 5.51.3, one patch above installed 5.51.2.
+  # Reached through terser-webpack-plugin (webpack, @nestjs/cli, @serwist/next)
+  # and vite: build tooling, not served code.
+  'terser@>=5 <6': '5.51.3'
+
+  # css-what - three advisories (all medium) patched at 8.1.0, but the chain
+  # declares ^6.1.0: cheerio 1.2.0 -> cheerio-select -> css-select@5.2.2 ->
+  # css-what@6.2.2. This is a TWO-MAJOR forced jump, so it is only safe if
+  # css-select's parse call still works. It does: css-what 8 keeps the
+  # parse(selector) -> token[] contract css-select consumes, proven by the
+  # cheerio smoke test and the web suite (packages/ui + components that parse
+  # server-rendered HTML). If a future css-select bump declares ^8 itself,
+  # delete this override and let it resolve naturally.
+  'css-what@>=6 <9': '8.1.0'
