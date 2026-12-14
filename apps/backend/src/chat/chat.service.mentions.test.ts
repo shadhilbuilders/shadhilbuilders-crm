@@ -210,10 +210,10 @@ afterAll(async () => {
 
 describe.skipIf(!HAS_DB)('ChatService targeted @mentions (T-MENTION-TARGET)', () => {
   const outboundStub = { enqueue: vi.fn().mockResolvedValue(undefined) };
-  let notified: { userId: string; body: string }[] = [];
+  let notified: { userId: string; type: string; body: string }[] = [];
   const notificationsStub = {
-    emit: vi.fn(async (userId: string, payload: { body: string }) => {
-      notified.push({ userId, body: payload.body });
+    emit: vi.fn(async (userId: string, payload: { type: string; body: string }) => {
+      notified.push({ userId, type: payload.type, body: payload.body });
     }),
   };
 
@@ -406,6 +406,82 @@ describe.skipIf(!HAS_DB)('ChatService targeted @mentions (T-MENTION-TARGET)', ()
 
     expect(await grantsSeenBy(TC_1_ID, 'TELECALLER', sent.id)).toHaveLength(1);
     expect(notified.filter((n) => n.userId === TC_1_ID)).toHaveLength(1);
+  });
+
+  it("a plain note notifies the lead's owner with no @mention at all", async () => {
+    // Owner, 2026-12-14 ("owner notify"): the mention picker is a thing a person
+    // has to remember, so a telecaller's "customer wants the 14th, not the 12th"
+    // used to land on the owner with no badge, no push and no inbox row. The
+    // owner of this fixture lead is the MANAGER, and the author here is the
+    // ADMIN - two different people, so the owner is a real recipient.
+    notified = [];
+    const service = makeService();
+    const adminActor: JwtPayload = {
+      sub: ADMIN_ID,
+      email: `${ADMIN_ID}@test.local`,
+      role: 'ADMIN',
+      organizationId: ORG,
+      iat: 0,
+      exp: 0,
+      iss: 'shadhil-crm',
+    };
+
+    await service.send(adminActor, {
+      leadId: LEAD_ID,
+      body: 'Customer wants the 14th, not the 12th.',
+      channel: 'IN_APP',
+      kind: 'INTERNAL',
+    } as never);
+
+    const toOwner = notified.filter((n) => n.userId === MGR_ID);
+    expect(toOwner).toHaveLength(1);
+    expect(toOwner[0]!.type).toBe('chat.note');
+    expect(toOwner[0]!.body).toBe('Customer wants the 14th, not the 12th.');
+  });
+
+  it('a note never notifies its own author', async () => {
+    // MGR_ID owns this lead and is writing the note. Telling someone what they
+    // just wrote is noise, and noise is how people turn notifications off.
+    notified = [];
+    const service = makeService();
+
+    await service.send(managerActor, {
+      leadId: LEAD_ID,
+      body: 'Note to self about the follow-up.',
+      channel: 'IN_APP',
+      kind: 'INTERNAL',
+    } as never);
+
+    expect(notified.filter((n) => n.userId === MGR_ID)).toHaveLength(0);
+  });
+
+  it('an owner who WAS mentioned gets the mention, not a second note', async () => {
+    // The mention is the stronger signal ("mentioned you"); the note is the
+    // fallback for when nobody was named. Both firing would put the same message
+    // in the owner's inbox twice.
+    notified = [];
+    const service = makeService();
+    const adminActor: JwtPayload = {
+      sub: ADMIN_ID,
+      email: `${ADMIN_ID}@test.local`,
+      role: 'ADMIN',
+      organizationId: ORG,
+      iat: 0,
+      exp: 0,
+      iss: 'shadhil-crm',
+    };
+
+    await service.send(adminActor, {
+      leadId: LEAD_ID,
+      body: 'Owner, please review this before the visit.',
+      channel: 'IN_APP',
+      kind: 'INTERNAL',
+      mentionedUserIds: [MGR_ID],
+    } as never);
+
+    const toOwner = notified.filter((n) => n.userId === MGR_ID);
+    expect(toOwner).toHaveLength(1);
+    expect(toOwner[0]!.type).toBe('chat.mention');
   });
 
   it('a CUSTOMER message never writes a grant', async () => {

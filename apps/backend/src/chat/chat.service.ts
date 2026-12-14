@@ -674,6 +674,15 @@ export class ChatService {
           ownerId: lead.ownerId,
           coOwnerId: lead.coOwnerId,
         });
+        // ...and the note reaches the two people accountable for the lead even
+        // when nobody typed an @name (owner, 2026-12-14: "owner notify"). A
+        // mention is a deliberate loop-in; this is the default. Skipped for the
+        // author and for anyone already notified by the mention above, so a
+        // note never arrives twice for the same person.
+        await this.emitNoteToAccountable(tx, actor, dto, {
+          ownerId: lead.ownerId,
+          coOwnerId: lead.coOwnerId,
+        });
       } else if (
         created.channel === 'WHATSAPP' ||
         (created.channel === 'IN_APP' && lead.phoneE164 !== null)
@@ -1517,6 +1526,66 @@ export class ChatService {
         // to read it, so truncating a note they are allowed to read only
         // obscures it. (The old truncation existed because they could NOT read
         // it - it leaked a snippet to someone with no access.)
+        body: dto.body,
+        leadId: dto.leadId,
+      });
+    }
+  }
+
+  /**
+   * A note on a lead reaches the people accountable for it, mentioned or not.
+   *
+   * WHY (owner, 2026-12-14: "owner notify"): before this, an internal note only
+   * notified whoever was named with `@`. A telecaller jotting "customer wants the
+   * 14th, not the 12th" left the lead's owner with nothing - no badge, no push,
+   * no row in the inbox - because the composer's mention picker is a thing a
+   * person has to remember, and reaching the owner should not depend on memory.
+   * Customer messages already notified the owner through `chat.message`; notes
+   * were the half that went quiet.
+   *
+   * WHO is skipped, and why each case matters:
+   *   - the author. Notifying yourself about your own note is noise.
+   *   - anyone `emitMentions` just notified. An owner who WAS mentioned keeps
+   *     the stronger "mentioned you" notification and does not get a second one
+   *     for the same message.
+   *
+   * NO GRANT is written here on purpose. `emitMentions` writes a MessageRecipient
+   * row because a mention must GRANT access to a lead the mentioned person might
+   * not otherwise see. The owner and co-owner already hold that access through
+   * ownership, so a grant row would add nothing and would make an ordinary note
+   * render as if it had been addressed to them.
+   */
+  private async emitNoteToAccountable(
+    tx: unknown,
+    actor: JwtPayload,
+    dto: SendMessageDto,
+    lead: { ownerId: string; coOwnerId: string | null },
+  ): Promise<void> {
+    if (this.notifications === undefined) return;
+
+    const alreadyNotified = new Set(dto.mentionedUserIds ?? []);
+    const candidates = [lead.ownerId, lead.coOwnerId].filter(
+      (id): id is string => typeof id === 'string' && id.length > 0,
+    );
+    const targets = Array.from(new Set(candidates)).filter(
+      (id) => id !== actor.sub && !alreadyNotified.has(id),
+    );
+    if (targets.length === 0) return;
+
+    // Recipients are verified against the actor's organization, exactly as the
+    // mention path does: `User` carries no RLS policy, so this read is the thing
+    // that stops a lead pointing at a user in another tenant from being able to
+    // notify them.
+    const client = tx as unknown as PrismaClient;
+    const recipients = await client.user.findMany({
+      where: { id: { in: targets }, organizationId: actor.organizationId },
+      select: { id: true },
+    });
+
+    for (const r of recipients) {
+      await this.notifications.emit(r.id, {
+        type: 'chat.note',
+        title: `${actorRowName(actor)} left a note`,
         body: dto.body,
         leadId: dto.leadId,
       });

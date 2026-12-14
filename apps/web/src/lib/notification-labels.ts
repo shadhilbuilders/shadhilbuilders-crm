@@ -28,6 +28,9 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   // instead of the raw type string.
   'chat.message': 'New message',
   'chat.mention': 'Mention',
+  // 2026-12-14 (owner: "owner notify"): an internal note that nobody was
+  // @mentioned in still reaches the lead's owner and co-owner.
+  'chat.note': 'Note on your lead',
   // Org-level (2026-11-21): a public feedback submission, triaged from the
   // admin feedback inbox.
   'feedback.created': 'New feedback',
