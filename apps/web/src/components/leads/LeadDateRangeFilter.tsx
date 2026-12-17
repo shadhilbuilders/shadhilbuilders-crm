@@ -217,7 +217,17 @@ export function LeadDateRangeFilter({
   return (
     <PopoverRoot open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" className="p-0" data-qa="date-range-picker-popover">
+      <PopoverContent
+        align="start"
+        // `w-auto` is load-bearing: PopoverContent ships `w-72` (288px), and at
+        // that width the 584px panel (two months plus the preset rail) overflows
+        // the popover box - the calendar draws outside its own border, the rail is
+        // pushed past the right edge and the whole thing runs off a 1280 viewport.
+        // Measured with the base width in place: popover 288 wide beside a 424
+        // calendar starting at the same x.
+        className="w-auto max-w-[calc(100vw-1rem)] p-0"
+        data-qa="date-range-picker-popover"
+      >
         {panel}
       </PopoverContent>
     </PopoverRoot>
