@@ -104,7 +104,15 @@ export function LeadDateRangeFilter({
       />
       <PopoverContent
         align="start"
-        className="w-auto max-w-[calc(100vw-1rem)] p-0"
+        // On a phone the popover takes the viewport width, not the calendar's
+        // intrinsic one. The day grid inside is `table w-full` with `flex-1`
+        // weekdays and square day buttons, so it grows to whatever box it is
+        // given: at the old auto width (260px on a 375 viewport, which is the
+        // 7 x 28px cell size the library ships) the cells were under the 44px
+        // tap target and the grid looked cramped against the popover edges.
+        // From sm up the two months plus the preset rail define the width, so it
+        // goes back to sizing to content.
+        className="max-h-(--available-height) w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto p-0 sm:w-auto"
         data-qa="date-range-picker-popover"
       >
         {/* Calendar beside the rail from sm up, stacked below it on a phone, where
@@ -112,6 +120,15 @@ export function LeadDateRangeFilter({
         <div className="flex flex-col sm:flex-row">
           <Calendar
             data-qa="date-range-picker-calendar"
+            // The calendar root ships `w-fit` and its day grid is an auto-layout
+            // table sized by the cell, so widening the popover alone left the
+            // grid at 196px inside a 359px box. Cell size is the lever: at phone
+            // widths it is derived from the viewport, which makes the 7 columns
+            // fill the popover exactly ((vw - 16px popover margins - 16px
+            // calendar padding) / 7) and turns 28px cells into 44px+ tap targets.
+            // From sm up the popover sizes to content and the library's own
+            // --spacing(7) cell is right again.
+            className="w-full [--cell-size:calc((100vw-2rem)/7)] sm:w-fit sm:[--cell-size:--spacing(7)]"
             mode="range"
             defaultMonth={dateRange?.from}
             selected={dateRange}
@@ -125,8 +142,12 @@ export function LeadDateRangeFilter({
             aria-label="Quick ranges"
           >
             <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
-              {presets.map((preset) => {
+              {presets.map((preset, index) => {
                 const active = preset.label === activePresetLabel;
+                // An odd count leaves one item alone in the last phone row, which
+                // reads as a hole. Let it take the row instead. The rail is a
+                // single column from sm up, where the span would be meaningless.
+                const orphan = index === presets.length - 1 && presets.length % 2 === 1;
                 return (
                   <Button
                     key={preset.label}
@@ -136,7 +157,7 @@ export function LeadDateRangeFilter({
                     data-qa="date-range-preset-item"
                     data-active={active}
                     aria-pressed={active}
-                    className="justify-start gap-1.5 px-2 font-normal"
+                    className={`justify-start gap-1.5 px-2 font-normal${orphan ? 'col-span-2 sm:col-span-1' : ''}`}
                     onClick={() => {
                       onPresetPick(preset);
                       // A preset is a complete answer: picking one closes the
