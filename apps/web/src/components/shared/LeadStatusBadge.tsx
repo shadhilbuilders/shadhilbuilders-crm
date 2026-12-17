@@ -41,6 +41,7 @@ export const STATE_BADGE_CLASS: Record<string, string> = {
   RNR: 'bg-secondary text-secondary-foreground',
   NO_SHOW: 'bg-destructive text-destructive-foreground',
   RESCHEDULED: 'bg-warning-soft text-warning-foreground',
+  SPAM: 'bg-muted text-muted-foreground',
   UNKNOWN: 'bg-secondary text-secondary-foreground',
 };
 

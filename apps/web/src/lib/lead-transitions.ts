@@ -14,9 +14,9 @@
  * server still wins. Re-verify on every backend state-machine change.
  */
 export const TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST'],
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
+  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
+  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
   VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
   VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
   NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
@@ -26,6 +26,9 @@ export const TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   RNR: [],
   NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
   RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  // SPAM's only exit is the undo to NEW (owner decision, 2026-12-17). A spam lead
+  // never resumes mid-pipeline; a wrong verdict starts the lead over.
+  SPAM: ['NEW'],
 };
 
 /**
@@ -111,6 +114,10 @@ export function allowedTransitionsFor(status: string, role: string): readonly st
     return outgoing;
   }
   if (role === 'TELECALLER') {
+    // The spam undo is theirs: they are the people who mark spam, so they are the
+    // people who mis-mark it. SPAM sits in neither lane, so without this the
+    // button would be hidden while the server accepted the same write.
+    if (status === 'SPAM') return outgoing;
     // 2026-12-08 (owner): "make sure telecaller can do both telecaller and
     // sales_exec work". Both lanes are theirs now, matching the server's lead
     // machine - the exec lane was never an RLS rule, only a seat design.
@@ -159,8 +166,12 @@ export function canRoleOwnState(state: string | undefined, role: string): boolea
   return false;
 }
 
-/** Terminal states: no outgoing edges; only an admin can reopen them. */
-export const TERMINAL_STATES: readonly string[] = ['WON', 'LOST', 'RNR'];
+/**
+ * Terminal states: no forward edges. An admin can reopen them, and SPAM alone has
+ * a non-admin undo (see TRANSITIONS), so "no outgoing edges" is now exactly true
+ * for WON/LOST/RNR and true for SPAM apart from that one edge.
+ */
+export const TERMINAL_STATES: readonly string[] = ['WON', 'LOST', 'RNR', 'SPAM'];
 
 /**
  * Where an admin may reopen a terminal lead. VISIT_SCHEDULED is left out on

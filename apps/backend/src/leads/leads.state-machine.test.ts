@@ -11,7 +11,9 @@
 //   2. EVERY (from, to) pair that IS in TRANSITIONS returns ALLOWED for
 //      ADMIN/OWNER (they override) and for MANAGER (non-terminal).
 //   3. TELECALLER + SALES_EXEC gates reject out-of-lane transitions.
-//   4. Terminal trio (WON, LOST, RNR) has no outgoing edges for non-Admin.
+//   4. Terminal states (WON, LOST, RNR, SPAM) have no forward edges for a
+//      non-Admin. SPAM is the single exception: its one undo edge (SPAM -> NEW)
+//      is open to the telecaller who marked it and their manager (2026-12-17).
 //   5. SAME_STATE is always allowed (idempotent).
 //   6. ROLE_FORBIDDEN takes precedence over INVALID_TRANSITION when the
 //      edge exists but the role can't traverse it.
@@ -29,14 +31,14 @@ import {
 
 const ROLES: readonly Role[] = ['OWNER', 'ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC'];
 
-const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR'];
+const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
 
 // The transition table mirrored from the source. Duplicated deliberately
 // (the test is the spec) - if the source drifts the test fails loudly.
 const ALLOWED_EDGES: Readonly<Record<LeadState, readonly LeadState[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST'],
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
+  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
+  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
   VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
   VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
   NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
@@ -46,6 +48,7 @@ const ALLOWED_EDGES: Readonly<Record<LeadState, readonly LeadState[]>> = {
   RNR: [],
   RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
   NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  SPAM: ['NEW'],
 };
 
 describe('leads.state-machine - LEAD_STATES source-of-truth', () => {
@@ -150,6 +153,9 @@ describe('canTransition - MANAGER cannot reopen terminal states', () => {
   for (const terminal of TERMINAL_STATES) {
     for (const to of LEAD_STATES) {
       if (to === terminal) continue;
+      // The owner's spam decision: a manager may undo a spam verdict to NEW.
+      // Everything else a terminal state could reopen to still belongs to ADMIN.
+      if (terminal === 'SPAM' && to === 'NEW') continue;
       it(`MANAGER: ${terminal} → ${to} is non-ok`, () => {
         const result = canTransition({ from: terminal, to, role: 'MANAGER' });
         expect(result.ok).toBe(false);
@@ -217,6 +223,10 @@ describe('canTransition - TELECALLER lane (both lanes, 2026-12-08)', () => {
     if (telecallerLane.includes(outOfLane)) continue;
     for (const to of LEAD_STATES) {
       if (to === outOfLane) continue;
+      // SPAM -> NEW is the one terminal exit a telecaller may take (owner decision,
+      // 2026-12-17): they mark spam, so they undo their own mis-clicks without an
+      // admin ticket. Asserted on its own in the SPAM describe below.
+      if (outOfLane === 'SPAM' && to === 'NEW') continue;
       it(`TELECALLER: ${outOfLane} → ${to} is non-ok`, () => {
         const result = canTransition({ from: outOfLane, to, role: 'TELECALLER' });
         expect(result.ok).toBe(false);
@@ -300,9 +310,9 @@ describe('canTransition - SALES_EXEC lane (VISITED → BOOKING_INITIATED)', () =
 });
 
 describe('allowedNextStates - UI helper', () => {
-  it('TELECALLER on NEW sees CONTACTED, VISIT_REQUESTED, RNR, LOST', () => {
+  it('TELECALLER on NEW sees CONTACTED, VISIT_REQUESTED, RNR, LOST, SPAM', () => {
     const next = allowedNextStates('NEW', 'TELECALLER');
-    expect(next).toEqual(['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST']);
+    expect(next).toEqual(['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM']);
   });
 
   it('SALES_EXEC on NEW sees nothing (out of lane)', () => {
@@ -326,6 +336,64 @@ describe('allowedNextStates - UI helper', () => {
 // booking will create by manager/admin/owner". The workload set is the routing
 // definition of capacity, so it gets the same treatment as the edges: named and
 // pinned, not implied.
+// T-LEAD-SPAM (2026-12-17, owner): promo messages arrive as leads and burn the
+// 30-minute first-touch clock. SPAM is terminal, and its ONE non-admin exit is
+// the undo to NEW, because the people who mark spam are the people who mis-mark it.
+describe('SPAM - reachable from the pre-visit states only', () => {
+  it.each(['NEW', 'CONTACTED', 'VISIT_REQUESTED'] as const)(
+    'a telecaller can mark %s as SPAM',
+    (from) => {
+      const result = canTransition({ from, to: 'SPAM', role: 'TELECALLER' });
+      expect(result.ok).toBe(true);
+    },
+  );
+
+  it.each(['VISIT_SCHEDULED', 'VISITED', 'NEGOTIATION', 'BOOKING_INITIATED', 'WON'] as const)(
+    'refuses %s -> SPAM for every role including admin',
+    (from) => {
+      for (const role of ROLES) {
+        const result = canTransition({ from, to: 'SPAM', role });
+        expect(result.ok).toBe(false);
+      }
+    },
+  );
+
+  it('is excluded from the telecaller workload', () => {
+    expect(TELECALLER_WORKLOAD_STATES).not.toContain('SPAM');
+  });
+});
+
+describe('SPAM - the undo is SPAM -> NEW, and only that', () => {
+  it.each(['TELECALLER', 'MANAGER'] as const)('%s may undo a spam verdict', (role) => {
+    const result = canTransition({ from: 'SPAM', to: 'NEW', role });
+    expect(result.ok).toBe(true);
+  });
+
+  it('refuses the undo for an exec, who never marks spam in the first place', () => {
+    const result = canTransition({ from: 'SPAM', to: 'NEW', role: 'SALES_EXEC' });
+    expect(result.ok).toBe(false);
+  });
+
+  it.each(LEAD_STATES.filter((s) => s !== 'NEW' && s !== 'SPAM'))(
+    'refuses SPAM -> %s for the staff roles: a spam lead starts over or stays put',
+    (to) => {
+      // Admin/OWNER keep their override on every terminal state (WON/LOST/RNR
+      // behave the same), so this pins the roles who actually work leads.
+      for (const role of ['MANAGER', 'TELECALLER', 'SALES_EXEC'] as const) {
+        const result = canTransition({ from: 'SPAM', to, role });
+        expect(result.ok).toBe(false);
+      }
+    },
+  );
+
+  it('offers an admin the same reopen list as the other terminal states, without duplicates', () => {
+    const next = allowedNextStates('SPAM', 'ADMIN');
+    expect(next).toContain('NEW');
+    expect(next).toContain('VISIT_REQUESTED');
+    expect(new Set(next).size).toBe(next.length);
+  });
+});
+
 describe('TELECALLER_WORKLOAD_STATES', () => {
   it("counts the states where the next action is the telecaller's", () => {
     for (const state of [
@@ -349,7 +417,7 @@ describe('TELECALLER_WORKLOAD_STATES', () => {
   });
 
   it('frees the telecaller on every terminal state', () => {
-    for (const state of ['WON', 'LOST', 'RNR'] as const) {
+    for (const state of ['WON', 'LOST', 'RNR', 'SPAM'] as const) {
       expect(TELECALLER_WORKLOAD_STATES).not.toContain(state);
     }
   });
@@ -358,7 +426,9 @@ describe('TELECALLER_WORKLOAD_STATES', () => {
     // If a state is added to LeadState and forgotten here, this fails: the
     // choice is deliberate, not by omission.
     expect([...TELECALLER_WORKLOAD_STATES].sort()).toEqual(
-      LEAD_STATES.filter((s) => !['BOOKING_INITIATED', 'WON', 'LOST', 'RNR'].includes(s)).sort(),
+      LEAD_STATES.filter(
+        (s) => !['BOOKING_INITIATED', 'WON', 'LOST', 'RNR', 'SPAM'].includes(s),
+      ).sort(),
     );
   });
 });

@@ -45,7 +45,7 @@
 // celebration signal for the WON transition; everything else is plain
 // text so the UI reads as a work tool, not a chat app.
 
-import { LEAD_STATE_LABELS } from '@shadhil/api-types';
+import { LEAD_STATE_LABELS, LeadStateSchema, type LeadState } from '@shadhil/api-types';
 // T-LEAD-SOURCES (2026-11-05): the lead-source vocabulary is shared with the
 // backend, which normalises an inbound channel against it.
 import { LEAD_SOURCES as SHARED_LEAD_SOURCES, type LeadSource } from '@shadhil/api-types';
@@ -58,22 +58,16 @@ import { LEAD_BUDGET_BANDS, type LeadBudgetBand } from '@shadhil/api-types';
 // for every x in these lists - see `labels.test.ts`).
 // ---------------------------------------------------------------------------
 
-/** Lead-status values per the Prisma `Lead.status` enum. */
-export const LEAD_STATUSES = [
-  'NEW',
-  'CONTACTED',
-  'VISIT_REQUESTED',
-  'VISIT_SCHEDULED',
-  'VISITED',
-  'NEGOTIATION',
-  'BOOKING_INITIATED',
-  'WON',
-  'LOST',
-  'RNR',
-  'RESCHEDULED',
-  'NO_SHOW',
-] as const;
-export type LeadStatus = (typeof LEAD_STATUSES)[number];
+/**
+ * Lead-status values, DERIVED from the zod enum in `@shadhil/api-types` rather
+ * than retyped. This list used to be a hand-kept copy of the Prisma enum, which
+ * meant every new state needed the same edit twice in this app (here and in
+ * `lib/leads.ts`) and a forgotten copy failed silently - a missing option in a
+ * filter dropdown, not a compile error. Order is the enum's own, which is the
+ * order the dropdowns show.
+ */
+export const LEAD_STATUSES = LeadStateSchema.options;
+export type LeadStatus = LeadState;
 
 /**
  * Visit-outcome values per the Prisma `Visit.outcome` enum.

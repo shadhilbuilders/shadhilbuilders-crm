@@ -41,6 +41,7 @@ import {
   toPhoneInput,
 } from '@shadhil/api-types';
 
+import { canTransition } from '../leads/leads.state-machine';
 import { LeadsService } from '../leads/leads.service';
 import { LeadFactsService } from '../leads/lead-facts.service';
 import { PrismaService } from '../prisma/prisma.module';
@@ -349,10 +350,64 @@ export class PublicLeadsService {
         }),
     );
 
+    // A repeat enquiry on a lead someone marked as SPAM is the one case where the
+    // verdict was wrong: the number is talking to us again. Reopen it to NEW, so it
+    // comes back into the work queue and the overdue clock, instead of the message
+    // landing on a terminal row nobody is watching.
+    //
+    // This matters because the duplicate phone rule is what makes marking spam
+    // survivable: without the reopen, a promo number that turns out to be a buyer
+    // would be silent for good (the lead is out of every queue and the inbound path
+    // keeps attaching to it).
+    const reopened =
+      existing.state === 'SPAM' ? await this.reopenSpamLead(actor, existing.id, orgId) : false;
+
     this.logger.warn(
-      `[public-leads] duplicate phone - repeat enquiry appended to lead=${existing.id} org=${orgId}`,
+      `[public-leads] duplicate phone - repeat enquiry appended to lead=${existing.id} org=${orgId}` +
+        (reopened ? ' (was SPAM, reopened to NEW)' : ''),
     );
-    return { ok: true, id: existing.id, state: existing.state };
+    return { ok: true, id: existing.id, state: reopened ? 'NEW' : existing.state };
+  }
+
+  /**
+   * SPAM -> NEW on a repeat enquiry (owner decision, 2026-12-17).
+   *
+   * Goes through `canTransition` rather than a bare UPDATE so the edge has to stay
+   * legal in the state machine: if SPAM ever loses its undo, this call fails loudly
+   * here instead of leaving a lead that looks reopened but is not.
+   *
+   * The STATUS_CHANGE row is written by hand because this path has no user action
+   * behind it - the trigger is the customer messaging us - and the timeline should
+   * say so rather than claim a rep moved it.
+   */
+  private async reopenSpamLead(actor: JwtPayload, leadId: string, orgId: string): Promise<boolean> {
+    const decision = canTransition({ from: 'SPAM', to: 'NEW', role: 'ADMIN' });
+    if (!decision.ok) {
+      this.logger.error(
+        `[public-leads] SPAM lead=${leadId} cannot be reopened (${decision.code}) - the state machine has no SPAM -> NEW edge`,
+      );
+      return false;
+    }
+
+    await withRlsContext(
+      this.client,
+      { userId: actor.sub, role: 'ADMIN', organizationId: orgId },
+      async (tx) => {
+        const client = tx as unknown as PrismaClient;
+        await client.lead.update({ where: { id: leadId }, data: { state: 'NEW' } });
+        await client.activity.create({
+          data: {
+            leadId,
+            organizationId: orgId,
+            userId: actor.sub,
+            type: 'STATUS_CHANGE',
+            body: 'Reopened as New: the number sent us another message after being marked as spam.',
+          },
+        });
+      },
+    );
+
+    return true;
   }
 
   /** Resolve an org slug -> org id. Falls back to PUBLIC_ORG_ID env when the

@@ -88,6 +88,17 @@ function zeroFillDateRange(
 /** CANCELLED = withdrawn, RESCHEDULED = replaced by a new row; neither is a visit that happens. */
 const NON_ATTENDABLE_VISIT_STATUSES = ['CANCELLED', 'RESCHEDULED'] as const;
 
+/**
+ * `'WON', 'LOST', 'RNR', 'SPAM'` for the raw-SQL exclusion lists below.
+ *
+ * Built from TERMINAL_LEAD_STATES rather than retyped. The two queries below used
+ * to spell the list out, so the copy did not grow when the enum did: a newly
+ * terminal state (SPAM) would have stayed on the "going stale" card and inside the
+ * overload count while every test stayed green. Safe to inline because these are
+ * enum literals from a closed set, never user input.
+ */
+const TERMINAL_STATE_SQL = Prisma.raw(TERMINAL_LEAD_STATES.map((state) => `'${state}'`).join(', '));
+
 @Injectable()
 export class DashboardService {
   constructor(@Inject(PrismaService) private readonly prismaService: PrismaService) {}
@@ -632,7 +643,7 @@ export class DashboardService {
             l."updatedAt",
             (SELECT u."name" FROM "User" u WHERE u."id" = l."ownerId") AS "ownerName"
           FROM "Lead" l
-          WHERE l."state" NOT IN ('WON', 'LOST', 'RNR')
+          WHERE l."state" NOT IN (${TERMINAL_STATE_SQL})
             AND l."updatedAt" <= now() - interval '1 day'
           ORDER BY l."updatedAt" ASC
           LIMIT 100
@@ -778,7 +789,7 @@ export class DashboardService {
             MAX(l."updatedAt") AS "maxTouch"
           FROM "Lead" l
           JOIN "User" u ON u."id" = l."ownerId"
-          WHERE l."state" NOT IN ('WON', 'LOST', 'RNR')
+          WHERE l."state" NOT IN (${TERMINAL_STATE_SQL})
             AND u."role" IN ('TELECALLER', 'SALES_EXEC')
           GROUP BY l."ownerId", u."name", u."role"
         `);

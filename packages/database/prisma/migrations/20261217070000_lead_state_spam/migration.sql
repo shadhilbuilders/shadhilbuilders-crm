@@ -1,0 +1,22 @@
+-- Lead state SPAM - the enum value alone (2026-12-17, owner).
+--
+-- Why its own migration. `ALTER TYPE ... ADD VALUE` cannot be used by any
+-- statement in the same transaction that ran it, and Prisma runs each migration
+-- inside one transaction. The MARKETING_MANAGER precedent (20261211...) hit
+-- 55P04 for exactly this reason. So the value lands here, alone; nothing else in
+-- this change needs SQL.
+--
+-- A new LeadState is not one enum. Six places must move in lockstep or the state
+-- is broken in a way that looks like a different bug each time: the Prisma schema
+-- (this file), packages/api-types/src/enums.ts (LeadStateSchema - the zod parse
+-- rejects the value everywhere otherwise), lead-state-labels.ts (Record, compile
+-- error), lead-status.ts TERMINAL/DEAD lists (counts), apps/backend/src/leads/
+-- leads.state-machine.ts (edges + terminal trio + telecaller lane), and the web
+-- mirrors (labels, tone, badge, icons, transitions).
+--
+-- No backfill: no existing row can hold the value, and no index change - the
+-- existing @@index([organizationId, status]) covers it.
+--
+-- Deploy order: this migration MUST land before the code that writes SPAM, or the
+-- first "Mark spam" click fails at runtime with an invalid enum value.
+ALTER TYPE "LeadState" ADD VALUE IF NOT EXISTS 'SPAM';

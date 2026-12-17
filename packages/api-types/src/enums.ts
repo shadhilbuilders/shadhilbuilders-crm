@@ -57,6 +57,7 @@ export const LeadStateSchema = z.enum([
   'RNR',
   'RESCHEDULED',
   'NO_SHOW',
+  'SPAM',
 ]);
 export type LeadState = z.infer<typeof LeadStateSchema>;
 

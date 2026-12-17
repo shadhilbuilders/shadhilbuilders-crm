@@ -17,6 +17,7 @@ export const LEAD_STATE_LABELS: Readonly<Record<LeadState, string>> = {
   RNR: 'Unresponsive',
   RESCHEDULED: 'Postponed',
   NO_SHOW: "Didn't show up",
+  SPAM: 'Spam',
 };
 
 /** Friendly label for a lead state; unknown keys fall back to a humanized form. */

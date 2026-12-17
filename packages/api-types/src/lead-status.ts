@@ -44,11 +44,16 @@ import type { LeadState } from './enums';
  * (`leads.state-machine.ts` gives them no outgoing edges except an Admin
  * override).
  *
- * This mirrors `TERMINAL_STATES` in the backend state machine and the SQL
- * `NOT IN ('WON','LOST','RNR')` used by the auto-assign pool and the exceptions
- * inbox. Those call sites predate this constant; new code must use it.
+ * This mirrors `TERMINAL_STATES` in the backend state machine. SPAM joined the
+ * list on 2026-12-17: a promo message is not a lost deal, it was never a deal, and
+ * it must not sit in an overdue count. Its own state also makes spam volume
+ * countable per number and per campaign, which LOST could never do.
+ *
+ * Callers that still spell the list out in raw SQL (`NOT IN ('WON','LOST','RNR')`)
+ * are a drift bug waiting to happen; that was true in the exceptions inbox and is
+ * fixed there. New code must use this constant.
  */
-export const TERMINAL_LEAD_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR'];
+export const TERMINAL_LEAD_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
 
 /** True when the lead is finished and should be excluded from active counts. */
 export function isTerminalLeadState(state: string | null | undefined): boolean {
@@ -60,7 +65,7 @@ export function isTerminalLeadState(state: string | null | undefined): boolean {
  *
  * A strict subset of {@link TERMINAL_LEAD_STATES}, and the distinction is not
  * pedantry: `WON` is finished but REALISED (the unit is booked and a handover or
- * site meeting may still be pending), whereas `LOST`/`RNR` are finished and
+ * site meeting may still be pending), whereas `LOST`/`RNR`/`SPAM` are finished and
  * DEAD. Work attached to a dead deal can be closed automatically; work attached
  * to a won one cannot, because cancelling it would destroy something real.
  *
@@ -70,7 +75,7 @@ export function isTerminalLeadState(state: string | null | undefined): boolean {
  * "leave it out of a needs-attention count" and `isDeadLeadState` for "close what
  * is attached to it".
  */
-export const DEAD_LEAD_STATES: readonly LeadState[] = ['LOST', 'RNR'];
+export const DEAD_LEAD_STATES: readonly LeadState[] = ['LOST', 'RNR', 'SPAM'];
 
 /** True when the deal is dead and attached work should be closed. */
 export function isDeadLeadState(state: string | null | undefined): boolean {

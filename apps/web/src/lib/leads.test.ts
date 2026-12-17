@@ -25,8 +25,11 @@ describe('LEAD_STATES mirror', () => {
     expect([...LEAD_STATES]).toEqual([...enumValues]);
   });
 
-  it('has 12 states (Model C full surface)', () => {
-    expect(LEAD_STATES).toHaveLength(12);
+  it('has 13 states (Model C surface plus SPAM, 2026-12-17)', () => {
+    // A count is a weak assertion, and it earns its place only as a nudge to
+    // re-read this file when the enum grows. The line above (exact equality with
+    // the schema) is the real guard.
+    expect(LEAD_STATES).toHaveLength(13);
   });
 });
 

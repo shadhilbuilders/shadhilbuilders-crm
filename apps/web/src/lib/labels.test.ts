@@ -68,6 +68,7 @@ describe('lib/labels', () => {
         // states are also lead states; same friendly labels).
         RESCHEDULED: 'Postponed',
         NO_SHOW: "Didn't show up",
+        SPAM: 'Spam',
       };
       for (const [enumValue, expected] of Object.entries(expectations)) {
         expect(labelFor('lead', enumValue)).toBe(expected);

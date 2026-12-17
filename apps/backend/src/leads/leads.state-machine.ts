@@ -39,6 +39,7 @@ export const LEAD_STATES = [
   'RNR',
   'RESCHEDULED',
   'NO_SHOW',
+  'SPAM',
 ] as const satisfies readonly LeadState[];
 
 /**
@@ -47,13 +48,13 @@ export const LEAD_STATES = [
  * terminal trio (WON/LOST/RNR) has no outgoing edges for non-Admin roles.
  */
 const TRANSITIONS: Readonly<Record<LeadState, readonly LeadState[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
   // Backward edges (2026-10-09): one step back on the pipeline, plus the
   // "request visit again" loop (VISITED/NEGOTIATION -> VISIT_REQUESTED).
   // VISITED -> VISIT_SCHEDULED is deliberately absent: Visit booked is only
   // reachable by scheduling a visit, never by a bare state flip.
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
+  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
   VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
   VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
   NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
@@ -63,9 +64,13 @@ const TRANSITIONS: Readonly<Record<LeadState, readonly LeadState[]>> = {
   RNR: [], // terminal
   RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
   NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  // SPAM's ONLY exit is the undo to NEW (D3, 2026-12-17). A spam lead never
+  // resumes mid-pipeline: if the number turns out to be real, it starts over as
+  // a fresh NEW rather than reappearing as a half-worked deal nobody called.
+  SPAM: ['NEW'],
 };
 
-const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR'];
+const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
 
 /**
  * Role-scoping per DESIGN.md §3 ownership rules:
@@ -113,6 +118,32 @@ const HANDOFF_TO: LeadState = 'VISITED';
 const REPEAT_FROM: LeadState = 'VISIT_REQUESTED';
 const REPEAT_TO: LeadState = 'VISIT_SCHEDULED';
 
+/**
+ * SPAM UNDO (2026-12-17, owner decision). Marking spam is a triage reflex done
+ * dozens of times a day, and one mis-click must not need an admin: SPAM -> NEW is
+ * an exit from a terminal state that the telecaller holding the lead can take.
+ *
+ * Why NEW and nothing else: a spam verdict means "there was never a deal", so the
+ * only honest undo is a fresh start. Resuming at CONTACTED or VISIT_REQUESTED
+ * would fabricate a conversation history that never happened.
+ */
+const SPAM_UNDO_FROM: LeadState = 'SPAM';
+const SPAM_UNDO_TO: LeadState = 'NEW';
+
+/**
+ * What an Admin/OWNER may re-open a terminal lead INTO, shared with
+ * `allowedNextStates` so the server and the button list cannot disagree.
+ */
+const REOPEN_TARGETS: readonly LeadState[] = [
+  'NEW',
+  'CONTACTED',
+  'VISIT_REQUESTED',
+  'VISIT_SCHEDULED',
+  'VISITED',
+  'NEGOTIATION',
+  'BOOKING_INITIATED',
+];
+
 function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean {
   // Self-transition is a no-op; allow it but the service treats it as a
   // write-free call (no audit row).
@@ -123,9 +154,16 @@ function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean 
     return true;
   }
 
+  // The one terminal exit a non-admin may take (see SPAM_UNDO_FROM). Scoped to
+  // the two roles that mark spam: the telecaller who owns the lead and their
+  // manager. ADMIN/OWNER never reach here, and an exec has no spam edge to undo.
+  if (from === SPAM_UNDO_FROM && to === SPAM_UNDO_TO) {
+    return role === 'TELECALLER' || role === 'MANAGER';
+  }
+
   // Manager can move any non-terminal state forward.
   if (role === 'MANAGER') {
-    if (from === 'WON' || from === 'LOST' || from === 'RNR') return false;
+    if (TERMINAL_STATES.includes(from) && from !== SPAM_UNDO_FROM) return false;
     return TRANSITIONS[from].includes(to);
   }
 
@@ -245,21 +283,12 @@ export function canTransition(req: TransitionRequest): TransitionResult {
  */
 export function allowedNextStates(from: LeadState, role: Role): readonly LeadState[] {
   if (role === 'ADMIN' || role === 'OWNER') {
-    // Admin override on terminal states - re-open allowed.
-    return [
-      ...TRANSITIONS[from],
-      ...(from === 'WON' || from === 'LOST' || from === 'RNR'
-        ? ([
-            'NEW',
-            'CONTACTED',
-            'VISIT_REQUESTED',
-            'VISIT_SCHEDULED',
-            'VISITED',
-            'NEGOTIATION',
-            'BOOKING_INITIATED',
-          ] as LeadState[])
-        : []),
-    ];
+    // Admin override on terminal states - re-open allowed. Derived from
+    // TERMINAL_STATES, not a second hardcoded trio: the previous literal list is
+    // how a new terminal state (SPAM) would have left admins with no undo button
+    // while the server happily accepted the write.
+    const reopened = TERMINAL_STATES.includes(from) ? REOPEN_TARGETS : [];
+    return Array.from(new Set([...TRANSITIONS[from], ...reopened]));
   }
   return TRANSITIONS[from].filter((to) => canRoleTransition(from, to, role));
 }

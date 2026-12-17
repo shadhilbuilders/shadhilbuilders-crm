@@ -4,6 +4,7 @@ import {
   allowedTransitionsFor,
   reopenTargetsFor,
   splitTransitions,
+  TERMINAL_STATES,
   TRANSITIONS,
 } from './lead-transitions';
 
@@ -50,8 +51,10 @@ describe('splitTransitions', () => {
     ]);
   });
 
-  it('every state except NEW and the terminal trio offers a Move back step', () => {
-    const noBack = new Set(['NEW', 'WON', 'LOST', 'RNR']);
+  it('every state except NEW and the terminal states offers a Move back step', () => {
+    // SPAM joined the terminal set on 2026-12-17. It has no "Move back" because
+    // its single undo (SPAM -> NEW) renders as a forward action, not a rollback.
+    const noBack = new Set(['NEW', 'WON', 'LOST', 'RNR', 'SPAM']);
     for (const [status, outgoing] of Object.entries(TRANSITIONS)) {
       const { back } = splitTransitions(status, outgoing);
       if (noBack.has(status)) {
@@ -60,6 +63,37 @@ describe('splitTransitions', () => {
         expect(back, status).toHaveLength(1);
       }
     }
+  });
+});
+
+// T-LEAD-SPAM (2026-12-17): the web mirror of the server's SPAM rules. Drift here
+// means a button the server rejects, or a missing undo on a mis-clicked verdict.
+describe('SPAM - mirror of the server rules', () => {
+  it('is terminal and its only edge is the undo to NEW', () => {
+    expect(TERMINAL_STATES).toContain('SPAM');
+    expect(TRANSITIONS.SPAM).toEqual(['NEW']);
+  });
+
+  it('is offered from the pre-visit states, not from a booked or won deal', () => {
+    for (const status of ['NEW', 'CONTACTED', 'VISIT_REQUESTED']) {
+      expect(TRANSITIONS[status]).toContain('SPAM');
+    }
+    for (const status of ['VISIT_SCHEDULED', 'VISITED', 'NEGOTIATION', 'BOOKING_INITIATED']) {
+      expect(TRANSITIONS[status]).not.toContain('SPAM');
+    }
+  });
+
+  it('shows the undo to the telecaller who marked it, and to nobody in the exec lane', () => {
+    expect(allowedTransitionsFor('NEW', 'TELECALLER')).toContain('SPAM');
+    expect(allowedTransitionsFor('SPAM', 'TELECALLER')).toEqual(['NEW']);
+    expect(allowedTransitionsFor('SPAM', 'MANAGER')).toEqual(['NEW']);
+    expect(allowedTransitionsFor('SPAM', 'SALES_EXEC')).toEqual([]);
+  });
+
+  it('is not reopened through the admin list beyond the states other terminals use', () => {
+    // Same list as WON/LOST/RNR: reopening a spam lead into a half-worked state
+    // would fabricate a history, so the admin path matches the trio exactly.
+    expect(reopenTargetsFor('SPAM', 'ADMIN')).toEqual(reopenTargetsFor('WON', 'ADMIN'));
   });
 });
 

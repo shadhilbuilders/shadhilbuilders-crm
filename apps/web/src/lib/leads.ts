@@ -18,6 +18,7 @@ import type { LeadState } from '@shadhil/api-types';
 // Imported (for local use by `leadAgeTier` below) AND re-exported, so every
 // existing caller of `@/lib/leads` keeps working against the ONE definition.
 import {
+  LeadStateSchema,
   OVERDUE_AFTER_MIN,
   isOverdue,
   isNewToday,
@@ -36,21 +37,12 @@ export {
   type LeadFreshnessRow,
 };
 
-/** All 12 LeadStates in enum declaration order (api-types/src/enums.ts). */
-export const LEAD_STATES: readonly LeadState[] = [
-  'NEW',
-  'CONTACTED',
-  'VISIT_REQUESTED',
-  'VISIT_SCHEDULED',
-  'VISITED',
-  'NEGOTIATION',
-  'BOOKING_INITIATED',
-  'WON',
-  'LOST',
-  'RNR',
-  'RESCHEDULED',
-  'NO_SHOW',
-];
+/**
+ * Every LeadState, in enum declaration order, derived from the zod enum in
+ * `@shadhil/api-types`. A hand-kept copy lived here; it duplicated the identical
+ * copy in `labels.ts` and both had to be edited whenever the enum grew.
+ */
+export const LEAD_STATES: readonly LeadState[] = LeadStateSchema.options;
 
 /** Alias kept for the existing call sites (`isOverdue(row)` shape). */
 export type OverdueCheckRow = { status?: string | null; createdAt?: string | null };

@@ -76,6 +76,18 @@ enum LeadState {
   RNR
   RESCHEDULED
   NO_SHOW
+  // T-LEAD-SPAM (2026-12-17, owner): the number messaged a promotion, an offer or
+  // a bot script and there was never a deal. Terminal, and DEAD rather than merely
+  // finished: no unit is booked and no visit is worth keeping.
+  //
+  // NOT a LOST reason. LOST feeds the funnel and the lost-reason reading ("we
+  // quoted too high"); spam is channel noise, and the useful question is how much
+  // of it arrives per number or per campaign. Its own state makes that countable.
+  //
+  // Since 2026-12-10 an inbound WhatsApp message from an unknown number CREATES a
+  // lead (apps/backend/src/chat/chat.service.ts), so promo traffic now lands here
+  // as NEW and starts the 30-minute first-touch clock unless it is marked.
+  SPAM
 }
 
 enum LeadOwnerType {

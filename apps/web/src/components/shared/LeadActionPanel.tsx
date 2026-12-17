@@ -57,6 +57,7 @@ import {
   LuBookOpen,
   LuCalendarCheck,
   LuCalendarPlus,
+  LuBan,
   LuCalendarX2,
   LuCircleX,
   LuHandshake,
@@ -93,6 +94,8 @@ export const STATE_ICONS: Readonly<Record<string, ComponentType<{ className?: st
   // Re-engagement loop
   RESCHEDULED: LuRotateCcw, // reschedule visit
   NO_SHOW: LuCalendarX2, // missed appointment
+  // Junk
+  SPAM: LuBan, // promo/bot number, filed and done
 };
 
 type LeadData = {

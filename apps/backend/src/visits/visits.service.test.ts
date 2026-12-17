@@ -1030,6 +1030,9 @@ describe.skipIf(!HAS_DB)('VisitsService.create - which leads accept a visit', ()
     'WON',
     'LOST',
     'RNR',
+    // SPAM (2026-12-17) joined the terminal states, so a visit cannot be booked on
+    // a spam lead - the same rule the server applies through isTerminalLeadState.
+    'SPAM',
   ];
 
   it('the two lists are exhaustive over every LeadState', () => {

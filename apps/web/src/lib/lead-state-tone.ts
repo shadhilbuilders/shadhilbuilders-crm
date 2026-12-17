@@ -74,6 +74,10 @@ const LEAD_STATE_TONE_BY_STATE: Readonly<Record<LeadState, TEventColor>> = {
   RNR: 'gray',
   RESCHEDULED: 'yellow',
   NO_SHOW: 'red',
+  // SPAM is grey on purpose: not an alarm, not a result. It reads as "filed and
+  // forgotten", which is what a rep does with a promo message. Same tone as RNR
+  // (parked), deliberately NOT red - red would make noise look urgent.
+  SPAM: 'gray',
 };
 
 /** Every state this module knows a tone for - for drift assertions in tests. */

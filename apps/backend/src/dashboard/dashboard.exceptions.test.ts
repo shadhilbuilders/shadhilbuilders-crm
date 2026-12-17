@@ -15,6 +15,7 @@
 // call-count disambiguation). Same module-mock pattern as dashboard.service.test.ts.
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
+import { TERMINAL_LEAD_STATES } from '@shadhil/api-types';
 import type { JwtPayload } from '@shadhil/auth';
 
 import { DashboardService } from './dashboard.service';
@@ -202,7 +203,7 @@ describe('DashboardService.getExceptions', () => {
     expect(result.visitRisk[1]!.userName).toBe('Exec');
   });
 
-  it('excludes a visit whose lead is already terminal (WON/LOST/RNR)', async () => {
+  it('excludes a visit whose lead is already terminal (WON/LOST/RNR/SPAM)', async () => {
     // THE regression, reported as "lead status is won but this leads shows in
     // visit at risk". Nothing cascades a visit when its lead reaches a terminal
     // state, so a SCHEDULED visit with a past `scheduledFor` outlives the deal
@@ -220,10 +221,11 @@ describe('DashboardService.getExceptions', () => {
     expect(findManyArgs.where).toMatchObject({
       status: { in: ['SCHEDULED'] },
     });
-    // The lead-relation filter is what makes the WON lead disappear. It must be
-    // exactly the shared terminal trio - not an ad-hoc list.
+    // The lead-relation filter is what makes the WON lead disappear. Asserted
+    // against the shared constant, not a copy of it: the copy is how a newly
+    // terminal state (SPAM) could stay on this card while the test stayed green.
     expect(findManyArgs.where).toMatchObject({
-      lead: { state: { notIn: ['WON', 'LOST', 'RNR'] } },
+      lead: { state: { notIn: [...TERMINAL_LEAD_STATES] } },
     });
   });
 

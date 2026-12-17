@@ -24,6 +24,14 @@
 // Manual refresh for v1 (no SSE channel for the queue yet - the
 // admin-facing flow is low-volume and PUSH from the inbound webhook
 // is an obvious next step but out of scope for this ticket).
+//
+// LEGACY SINCE 2026-12-10, FROZEN SINCE 2026-12-17. An inbound message from an
+// unknown number now CREATES a lead (WhatsAppInboundLeadService), so this queue
+// stopped receiving new rows; everything here is history plus whatever arrived
+// before that change. Spam is a LEAD state now (`LeadState.SPAM`, set from the
+// lead's own Transition panel), and that is the one place to judge a number.
+// Do not wire new behaviour into this page: two spam flags that can disagree is
+// worse than one flag and a frozen screen.
 
 import { useMemo, useState } from 'react';
 
@@ -142,6 +150,17 @@ export default function WhatsappUnknownContactsPage() {
           </Button>
         }
       />
+
+      {/* The one thing a person landing here needs to know before they act on a
+          row. Without it they mark a contact as spam and expect the phone to be
+          suppressed, while the real Lead for that number sits untouched. */}
+      <p
+        className="bg-muted/40 text-muted-foreground rounded-md border px-3 py-2 text-xs"
+        data-qa="wa-unknown-legacy-note"
+      >
+        This queue is frozen: inbound messages from unknown numbers now become leads. Rows here are
+        history. To mark a lead as spam, open it and use its transition actions.
+      </p>
 
       <div className="flex flex-wrap items-center gap-1.5">
         {STATUS_TABS.map((item) => (
