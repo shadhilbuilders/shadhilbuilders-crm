@@ -20,7 +20,7 @@
 // population is using a CRM for the first time; "CONTACTED" is not a thing a
 // telecaller says out loud.
 
-import { LEAD_STATES_AWAITING_A_VISIT } from '@shadhil/api-types';
+import { LEAD_STATES_AWAITING_A_VISIT, TERMINAL_LEAD_STATES } from '@shadhil/api-types';
 
 export type QueueRole =
   | 'TELECALLER'
@@ -171,8 +171,13 @@ export function queueActionsFor({
  * Terminal states. A lead here is a RECORD, not work - no role has any action
  * from the queue (`queueActionsFor` returns [] for all of them), so showing them
  * is archive, not a queue. Excluded from every lane on purpose.
+ *
+ * IMPORTED, not restated. This was a third hand-written copy of the list and it
+ * was the one left behind when SPAM became terminal on 2026-12-17, which put a
+ * promo number back in the telecaller's queue as work. CI caught it one deploy
+ * later; the fix is the same rule the visit matrix already follows above.
  */
-export const TERMINAL_LEAD_STATES: readonly string[] = ['WON', 'LOST', 'RNR'];
+export { TERMINAL_LEAD_STATES };
 
 /**
  * The states each role's queue should show, so the dashboard asks the server

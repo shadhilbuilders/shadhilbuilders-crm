@@ -143,8 +143,11 @@ describe('reopenTargetsFor - admin Reopen on closed leads', () => {
   });
 
   it('every reopen target is a legal admin reopen on the backend (non-terminal)', () => {
+    // TERMINAL_STATES from the module, not a hand-typed trio: a reopen target
+    // must not itself be closed, and the literal version silently accepted SPAM
+    // once SPAM became terminal.
     for (const t of reopenTargetsFor('LOST', 'ADMIN')) {
-      expect(['WON', 'LOST', 'RNR']).not.toContain(t);
+      expect(TERMINAL_STATES).not.toContain(t);
     }
   });
 });

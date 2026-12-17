@@ -154,14 +154,18 @@ describe('isNewToday - midnight AND still NEW', () => {
 });
 
 describe('terminal states', () => {
-  it('is exactly the WON/LOST/RNR trio', () => {
+  it('is exactly WON/LOST/RNR plus SPAM', () => {
     // Mirrors TERMINAL_STATES in leads.state-machine.ts and the SQL
-    // `NOT IN ('WON','LOST','RNR')` the exceptions inbox uses.
-    expect([...TERMINAL_LEAD_STATES]).toEqual(['WON', 'LOST', 'RNR']);
+    // `NOT IN (...)` the exceptions inbox uses. SPAM joined on 2026-12-17: a
+    // promo number is finished work, so it must leave the stale-leads card and
+    // the exceptions inbox the same way LOST and RNR do. This list is pinned on
+    // purpose - a new terminal state that is not added here is a deploy that CI
+    // refuses, which is the cheap place to find out.
+    expect([...TERMINAL_LEAD_STATES]).toEqual(['WON', 'LOST', 'RNR', 'SPAM']);
   });
 
   it('classifies every LeadState', () => {
-    const terminal = ['WON', 'LOST', 'RNR'];
+    const terminal = ['WON', 'LOST', 'RNR', 'SPAM'];
     const active = [
       'NEW',
       'CONTACTED',
@@ -194,8 +198,8 @@ describe('dead states vs terminal states (T-VISIT-CLOSE)', () => {
     expect(isDeadLeadState('WON')).toBe(false);
   });
 
-  it('LOST and RNR are both terminal AND dead', () => {
-    for (const s of ['LOST', 'RNR']) {
+  it('LOST, RNR and SPAM are both terminal AND dead', () => {
+    for (const s of ['LOST', 'RNR', 'SPAM']) {
       expect(isTerminalLeadState(s)).toBe(true);
       expect(isDeadLeadState(s)).toBe(true);
     }

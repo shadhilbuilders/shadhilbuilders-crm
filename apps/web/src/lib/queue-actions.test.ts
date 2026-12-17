@@ -193,8 +193,8 @@ describe('queueActionsFor - closing and terminal states', () => {
     expect(queueActionsFor({ role: 'SALES_EXEC', status: 'BOOKING_INITIATED' })).toEqual([]);
   });
 
-  it('returns nothing for terminal states (WON/LOST/RNR)', () => {
-    for (const status of ['WON', 'LOST', 'RNR']) {
+  it('returns nothing for terminal states (WON/LOST/RNR/SPAM)', () => {
+    for (const status of ['WON', 'LOST', 'RNR', 'SPAM']) {
       for (const role of ROLES) {
         expect(queueActionsFor({ role, status })).toEqual([]);
       }
@@ -281,7 +281,7 @@ describe('QUEUE_STATES_BY_ROLE', () => {
     it('covers every terminal state that the state machine declares terminal', () => {
       // Drift tripwire against leads.state-machine.ts: if a new terminal state
       // ships, it must be added here or it will silently appear in queues.
-      expect([...TERMINAL_LEAD_STATES].sort()).toEqual(['LOST', 'RNR', 'WON']);
+      expect([...TERMINAL_LEAD_STATES].sort()).toEqual(['LOST', 'RNR', 'SPAM', 'WON']);
     });
   });
 
