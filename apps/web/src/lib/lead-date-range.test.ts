@@ -43,6 +43,20 @@ describe('createdWindowForRange', () => {
     expect(to.getTime() - new Date(window!.createdFrom).getTime()).toBe(7 * 24 * 60 * 60 * 1000);
   });
 
+  it('keeps a lead created at 23:59:59.999 on the last picked day inside the range', () => {
+    const window = createdWindowForRange({ from: day(2026, 12, 1), to: day(2026, 12, 7) });
+    const createdFrom = new Date(window!.createdFrom).getTime();
+    const createdTo = new Date(window!.createdTo).getTime();
+
+    // The API filters `createdAt >= createdFrom AND createdAt < createdTo`, so
+    // "to = end of day" is expressed as "to = the NEXT midnight". Pinning the
+    // final millisecond here is the difference between reading the code as
+    // end-exclusive and it actually dropping a lead added late in the evening.
+    expect(new Date(2026, 11, 7, 23, 59, 59, 999).getTime()).toBeLessThan(createdTo);
+    expect(new Date(2026, 11, 8, 0, 0, 0, 0).getTime()).toBe(createdTo);
+    expect(createdFrom).toBe(new Date(2026, 11, 1, 0, 0, 0, 0).getTime());
+  });
+
   it('treats a half-finished range as that single day', () => {
     const window = createdWindowForRange({ from: day(2026, 12, 3) });
     const to = new Date(window!.createdTo);
