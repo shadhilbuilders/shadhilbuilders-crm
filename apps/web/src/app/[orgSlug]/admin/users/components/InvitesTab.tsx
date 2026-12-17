@@ -149,7 +149,7 @@ export function InvitesTab({ createTrigger }: { createTrigger: ReactNode }) {
       // scroll with no visible cue. Real rows can overflow (that is what the
       // scroller is for); prose must wrap.
       emptyContentTableCellProps={{ className: 'whitespace-normal' }}
-      tableContainerClassName="rounded-lg border"
+      tableContainerClassName="overflow-x-auto rounded-lg border"
     />
   );
 }

@@ -67,7 +67,13 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
     <SoftphoneProvider enabled={user !== null}>
       <SidebarProvider defaultOpen={isDesktop}>
         <AppShell />
-        <SidebarInset className="md:peer-data-[variant=inset]:mt-0">
+        {/* `min-w-0`: a flex child refuses to shrink below its content's
+            min-content width by default, and a 9-column table's min-content is
+            wider than a tablet. Without this the inset sat AFTER the sidebar and
+            pushed the document 256px wide at 1024 (measured: scrollWidth 1280 on
+            a 1024 viewport), so the whole page scrolled sideways instead of the
+            table scrolling inside its own card. */}
+        <SidebarInset className="min-w-0 md:peer-data-[variant=inset]:mt-0">
           {fullBleed ? null : (
             <Suspense fallback={<Skeleton variant="text" count={1} className="h-14 w-full" />}>
               <AppHeader />

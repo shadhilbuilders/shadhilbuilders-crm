@@ -877,7 +877,7 @@ function UserTable({
             </div>
           )
         }
-        tableContainerClassName="rounded-lg border"
+        tableContainerClassName="overflow-x-auto rounded-lg border"
       />
     </div>
   );

@@ -632,7 +632,7 @@ function InventoryGrid() {
               </div>
             )
           }
-          tableContainerClassName="rounded-lg"
+          tableContainerClassName="overflow-x-auto rounded-lg"
         />
       )}
 

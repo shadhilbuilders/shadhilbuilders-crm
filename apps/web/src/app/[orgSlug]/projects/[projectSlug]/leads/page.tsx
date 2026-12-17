@@ -36,9 +36,12 @@ import {
   TypographyP,
   toast,
 } from '@paalstack/react-ui';
+import { useMediaQuery } from '@paalstack/react-hooks';
+import type { DateRange } from 'react-day-picker';
 import { Combobox } from '@/components/shared/AppCombobox';
+import { LeadDateRangeFilter } from '@/components/leads/LeadDateRangeFilter';
 import { AlertDialog, Checkbox, DataTable, DataTableRowActions } from '@paalstack/react-ui';
-import type { DataTableColumnDef } from '@paalstack/react-ui';
+import type { DataTableColumnDef, DateRangePreset } from '@paalstack/react-ui';
 import { LEAD_BUDGET_BANDS, LEAD_OWNER_UNASSIGNED, type LeadBudgetBand } from '@shadhil/api-types';
 import { SortableHeader } from '@/components/shared/SortableHeader';
 import Link from 'next/link';
@@ -80,6 +83,15 @@ import {
   LEAD_STATES,
 } from '@/lib/leads';
 import { useAgingTick } from '@/lib/use-aging-tick';
+import {
+  createdWindowForRange,
+  dateRangeCalendarBounds,
+  leadDatePresets,
+  presetForRange,
+  rangeForPreset,
+  rangeFromParams,
+  rangeToParams,
+} from '@/lib/lead-date-range';
 import { labelFor } from '@/lib/labels';
 import { dateIntl } from '@/lib/format';
 
@@ -192,6 +204,15 @@ function LeadInboxPageInner() {
     if (raw === null || raw.length === 0) return [];
     return raw.split(',').filter((v) => v.length > 0);
   });
+  // CREATED-DATE FILTER (2026-12-16). The API has carried a half-open createdAt
+  // window since `T-DASH-NEWTODAY` needed the browser's day instead of the
+  // server's UTC one; the inbox now exposes that same window as a picker.
+  // Server-side for the same reason status and owner are: the DataTable's own
+  // filtering only ever sees the loaded page.
+  const [dateRange, setDateRange] = useState<DateRange | undefined>(() =>
+    rangeFromParams(searchParams.get('from'), searchParams.get('to')),
+  );
+  const createdWindow = useMemo(() => createdWindowForRange(dateRange), [dateRange]);
   // Server-side sort (T-SRVPG): the DataTable sorts client-side over the
   // loaded page, which is wrong under server pagination. The page passes
   // the sort column + direction to the API. Default: NO sort (undefined) -
@@ -206,6 +227,8 @@ function LeadInboxPageInner() {
     search: serverSearch,
     state: selectedStates.length > 0 ? selectedStates : undefined,
     ownerId: selectedOwners.length > 0 ? selectedOwners : undefined,
+    createdFrom: createdWindow?.createdFrom,
+    createdTo: createdWindow?.createdTo,
     limit: pageSize,
     offset: (page - 1) * pageSize,
     sortBy,
@@ -319,10 +342,22 @@ function LeadInboxPageInner() {
     setSelectedIds(next ? new Set(deletableRows.map((row) => row.id)) : new Set());
   };
 
-  function syncUrl(nextQ: string, owners: string[] = selectedOwners) {
+  function syncUrl(
+    nextQ: string,
+    owners: string[] = selectedOwners,
+    range: DateRange | undefined = dateRange,
+  ) {
     const usp = new URLSearchParams();
     if (nextQ.length >= 2) usp.set('q', nextQ);
     if (owners.length > 0) usp.set('ownerId', owners.join(','));
+    // Created-date window as plain LOCAL days (from/to), so a shared or
+    // reloaded link means the same days for the next reader whatever their
+    // offset. See lib/lead-date-range.ts.
+    const days = rangeToParams(range);
+    if (days !== null) {
+      usp.set('from', days.from);
+      usp.set('to', days.to);
+    }
     const qs = usp.toString();
     void router.replace(qs.length > 0 ? `?${qs}` : '?', { scroll: false });
   }
@@ -343,6 +378,7 @@ function LeadInboxPageInner() {
     setPage(1);
     setSelectedStates([]);
     setSelectedOwners([]);
+    setDateRange(undefined);
     // Not syncUrl('', []): this is the one place that knowingly leaves the URL
     // with no filter parameters at all, whatever the closures still believe.
     router.replace('?', { scroll: false });
@@ -359,6 +395,16 @@ function LeadInboxPageInner() {
     syncUrl(serverSearch ?? '', next);
   }
 
+  // The picker hands back react-day-picker's DateRange (local midnights, and a
+  // second click on a finished range starts a new one). Stored as-is; the
+  // window is derived once in `createdWindow` so the query string and the
+  // refetch key can never disagree.
+  function applyDateRange(next: DateRange | undefined) {
+    setDateRange(next);
+    setPage(1); // a new filter starts back at page 1
+    syncUrl(serverSearch ?? '', selectedOwners, next);
+  }
+
   // A selection belongs to the rows the operator is looking at. Paging, sorting,
   // searching or filtering replaces that slice, so the selection goes with it
   // rather than turning into a deletion of rows nobody can see any more.
@@ -370,13 +416,24 @@ function LeadInboxPageInner() {
     serverSearch,
     selectedStates.join(','),
     selectedOwners.join(','),
+    createdWindow?.createdFrom,
+    createdWindow?.createdTo,
     sortBy,
     sortDir,
   ]);
 
   const summaryParts: string[] = [];
   if (overdueCount > 0) summaryParts.push(`${overdueCount} overdue`);
-  if (newTodayCount > 0) summaryParts.push(`${newTodayCount} new today`);
+  // The server computes `newTodayCount` from `createdFrom` when a window is
+  // supplied (T-DASH-NEWTODAY: the dashboard's card and its list must agree).
+  // With a date filter on this page that window is the picked range, not
+  // midnight - so the label follows the number instead of claiming "today"
+  // about a lead created last week.
+  if (newTodayCount > 0) {
+    summaryParts.push(
+      dateRange === undefined ? `${newTodayCount} new today` : `${newTodayCount} new in range`,
+    );
+  }
   const summaryLine =
     summaryParts.length > 0
       ? summaryParts.join(' · ')
@@ -385,7 +442,10 @@ function LeadInboxPageInner() {
         : 'No overdue first-touch. Queue is clear.';
 
   const isFiltered =
-    serverSearch !== undefined || selectedStates.length > 0 || selectedOwners.length > 0;
+    serverSearch !== undefined ||
+    selectedStates.length > 0 ||
+    selectedOwners.length > 0 ||
+    createdWindow !== null;
 
   return (
     <div className="space-y-4">
@@ -438,6 +498,9 @@ function LeadInboxPageInner() {
                 <p>
                   <span className="font-medium">New today</span> - leads created since midnight that
                   are still in the NEW state.
+                  {dateRange === undefined
+                    ? null
+                    : ' With a created-date filter on, this line counts the picked range instead ("new in range").'}
                 </p>
               </div>
             </TooltipContent>
@@ -524,6 +587,9 @@ function LeadInboxPageInner() {
           onOwnersChange={applyOwners}
           ownerOptions={ownerOptions}
           canFilterByOwner={canFilterByOwner}
+          dateRange={dateRange}
+          onDateRangeChange={applyDateRange}
+          onPresetPick={(preset) => applyDateRange(rangeForPreset(preset))}
           facets={facets}
           projectSlug={projectSlug}
           orgSlug={orgSlug}
@@ -729,6 +795,9 @@ function LeadTable({
   onOwnersChange,
   ownerOptions,
   canFilterByOwner,
+  dateRange,
+  onDateRangeChange,
+  onPresetPick,
   facets,
   projectSlug,
   orgSlug,
@@ -763,6 +832,11 @@ function LeadTable({
   onOwnersChange: (owners: string[]) => void;
   ownerOptions: Array<{ value: string; label: string }>;
   canFilterByOwner: boolean;
+  /** Created-date filter: the picked range and its server-side window. */
+  dateRange: DateRange | undefined;
+  onDateRangeChange: (range: DateRange | undefined) => void;
+  /** A quick-pick was chosen; the page turns it into a range and applies it. */
+  onPresetPick: (preset: DateRangePreset) => void;
   /** Per-option counts for both filter dropdowns (see useLeadFacets). */
   facets: LeadFacets | null;
   projectSlug: string | null;
@@ -795,6 +869,40 @@ function LeadTable({
    * Returns undefined (no class) for everything else, so a non-NEW row keeps
    * the table's default background.
    */
+  // The date-range calendar drops to one month below 768px. That is the
+  // library Calendar's OWN breakpoint (`months: flex-col md:flex-row`), so below
+  // it two months stack into a ~620px-tall grid, which is taller than the space
+  // above the trigger on a phone - the popover then anchors above the viewport
+  // with its first month off-screen. `false` as the initial value also keeps the
+  // server render one-month, so a desktop's first open cannot flash a clipped
+  // two-month grid.
+  const isWideToolbar = useMediaQuery('(min-width: 768px)', false);
+
+  // Quick picks and the dropdown window are built once per mount: "This week"
+  // and "Last month" are calendar facts computed from today, so a module-level
+  // constant would go stale the day after it was written. Cheap enough to memo.
+  const datePresets = useMemo(() => leadDatePresets(), []);
+  const calendarBounds = useMemo(() => dateRangeCalendarBounds(), []);
+  // Which quick range is checked in the rail, DERIVED from the range and never
+  // stored: a stored pick is what once left the control displaying the previous
+  // choice ("-1::-1" in the owner's screenshot). Derived means a hand-picked range
+  // checks nothing and a preset's days check that preset, with nothing to sync.
+  const activePreset = useMemo(
+    () => presetForRange(dateRange, datePresets),
+    [dateRange, datePresets],
+  );
+  // Month + year dropdowns in the caption, so a range years back takes two picks
+  // instead of a dozen taps on the back arrow. The bounds keep the year list
+  // short and stop navigation into empty years.
+  const calendarProps = useMemo(
+    () => ({
+      captionLayout: 'dropdown' as const,
+      startMonth: calendarBounds.startMonth,
+      endMonth: calendarBounds.endMonth,
+    }),
+    [calendarBounds],
+  );
+
   const getRowClassName = useMemo(() => {
     void agingTick;
     const now = Date.now();
@@ -1054,6 +1162,11 @@ function LeadTable({
     <DataTable
       columns={columns}
       rows={rows}
+      // The library wraps the table in a bordered div with no overflow rule, so
+      // the table's min-content width (9 columns) pushed the whole PAGE sideways
+      // between 1024 and ~1290px - measured: table right edge 1294 at a 1024
+      // viewport, document scrollWidth 1280. Scrolling inside the card keeps the
+      // shell still on an iPad in landscape.
       // Age-based row tint (10/20/30-min tiers for NEW leads). The props-API
       // DataTable merges this AFTER its base classes, so the tint wins.
       getRowClassName={getRowClassName}
@@ -1151,6 +1264,32 @@ function LeadTable({
               data-qa="leads-owner-filter"
             />
           ) : null}
+          {/* CREATED-DATE FILTER (owner request). One control: the popover holds
+              the calendar and the quick ranges together - the calendar for an
+              arbitrary window, the rail for one click.
+
+              The group label is the accessible name: the trigger's own label is
+              just the dates it shows.
+
+              The lane is half again as wide as the others: a range is longer
+              than a status chip, and at equal shares its label ellipsized at
+              768/834/1024 (measured: 91px box, 146px of text). */}
+          <div
+            className="min-w-0 sm:max-w-80 sm:flex-[1.5]"
+            role="group"
+            aria-label="Filter leads by the date they were created"
+            data-qa="leads-date-filter"
+          >
+            <LeadDateRangeFilter
+              dateRange={dateRange}
+              onDateRangeChange={onDateRangeChange}
+              presets={datePresets}
+              onPresetPick={onPresetPick}
+              activePresetLabel={activePreset?.label}
+              numberOfMonths={isWideToolbar ? 2 : 1}
+              calendarProps={calendarProps}
+            />
+          </div>
           {isFiltered ? (
             // What the DataTable's own Reset did, now that the search box is ours
             // and the component's toolbar no longer renders it.
@@ -1178,9 +1317,9 @@ function LeadTable({
       emptyContent={
         isFiltered ? (
           <div className="space-y-1 rounded-lg p-10 text-center">
-            <TypographyP className="text-xl font-medium">No leads match this search.</TypographyP>
+            <TypographyP className="text-xl font-medium">No leads match these filters.</TypographyP>
             <TypographyP className="text-muted-foreground text-sm not-first:mt-0">
-              Check the spelling or try a different number.
+              Try a different name or number, a wider date range, or Clear to start again.
             </TypographyP>
           </div>
         ) : (
@@ -1193,7 +1332,7 @@ function LeadTable({
           </div>
         )
       }
-      tableContainerClassName="rounded-lg border"
+      tableContainerClassName="overflow-x-auto rounded-lg border"
     />
   );
 }

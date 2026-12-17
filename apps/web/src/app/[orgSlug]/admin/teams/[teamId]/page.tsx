@@ -549,7 +549,7 @@ function RosterTable({
             </TypographyP>
           </div>
         }
-        tableContainerClassName="rounded-lg border"
+        tableContainerClassName="overflow-x-auto rounded-lg border"
       />
       <div className="flex justify-end pt-1">
         <Button

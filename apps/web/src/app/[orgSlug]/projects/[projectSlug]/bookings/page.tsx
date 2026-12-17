@@ -538,7 +538,7 @@ export default function BookingsPage() {
               </div>
             )
           }
-          tableContainerClassName="rounded-lg border"
+          tableContainerClassName="overflow-x-auto rounded-lg border"
         />
       )}
 

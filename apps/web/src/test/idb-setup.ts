@@ -34,3 +34,31 @@ if (typeof window !== 'undefined' && !window.localStorage) {
     } satisfies Storage,
   });
 }
+
+// jsdom implements no `window.matchMedia`. Any component that reads a media
+// query - `@paalstack/react-hooks`'s useMediaQuery (the Lead Inbox's
+// date-range calendar sizes itself to one month on a phone) and the app
+// shell's desktop check - throws `window.matchMedia is not a function` inside
+// a passive effect the moment it mounts, which fails the test file with a
+// stack trace pointing at the hook rather than at the missing stub.
+//
+// A plain unbound stub reports "does not match" for every query, so a test
+// sees the mobile branch unless it overrides this itself. Real browsers all
+// implement the API; this is a test-environment gap only.
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string): MediaQueryList =>
+      ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) satisfies MediaQueryList,
+  });
+}
