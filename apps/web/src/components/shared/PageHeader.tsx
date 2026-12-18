@@ -129,7 +129,12 @@ export function PageHeader({
                 render: (
                   <Link
                     href={crumb.href}
-                    className="focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+                    // `text-link` (2026-12-18, owner): a crumb that GOES somewhere must
+                    // look like the app's other links, not like the muted trail it sits
+                    // in. `--link` is the blue token; `--primary` is the navy one, and
+                    // BreadcrumbLink ships no colour of its own, so this is the only
+                    // colour on the anchor.
+                    className="text-link focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none"
                   />
                 ),
               }

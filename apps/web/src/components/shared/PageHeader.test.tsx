@@ -127,6 +127,11 @@ describe('PageHeader', () => {
     const anchor =
       html.match(/<a[^>]*href="\/demo\/projects\/demo-villas\/dashboard"[^>]*>/)?.[0] ?? '';
     expect(anchor).toContain('focus-visible:ring');
+    // OWNER, 2026-12-18: "add text-link class for breadcrumb clickable item". A crumb
+    // that navigates is a link, so it carries the app's link colour. The library's
+    // BreadcrumbLink ships only `hover:text-foreground`, so without this the only
+    // clickable thing in the trail looked like the muted current page beside it.
+    expect(anchor).toContain('text-link');
   });
 
   it('keeps the Work crumb as a label outside a project', () => {
