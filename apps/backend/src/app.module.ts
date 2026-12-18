@@ -22,6 +22,7 @@ import { BookingsModule } from './bookings/bookings.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { OverdueAlertsModule } from './overdue-alerts/overdue-alerts.module';
+import { FollowUpRemindersModule } from './follow-up-reminders/follow-up-reminders.module';
 import { VisitRemindersModule } from './visit-reminders/visit-reminders.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PushModule } from './push/push.module';
@@ -92,6 +93,9 @@ import { StorageModule } from './storage/storage.module';
     // in-app inbox row and the browser push.
     OverdueAlertsModule,
     VisitRemindersModule,
+    // Call-back reminders (2026-12-18): pages the lead owner and the team manager
+    // when a promised follow-up comes due.
+    FollowUpRemindersModule,
     MaintenanceModule,
     NotificationsModule,
     PushModule,

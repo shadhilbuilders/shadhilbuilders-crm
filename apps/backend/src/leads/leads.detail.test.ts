@@ -407,6 +407,71 @@ describe.skipIf(!HAS_DB)('Lead timeline writes', () => {
     expect(await rows(WRITE_LEAD_ID)).toHaveLength(1);
   });
 
+  it('Call back stores the appointment and re-arms its reminder', async () => {
+    // The call-back appointment (owner, 2026-12-18). Three rules in one write, and
+    // each of them is a promise made to somebody:
+    //
+    //   1. the date is REQUIRED, because a Call back with no time is a lead that
+    //      never resurfaces on the dashboard,
+    //   2. leaving the state CLEARS it, or the lead sits in the follow-up lists for
+    //      ever,
+    //   3. `followUpNotifiedAt` is reset, or a customer who postpones is never
+    //      reminded again (the cron scans `IS NULL`).
+    const leads = makeLeadsService();
+    const tc = actorFor({ sub: TC_A_ID, role: 'TELECALLER' });
+    const at = new Date('2026-12-19T12:30:00.000Z');
+
+    // 1. Refused without a date.
+    await expect(
+      leads.transition(tc, { leadId: WRITE_LEAD_ID, toState: 'CALL_BACK' }),
+    ).rejects.toThrow(/followUpAt/);
+
+    // 2. Stored, with a stamp from a previous reminder already on the row.
+    await adminSeed((db) =>
+      db.lead.update({
+        where: { id: WRITE_LEAD_ID },
+        data: { followUpNotifiedAt: new Date('2026-12-17T00:00:00.000Z') },
+      }),
+    );
+    const callBack = await leads.transition(tc, {
+      leadId: WRITE_LEAD_ID,
+      toState: 'CALL_BACK',
+      followUpAt: at.toISOString(),
+    });
+    expect(callBack.followUpAt).toBe(at.toISOString());
+    const stamped = await adminSeed((db) =>
+      db.lead.findUnique({ where: { id: WRITE_LEAD_ID }, select: { followUpNotifiedAt: true } }),
+    );
+    expect(stamped?.followUpNotifiedAt).toBeNull();
+
+    // 3. Moving on clears the date, so the follow-up lists lose the lead.
+    const moved = await leads.transition(tc, {
+      leadId: WRITE_LEAD_ID,
+      toState: 'CONTACTED',
+      reason: 'Called back on time',
+    });
+    expect(moved.followUpAt).toBeNull();
+    const cleared = await adminSeed((db) =>
+      db.lead.findUnique({ where: { id: WRITE_LEAD_ID }, select: { followUpAt: true } }),
+    );
+    expect(cleared?.followUpAt).toBeNull();
+  });
+
+  it('refuses followUpAt on any target other than Call back', async () => {
+    // Otherwise a stale appointment rides along on a CONTACTED lead and sits in the
+    // follow-up lists for ever.
+    const leads = makeLeadsService();
+    await expect(
+      leads.transition(actorFor({ sub: TC_A_ID, role: 'TELECALLER' }), {
+        leadId: WRITE_LEAD_ID,
+        // CONTACTED is a no-op here (the lead is already there), and a no-op is
+        // allowed to skip validation. Any real move must refuse the stray date.
+        toState: 'VISIT_REQUESTED',
+        followUpAt: new Date('2026-12-19T12:30:00.000Z').toISOString(),
+      }),
+    ).rejects.toThrow(/only accepted when moving a lead to Call back/);
+  });
+
   it('reassign and co-owner each add one ASSIGNMENT row', async () => {
     const leads = makeLeadsService();
     const admin = actorFor({ sub: ADMIN_ID, role: 'ADMIN' });

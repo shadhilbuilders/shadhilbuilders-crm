@@ -80,6 +80,18 @@ export const CALL_NOTIFICATION_TYPES = ['call.missed', 'call.incoming'] as const
 export type CallNotificationType = (typeof CALL_NOTIFICATION_TYPES)[number];
 
 /**
+ * Follow-up notifications (owner, 2026-12-18): the promised call-back is due.
+ *
+ * ONE name for a row the cron writes and the web renders, because a typo on
+ * either side fails silently - the notification is inserted and the click goes
+ * nowhere. It carries a `leadId`, so it is project-scoped like every other
+ * lead-anchored type: the active-project filter must keep narrowing it.
+ */
+export const FOLLOW_UP_NOTIFICATION_TYPES = ['lead.follow_up.due'] as const;
+
+export type FollowUpNotificationType = (typeof FOLLOW_UP_NOTIFICATION_TYPES)[number];
+
+/**
  * Notification types that ONLY the triage roles may be served (2026-11-21,
  * widened to MANAGER 2026-12-04).
  *

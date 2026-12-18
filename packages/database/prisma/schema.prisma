@@ -1267,6 +1267,17 @@ model Lead {
   // dashboard's "today" list has to keep a 9am appointment ahead of an 8pm one.
   followUpAt          DateTime?
 
+  // THE ONCE-ONLY STAMP (2026-12-18). Set by the follow-up reminder cron in the same
+  // conditional update that claims the row, so two replicas cannot page a manager
+  // twice for one call-back. Cleared whenever `followUpAt` is rewritten, because a
+  // new appointment deserves its own reminder.
+  //
+  // A separate column rather than a scan of Notification rows: the stamp has to be
+  // readable in the query that finds due work (an index-friendly `IS NULL`), and the
+  // notification table is per-recipient, so "was this lead reminded" has no single
+  // row to look at.
+  followUpNotifiedAt  DateTime?
+
   owner             User               @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   coOwner           User?              @relation("LeadCoOwner", fields: [coOwnerId], references: [id], onDelete: SetNull)
   team              Team               @relation(fields: [teamId], references: [id], onDelete: Restrict)
@@ -1300,6 +1311,10 @@ model Lead {
   /// inbox filters on it. Partial in effect (only CALL_BACK rows carry a value),
   /// so the index stays small however many leads exist.
   @@index([followUpAt])
+  /// Due follow-ups not yet reminded: the cron scans `followUpAt <= now AND
+  /// followUpNotifiedAt IS NULL` every minute, so this partial-ish index keeps it
+  /// to the handful of rows that are actually due.
+  @@index([followUpNotifiedAt])
 }
 
 // A single observation about a lead, priced by evidence rather than by a

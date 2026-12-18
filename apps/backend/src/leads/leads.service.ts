@@ -202,6 +202,12 @@ export interface LeadRow {
   // reason as `email` - the inbox list shows it as a dot, the transition and
   // reassign paths have no use for it.
   noteColor?: LeadNoteColor;
+  // CALL-BACK APPOINTMENT (2026-12-18): the promise the transition just stored, so
+  // the panel can show "we will call at 6" without a second read. Optional for the
+  // same reason as `email` and `budget` - only the transition return carries it; the
+  // list projection never does (the dashboard lists follow-ups from its own
+  // aggregate, not from a lead row).
+  followUpAt?: string | null;
   status: string;
   source: string | null;
   ownerName: string | null;
@@ -2741,6 +2747,13 @@ export class LeadsService {
         // dashboard's follow-up counts can never list a lead that was already called
         // back or that moved on.
         followUpAt: dto.toState === 'CALL_BACK' ? new Date(dto.followUpAt as string) : null,
+        // A NEW appointment gets a NEW reminder (2026-12-18). The stamp the reminder
+        // cron claims has to be cleared here, in the same write that moves the date:
+        // otherwise a customer who postpones from today to tomorrow is silently never
+        // reminded again, because the cron's `followUpNotifiedAt IS NULL` scan skips
+        // the row for ever. Cleared on every transition, not only on Call back, so
+        // leaving and re-entering the state also re-arms it.
+        followUpNotifiedAt: null,
       },
       select: {
         id: true,
@@ -2838,6 +2851,7 @@ export class LeadsService {
       source: updated.source,
       ownerId: updated.ownerId,
       ownerName: updated.owner?.name ?? null,
+      followUpAt: updated.followUpAt === null ? null : updated.followUpAt.toISOString(),
       projectId: updated.project?.id ?? null,
       projectName: updated.project?.name ?? null,
       projectSlug: updated.project?.slug ?? null,
