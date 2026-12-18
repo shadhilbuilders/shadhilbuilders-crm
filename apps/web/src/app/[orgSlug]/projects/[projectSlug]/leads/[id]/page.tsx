@@ -22,8 +22,8 @@ import {
   CardTitle,
   toast,
 } from '@paalstack/react-ui';
-import { useMemo, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useMemo, useRef, useState, Suspense } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ApiError } from '@/apis/client';
 import { LeadActionPanel } from '@/components/shared/LeadActionPanel';
 import { LeadFactsPanel } from '@/components/leads/lead-facts-panel';
@@ -51,6 +51,7 @@ import { labelFor } from '@/lib/labels';
 
 import { PageHeader } from '@/components/shared/PageHeader';
 import { projectHref } from '@/lib/nav';
+import { withQuery } from '@/lib/lead-list-params';
 import { useOrgSlug, useProjectSlug } from '@/lib/tenant-context';
 import { dateIntl } from '@/lib/format';
 import type { LeadDetail } from '@shadhil/api-types';
@@ -61,12 +62,31 @@ import { LeadCallButton } from '@/components/leads/LeadCallButton';
 import { LuPencil, LuTrash2 } from '@paalstack/react-icons/lu';
 
 export default function LeadDetailPage() {
+  // useSearchParams() (added 2026-12-18, for the queue round trip) needs the same
+  // Suspense boundary the inbox page uses.
+  return (
+    <Suspense fallback={<Skeleton variant="card" />}>
+      <LeadDetailPageInner />
+    </Suspense>
+  );
+}
+
+function LeadDetailPageInner() {
   const params = useParams<{ id: string }>();
   const leadId = typeof params?.id === 'string' ? params.id : null;
   // T-ProjectSwitch: back-navigation and breadcrumbs stay inside the
   // active project (slug-keyed via tenant context).
   const orgSlug = useOrgSlug();
   const projectSlug = useProjectSlug();
+
+  // RETURN TO THE QUEUE YOU LEFT (2026-12-18). The inbox links here with its own
+  // query attached (see leads/page.tsx), which is the whole point: a lead opened
+  // from "New leads, page 2" comes back to "New leads, page 2" through the crumb
+  // or the post-delete redirect, not just through the browser's Back button.
+  // This page reads those params for nothing else - every fetch here is keyed by
+  // the lead id.
+  const searchParams = useSearchParams();
+  const leadsHref = withQuery(projectHref(orgSlug, projectSlug, '/leads'), searchParams.toString());
 
   const leadQuery = useLead(leadId);
   const activitiesQuery = useLeadActivities(leadId);
@@ -187,11 +207,7 @@ export default function LeadDetailPage() {
           every width here. */}
       <PageHeader
         title="Lead"
-        breadcrumb={[
-          { label: 'Work' },
-          { label: 'Leads', href: projectHref(orgSlug, projectSlug, '/leads') },
-          { label: leadName },
-        ]}
+        breadcrumb={[{ label: 'Work' }, { label: 'Leads', href: leadsHref }, { label: leadName }]}
         actionLayout="inline"
         action={
           lead !== undefined && lead !== null ? (
@@ -272,8 +288,9 @@ export default function LeadDetailPage() {
             onSuccess: () => {
               toast.success(`Lead ${leadName} deleted`);
               setDeleteOpen(false);
-              // Back to the queue: this page's data no longer exists.
-              void router.replace(projectHref(orgSlug, projectSlug, '/leads'));
+              // Back to the queue this lead came from - its filters and page
+              // travel with us (see leadsHref above).
+              void router.replace(leadsHref);
             },
             onError: (error) => {
               // Server copy verbatim: the 409 names the reason and the way out.

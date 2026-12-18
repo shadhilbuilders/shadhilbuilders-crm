@@ -33,6 +33,9 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'lead-1', projectId: 'proj-1' }),
   // The delete action navigates back to the queue after a successful delete.
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  // 2026-12-18: the page reads the inbox's query so the "Leads" crumb returns
+  // to the queue it was opened from. No query here = an unfiltered queue.
+  useSearchParams: () => new URLSearchParams(''),
 }));
 
 vi.mock('@/hooks/queries/crm', () => ({

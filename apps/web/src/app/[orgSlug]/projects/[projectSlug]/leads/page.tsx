@@ -89,9 +89,15 @@ import {
   leadDatePresets,
   presetForRange,
   rangeForPreset,
-  rangeFromParams,
-  rangeToParams,
 } from '@/lib/lead-date-range';
+import {
+  leadListViewQuery,
+  parseLeadListView,
+  withQuery,
+  type LeadListView,
+  type LeadSortColumn,
+  type LeadSortDir,
+} from '@/lib/lead-list-params';
 import { labelFor } from '@/lib/labels';
 import { dateIntl } from '@/lib/format';
 
@@ -117,8 +123,6 @@ type LeadRow = {
   createdAt?: string;
   updatedAt?: string;
 };
-
-const DEFAULT_PAGE_SIZE = 10;
 
 // Zod schema for DataTableRowActions (it parses row.original with it).
 // Cast to the library's AnyZodObject shape (zod v4 vs the lib's v3-typed
@@ -178,49 +182,44 @@ function LeadInboxPageInner() {
   const orgSlug = useOrgSlug();
   const projectSlug = useProjectSlug();
 
-  // D23: search lives in the URL so back-navigation restores the slice.
+  // D23: the list view lives in the URL so back-navigation restores the slice.
+  // Since 2026-12-18 that means the WHOLE view (search, status, owner, created
+  // dates, page, page size, sort) - see lib/lead-list-params.ts for why the
+  // half-migrated version dropped the status filter on every lead round trip.
   const searchParams = useSearchParams();
   const router = useRouter();
-  const urlSearch = searchParams.get('q') ?? '';
 
-  const [search, setSearch] = useState(urlSearch);
+  // Read once, at mount. Every mutation writes the whole view back, and a
+  // navigation to a lead page unmounts this segment - so the return trip
+  // re-mounts us against the URL the operator left, filters and all.
+  const [view, setView] = useState<LeadListView>(() => parseLeadListView(searchParams));
+  // The writer reads the LATEST view, not the render's closure. Clear used to
+  // call three appliers in sequence and the last one won: it rebuilt the query
+  // from a `serverSearch` still holding the term being cleared, so `q` went
+  // straight back into the address bar. One writer with one source cannot lose
+  // a field to whichever handler ran last.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  function commit(patch: Partial<LeadListView>) {
+    const next: LeadListView = { ...viewRef.current, ...patch };
+    viewRef.current = next;
+    setView(next);
+    const query = leadListViewQuery(next);
+    // `?` rather than '' for an empty view: the browser keeps a URL, not a path
+    // plus a floating query, and Next needs something to replace.
+    void router.replace(query.length > 0 ? query : '?', { scroll: false });
+  }
+
+  const { search, states: selectedStates, owners: selectedOwners, page, pageSize } = view;
+  const dateRange = view.range;
+  const { sortBy, sortDir } = view;
   // D9: server-side search, ≥2 chars (same contract as pre-rewrite page).
   const serverSearch = search.length >= 2 ? search : undefined;
-
-  // T-SRVPG: server pagination state. Page is 1-indexed (the DataTable's
-  // Pagination component is 1-indexed); offset = (page - 1) * pageSize.
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  // Server-driven status filter (replaces the DataTable's client-side
-  // facet filter, which only sees the loaded page).
-  const [selectedStates, setSelectedStates] = useState<string[]>([]);
-  // OWNER FILTER (2026-12-13, owner: "facet Filter options based on lead owners
-  // only for manager/admin/owner" + "multiple owners at once"). Server-driven for
-  // the same reason as status: the DataTable's built-in facet filters the loaded
-  // page, which under server pagination is a lie. The selection lives in the URL
-  // so a refresh or a shared link keeps it.
-  const [selectedOwners, setSelectedOwners] = useState<string[]>(() => {
-    const raw = searchParams.get('ownerId');
-    if (raw === null || raw.length === 0) return [];
-    return raw.split(',').filter((v) => v.length > 0);
-  });
   // CREATED-DATE FILTER (2026-12-16). The API has carried a half-open createdAt
   // window since `T-DASH-NEWTODAY` needed the browser's day instead of the
-  // server's UTC one; the inbox now exposes that same window as a picker.
-  // Server-side for the same reason status and owner are: the DataTable's own
-  // filtering only ever sees the loaded page.
-  const [dateRange, setDateRange] = useState<DateRange | undefined>(() =>
-    rangeFromParams(searchParams.get('from'), searchParams.get('to')),
-  );
+  // server's UTC one; the inbox exposes that same window as a picker.
   const createdWindow = useMemo(() => createdWindowForRange(dateRange), [dateRange]);
-  // Server-side sort (T-SRVPG): the DataTable sorts client-side over the
-  // loaded page, which is wrong under server pagination. The page passes
-  // the sort column + direction to the API. Default: NO sort (undefined) -
-  // the server returns its natural/default ordering (overdue NEW first,
-  // then fresh NEW, then the rest, each most-recent) until the user
-  // explicitly picks a column.
-  const [sortBy, setSortBy] = useState<'updatedAt' | 'createdAt' | 'name' | undefined>(undefined);
-  const [sortDir, setSortDir] = useState<'asc' | 'desc' | undefined>(undefined);
 
   const filter = {
     projectId: projectId ?? undefined,
@@ -342,57 +341,28 @@ function LeadInboxPageInner() {
     setSelectedIds(next ? new Set(deletableRows.map((row) => row.id)) : new Set());
   };
 
-  function syncUrl(
-    nextQ: string,
-    owners: string[] = selectedOwners,
-    range: DateRange | undefined = dateRange,
-  ) {
-    const usp = new URLSearchParams();
-    if (nextQ.length >= 2) usp.set('q', nextQ);
-    if (owners.length > 0) usp.set('ownerId', owners.join(','));
-    // Created-date window as plain LOCAL days (from/to), so a shared or
-    // reloaded link means the same days for the next reader whatever their
-    // offset. See lib/lead-date-range.ts.
-    const days = rangeToParams(range);
-    if (days !== null) {
-      usp.set('from', days.from);
-      usp.set('to', days.to);
-    }
-    const qs = usp.toString();
-    void router.replace(qs.length > 0 ? `?${qs}` : '?', { scroll: false });
-  }
-
+  // Every filter change goes through `commit`, which is also the only thing that
+  // writes the URL. A new filter starts back at page 1: keeping page 4 of the
+  // old result set is how a filter change lands on an empty table.
   function applySearch(next: string) {
-    setSearch(next);
-    setPage(1); // a new search starts back at page 1
-    syncUrl(next); // URL carries the server-effective search (≥2 chars)
+    commit({ search: next, page: 1 });
   }
 
-  // ONE CLICK, ONE URL WRITE (2026-12-13). Clear used to call the three appliers
-  // in sequence, and the last one won: `applyOwners` rebuilt the query from
-  // `serverSearch`, which still held the search being cleared, so `q` went
-  // straight back into the address bar. The boxes emptied and the URL kept the
-  // search - and a reload or a back-navigation then filtered by it again.
+  // One click, one URL write (2026-12-13). Clear used to call the three appliers
+  // in sequence and the last one won: `applyOwners` rebuilt the query from a
+  // `serverSearch` that still held the term being cleared, so `q` went straight
+  // back into the address bar and a reload filtered by it again. Sort and page
+  // size survive on purpose - they are not filters.
   function clearFilters() {
-    setSearch('');
-    setPage(1);
-    setSelectedStates([]);
-    setSelectedOwners([]);
-    setDateRange(undefined);
-    // Not syncUrl('', []): this is the one place that knowingly leaves the URL
-    // with no filter parameters at all, whatever the closures still believe.
-    router.replace('?', { scroll: false });
+    commit({ search: '', states: [], owners: [], range: undefined, page: 1 });
   }
 
   function applyStates(next: string[]) {
-    setSelectedStates(next);
-    setPage(1); // a new filter starts back at page 1
+    commit({ states: next, page: 1 });
   }
 
   function applyOwners(next: string[]) {
-    setSelectedOwners(next);
-    setPage(1);
-    syncUrl(serverSearch ?? '', next);
+    commit({ owners: next, page: 1 });
   }
 
   // The picker hands back react-day-picker's DateRange (local midnights, and a
@@ -400,9 +370,7 @@ function LeadInboxPageInner() {
   // window is derived once in `createdWindow` so the query string and the
   // refetch key can never disagree.
   function applyDateRange(next: DateRange | undefined) {
-    setDateRange(next);
-    setPage(1); // a new filter starts back at page 1
-    syncUrl(serverSearch ?? '', selectedOwners, next);
+    commit({ range: next, page: 1 });
   }
 
   // A selection belongs to the rows the operator is looking at. Paging, sorting,
@@ -446,6 +414,16 @@ function LeadInboxPageInner() {
     selectedStates.length > 0 ||
     selectedOwners.length > 0 ||
     createdWindow !== null;
+
+  // ROUND TRIP (2026-12-18). A lead page is entered from this queue and left
+  // back to it, so the link carries the queue's own query: the detail page's
+  // "Leads" crumb and its post-delete redirect rebuild the list they were
+  // opened from. Without this, only the browser's Back button knew which slice
+  // the operator was reading - the crumb and the redirect always landed on an
+  // unfiltered queue.
+  const listQuery = leadListViewQuery(view);
+  const leadHref = (id: string) =>
+    withQuery(projectHref(orgSlug, projectSlug, `/leads/${id}`), listQuery);
 
   return (
     <div className="space-y-4">
@@ -569,22 +547,16 @@ function LeadInboxPageInner() {
           total={total}
           page={page}
           pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(1);
-          }}
+          onPageChange={(next) => commit({ page: next })}
+          onPageSizeChange={(size) => commit({ pageSize: size, page: 1 })}
           sortBy={sortBy}
           sortDir={sortDir}
-          onSortChange={(by, dir) => {
-            setSortBy(by);
-            setSortDir(dir);
-            setPage(1); // a new sort starts back at page 1
-          }}
+          onSortChange={(by, dir) => commit({ sortBy: by, sortDir: dir, page: 1 })}
           selectedStates={selectedStates}
           onStatesChange={applyStates}
           selectedOwners={selectedOwners}
           onOwnersChange={applyOwners}
+          leadHref={leadHref}
           ownerOptions={ownerOptions}
           canFilterByOwner={canFilterByOwner}
           dateRange={dateRange}
@@ -614,7 +586,8 @@ function LeadInboxPageInner() {
           }}
           onView={(row) => {
             if (projectId === null) return;
-            void router.push(projectHref(orgSlug, projectSlug, `/leads/${row.id}`));
+            // The queue the operator is reading travels with them (see leadHref).
+            void router.push(leadHref(row.id));
           }}
           canAssign={canAssign}
         />
@@ -793,6 +766,7 @@ function LeadTable({
   onStatesChange,
   selectedOwners,
   onOwnersChange,
+  leadHref,
   ownerOptions,
   canFilterByOwner,
   dateRange,
@@ -823,13 +797,15 @@ function LeadTable({
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
-  sortBy: 'updatedAt' | 'createdAt' | 'name' | undefined;
-  sortDir: 'asc' | 'desc' | undefined;
-  onSortChange: (by: 'updatedAt' | 'createdAt' | 'name', dir: 'asc' | 'desc') => void;
+  sortBy: LeadSortColumn | undefined;
+  sortDir: LeadSortDir | undefined;
+  onSortChange: (by: LeadSortColumn, dir: LeadSortDir) => void;
   selectedStates: string[];
   onStatesChange: (states: string[]) => void;
   selectedOwners: string[];
   onOwnersChange: (owners: string[]) => void;
+  /** Lead page href carrying this queue's own query, so the crumb returns here. */
+  leadHref: (id: string) => string;
   ownerOptions: Array<{ value: string; label: string }>;
   canFilterByOwner: boolean;
   /** Created-date filter: the picked range and its server-side window. */
@@ -1002,12 +978,7 @@ function LeadTable({
         enableSorting: true,
         cell: ({ row }) => (
           <div className="min-w-45">
-            <Button
-              as={Link}
-              variant="link"
-              href={projectHref(orgSlug, projectSlug, `/leads/${row.original.id}`)}
-              className="text-link"
-            >
+            <Button as={Link} variant="link" href={leadHref(row.original.id)} className="text-link">
               {row.original.name}
             </Button>
             {typeof row.original.phone === 'string' && row.original.phone.length > 0 ? (
@@ -1128,6 +1099,7 @@ function LeadTable({
       },
     ],
     [
+      leadHref,
       projectSlug,
       orgSlug,
       canDelete,
