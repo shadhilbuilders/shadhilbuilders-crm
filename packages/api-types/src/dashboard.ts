@@ -39,8 +39,39 @@ export const DashboardStatsQuerySchema = z.object({
    */
   visitsFrom: z.string().datetime({ offset: true }).optional(),
   visitsTo: z.string().datetime({ offset: true }).optional(),
+  /**
+   * The operator's day, for the follow-up lists - passed separately from the
+   * visits window even though the page sends the same instants today, because the
+   * two questions are independent: a manager may want the week's visits and only
+   * today's follow-ups. Same both-or-neither rule as above.
+   */
+  followUpsFrom: z.string().datetime({ offset: true }).optional(),
+  followUpsTo: z.string().datetime({ offset: true }).optional(),
 });
 export type DashboardStatsQuery = z.infer<typeof DashboardStatsQuerySchema>;
+
+/**
+ * One promised call-back, as the dashboard lists it (owner, 2026-12-18).
+ *
+ * `followUpAt` is the moment the customer asked for, written by the state
+ * transition into `Lead.followUpAt` and cleared the moment the lead leaves
+ * CALL_BACK. So a row here is ALWAYS live work: nothing already called back, won,
+ * lost or spam can appear in these lists.
+ */
+export const LeadFollowUpSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  phone: z.string(),
+  state: z.string(),
+  /** ISO instant of the promised call. */
+  followUpAt: z.string().datetime({ offset: true }),
+  ownerId: z.string(),
+  ownerName: z.string().nullable(),
+  /** The team's manager, when the lead files under a team that has one. */
+  managerName: z.string().nullable(),
+  projectId: z.string(),
+});
+export type LeadFollowUp = z.infer<typeof LeadFollowUpSchema>;
 
 /** A single pipeline bucket: lead status + count. */
 export const PipelineBucketSchema = z.object({
@@ -122,6 +153,24 @@ export const DashboardStatsSchema = z.object({
   teamPerformance: z.array(TeamPerformanceBucketSchema),
   visitsThisWeek: z.array(VisitsThisWeekBucketSchema),
   bookingsByStatus: z.array(BookingsByStatusBucketSchema),
+  /**
+   * Promised call-backs (owner, 2026-12-18): "show all follow ups leads and today
+   * follow ups leads on the dashboard for easy access".
+   *
+   * Two lists, not one filtered list, because they answer different questions:
+   * `today` is the day's work and belongs beside the visits, `all` is everything
+   * still outstanding for when a rep plans the week. `allCount` is the true total
+   * even when `all` is truncated, so the card can say "50 of 87" rather than
+   * showing a shortened list as if it were the whole queue.
+   */
+  followUps: z.object({
+    today: z.array(LeadFollowUpSchema),
+    all: z.array(LeadFollowUpSchema),
+    todayCount: z.number().int().min(0),
+    allCount: z.number().int().min(0),
+    /** True when `all` was cut to the page size. */
+    allTruncated: z.boolean(),
+  }),
 });
 export type DashboardStats = z.infer<typeof DashboardStatsSchema>;
 

@@ -244,6 +244,13 @@ export class DashboardService {
         };
       }
 
+      // The follow-up lists own the same day window semantics as the visits card:
+      // the caller's day when it sends one, the server's otherwise.
+      const followUpsWindow =
+        query.followUpsFrom !== undefined && query.followUpsTo !== undefined
+          ? { from: new Date(query.followUpsFrom), to: new Date(query.followUpsTo) }
+          : { from: todayStart, to: new Date(todayStart.getTime() + 24 * 60 * 60 * 1000) };
+
       // Run all aggregates in parallel (single round-trip, no N+1).
       const [
         newLeadsToday,
@@ -258,6 +265,7 @@ export class DashboardService {
         bookingsOnHold,
         bookingsByStatus,
         avgTimeToFirstTouch,
+        followUps,
       ] = await Promise.all([
         // newLeadsToday: created since local midnight AND still NEW
         // (T-STATUS-ONE-TRUTH, 2026-09-28).
@@ -346,6 +354,9 @@ export class DashboardService {
         // avgTimeToFirstTouch: avg minutes from Lead.createdAt to first
         // Activity (STATUS_CHANGE/CALL). null when no activity in scope.
         this.avgTimeToFirstTouch(txClient, leadWhere),
+        // Promise-keeping lists (2026-12-18): today's call-backs and everything
+        // still outstanding.
+        this.followUps(txClient, leadWhere, followUpsWindow),
       ]);
 
       const visitsThisWeek = visitsThisWeekBuckets.reduce((sum, b) => sum + b.count, 0);
@@ -416,8 +427,119 @@ export class DashboardService {
           status: g.status,
           count: g._count._all,
         })),
+        followUps,
       };
     });
+  }
+
+  /**
+   * The two follow-up lists (owner, 2026-12-18): "show all follow ups leads and
+   * today follow ups leads on the dashboard for easy access".
+   *
+   * WHY NO STATE FILTER IS NEEDED. `Lead.followUpAt` has exactly one writer, the
+   * state transition, which requires it on CALL_BACK and NULLs it on every other
+   * target. So `followUpAt != null` already means "a live appointment the customer
+   * asked for", and a lead that was called back, won, lost or spammed cannot be in
+   * these lists by construction. Adding `state: 'CALL_BACK'` here would be a second
+   * copy of that rule, and the copy is what drifts.
+   *
+   * `today` is the operator's day window (the page sends IST instants, the server
+   * runs UTC - passing the window is what keeps the list and the count on the same
+   * day, the 2026-12-04 lesson from the visits card). `all` is everything
+   * outstanding, soonest first, capped, with the true total beside it.
+   *
+   * Cost: two indexed reads on `Lead_followUpAt_idx` (partial in effect, since only
+   * CALL_BACK rows carry a value). One `user` lookup for the names, not a join per
+   * row.
+   */
+  private async followUps(
+    tx: PrismaClient,
+    leadWhere: Record<string, unknown>,
+    window: { from: Date; to: Date },
+  ): Promise<DashboardStats['followUps']> {
+    const FOLLOW_UP_PAGE = 50;
+    const dueWhere = { ...leadWhere, followUpAt: { not: null } };
+
+    const [todayRows, allRows, allCount] = await Promise.all([
+      tx.lead.findMany({
+        where: { ...dueWhere, followUpAt: { gte: window.from, lt: window.to } },
+        orderBy: { followUpAt: 'asc' },
+        take: FOLLOW_UP_PAGE,
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          state: true,
+          followUpAt: true,
+          ownerId: true,
+          teamId: true,
+          projectId: true,
+        },
+      }),
+      tx.lead.findMany({
+        where: dueWhere,
+        orderBy: { followUpAt: 'asc' },
+        take: FOLLOW_UP_PAGE,
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          state: true,
+          followUpAt: true,
+          ownerId: true,
+          teamId: true,
+          projectId: true,
+        },
+      }),
+      tx.lead.count({ where: dueWhere }),
+    ]);
+
+    // One lookup for every name on the page: owners, then the manager of each
+    // team named. Two queries, not 2N.
+    const ownerIds = [...new Set([...todayRows, ...allRows].map((r) => r.ownerId))];
+    const teamIds = [
+      ...new Set(
+        [...todayRows, ...allRows]
+          .map((r) => r.teamId)
+          .filter((id): id is string => typeof id === 'string'),
+      ),
+    ];
+    const [owners, teams] = await Promise.all([
+      ownerIds.length > 0
+        ? tx.user.findMany({
+            where: { id: { in: ownerIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([]),
+      teamIds.length > 0
+        ? tx.team.findMany({
+            where: { id: { in: teamIds } },
+            select: { id: true, manager: { select: { name: true } } },
+          })
+        : Promise.resolve([]),
+    ]);
+    const ownerName = new Map(owners.map((u) => [u.id, u.name]));
+    const managerName = new Map(teams.map((t) => [t.id, t.manager?.name ?? null]));
+
+    const toRow = (r: (typeof todayRows)[number]) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      state: r.state,
+      followUpAt: r.followUpAt!.toISOString(),
+      ownerId: r.ownerId,
+      ownerName: ownerName.get(r.ownerId) ?? null,
+      managerName: r.teamId === null ? null : (managerName.get(r.teamId) ?? null),
+      projectId: r.projectId,
+    });
+
+    return {
+      today: todayRows.map(toRow),
+      all: allRows.map(toRow),
+      todayCount: todayRows.length,
+      allCount,
+      allTruncated: allCount > allRows.length,
+    };
   }
 
   /**

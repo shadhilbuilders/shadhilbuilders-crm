@@ -22,13 +22,26 @@ import type { DashboardExceptions, DashboardStats } from '@shadhil/api-types';
  * browser's, and in IST those days are 5.5 hours apart: the card and the list
  * counted different visits for a third of every day.
  */
-export function useDashboardStats(projectId?: string, visitsWindow?: { from: string; to: string }) {
+export function useDashboardStats(
+  projectId?: string,
+  visitsWindow?: { from: string; to: string },
+  /**
+   * The operator's day for the FOLLOW-UP lists (2026-12-18). Separate from the
+   * visits window because the two questions are independent, even though the
+   * dashboard currently sends the same instants to both. Passing it at all is what
+   * keeps "today's follow-ups" on the reader's day rather than the container's UTC
+   * day, the defect the visits card was fixed for on 2026-12-04.
+   */
+  followUpsWindow?: { from: string; to: string },
+) {
   return useQuery({
     queryKey: [
       'dashboard-stats',
       projectId ?? null,
       visitsWindow?.from ?? null,
       visitsWindow?.to ?? null,
+      followUpsWindow?.from ?? null,
+      followUpsWindow?.to ?? null,
     ] as const,
     queryFn: ({ signal }) =>
       api<DashboardStats>(
@@ -36,6 +49,8 @@ export function useDashboardStats(projectId?: string, visitsWindow?: { from: str
           projectId,
           visitsFrom: visitsWindow?.from,
           visitsTo: visitsWindow?.to,
+          followUpsFrom: followUpsWindow?.from,
+          followUpsTo: followUpsWindow?.to,
         })}`,
         { signal },
       ),

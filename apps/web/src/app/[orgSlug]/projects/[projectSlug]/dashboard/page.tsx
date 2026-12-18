@@ -62,6 +62,7 @@ import {
 import { RecordTokenDialog, type RecordTokenTarget } from '@/components/bookings/RecordTokenDialog';
 import { KpiStrip, SectionCard, type Kpi } from '@/components/dashboard/dashboard-shared';
 import { todaysOpenVisits } from '@/lib/visit-status';
+import { FollowUpsCard } from '@/components/dashboard/FollowUpsCard';
 import { TodayVisitsCard } from '@/components/dashboard/TodayVisitsCard';
 import { LeadQueueRow, type QueueAction } from '@/components/dashboard/LeadQueueRow';
 import { PendingApprovalsCard } from '@/components/dashboard/PendingApprovalsCard';
@@ -247,7 +248,10 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
   // The KPI card and the list below it must answer about the SAME day: `today`
   // is the browser's day (the operator's), and passing it to the stats query is
   // what stops the card counting the server's UTC day (2026-12-04).
-  const statsQuery = useDashboardStats(projectId ?? undefined, today);
+  // The same day window feeds the follow-up lists: "today" has to mean the
+  // reader's day on every card, or one list rolls over at 18:30Z and the other at
+  // midnight IST (the 2026-12-04 visits bug).
+  const statsQuery = useDashboardStats(projectId ?? undefined, today, today);
   const stats = statsQuery.data;
 
   /**
@@ -613,6 +617,19 @@ function WorkQueue({ role, userName }: { role: Role; userName: string }) {
           visits={visits}
           isLoading={visitsQuery.isLoading}
           isExec={isExec}
+          orgSlug={orgSlug}
+          projectSlug={projectSlug}
+        />
+      ) : null}
+
+      {/* The promises: today's call-backs, then everything outstanding (owner,
+          2026-12-18). Above the approvals because a promised call has a time on it
+          and a booking holds no clock, and hidden on the visits/overdue tabs for the
+          same reason the queue is: those tabs are a single-answer view. */}
+      {filter === 'all' || filter === 'new' ? (
+        <FollowUpsCard
+          followUps={statsQuery.data?.followUps}
+          isLoading={statsQuery.isLoading}
           orgSlug={orgSlug}
           projectSlug={projectSlug}
         />
