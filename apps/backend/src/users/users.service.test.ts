@@ -105,6 +105,9 @@ function makeService(opts: StubOptions = {}) {
   const accountUpdate = vi.fn().mockResolvedValue({});
   const userUpdate = vi.fn().mockResolvedValue({});
   const auditCreate = vi.fn().mockResolvedValue({});
+  // 2026-12-18: a password change ends every session that password authorised.
+  // The purge is a session.deleteMany inside the same transaction as the write.
+  const sessionDeleteMany = vi.fn().mockResolvedValue({ count: 2 });
   // The audit row is created via withRlsContext's tx callback -
   // withRlsContext first calls tx.$executeRawUnsafe('SET LOCAL ...')
   // for the actor claim, then invokes our callback with the same tx.
@@ -129,6 +132,10 @@ function makeService(opts: StubOptions = {}) {
       findUnique: vi.fn().mockResolvedValue(null),
     },
     auditLog: { create: auditCreate },
+    // users.profile step 4 writes the credential and purges every session in
+    // ONE transaction, so both delegates have to hang off this tx.
+    account: { findUnique: accountFindUnique, update: accountUpdate },
+    session: { deleteMany: sessionDeleteMany },
     $executeRawUnsafe: vi.fn().mockResolvedValue(undefined),
   };
   const fakeClient = {
@@ -152,6 +159,7 @@ function makeService(opts: StubOptions = {}) {
       accountUpdate,
       userUpdate,
       auditCreate,
+      sessionDeleteMany,
     },
   };
 }
@@ -192,6 +200,13 @@ describe('changePassword - happy path (self)', () => {
       where: { id: telecallerActor.sub },
       data: { mustChangePassword: false },
     });
+    // Every session the OLD password authorised is gone (owner, 2026-12-18: "make
+    // sure all the previously logged in session needs to removed or invalid, and
+    // force the user to login again"). Without this the rotation is cosmetic: the
+    // cookie a shared handset already holds keeps working.
+    expect(mocks.sessionDeleteMany).toHaveBeenCalledWith({
+      where: { userId: telecallerActor.sub },
+    });
     // Audit row written - we use the wrapped $transaction stub so
     // the audit is asserted to exist.
     expect(mocks.auditCreate).toHaveBeenCalledWith(
@@ -202,7 +217,9 @@ describe('changePassword - happy path (self)', () => {
           entityType: 'User',
           entityId: telecallerActor.sub,
           before: { mustChangePassword: true },
-          after: { mustChangePassword: false },
+          // `sessionsRevoked` records how many logins the rotation ended: that is the
+          // question asked after an account takeover, and the number this change makes non-zero.
+          after: { mustChangePassword: false, sessionsRevoked: 2 },
         }),
       }),
     );

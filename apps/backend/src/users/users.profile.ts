@@ -278,28 +278,48 @@ export class UsersProfile extends UsersBase {
       throw new BadRequestException('Current password is incorrect');
     }
 
-    // 4. Hash the new password + flip mustChangePassword. Bare client
-    // is correct here - User/Account are auth tables without FORCE
-    // RLS (same precedent as create()).
-    await this.client.account.update({
-      where: {
-        providerId_accountId: {
-          providerId: 'credential',
-          accountId: target.id,
+    // 4. Hash the new password, flip mustChangePassword, and END EVERY SESSION
+    // THAT PASSWORD AUTHORISED - all in one transaction, so the credential and
+    // the sessions it no longer backs can never disagree.
+    //
+    // Owner ruling 2026-12-18: "when user/admin change the password of the user,
+    // make sure all the previously logged in session needs to removed or invalid,
+    // and force the user to login again". A `Session` row is the only thing the
+    // BFF can mint an API token from, so deleting them ends the login on every
+    // browser and device at its next request - including the actor's own, when
+    // they changed their own password. That is the point: a shared telecaller
+    // handset must not keep working with a password an admin just rotated, and a
+    // locked-out user's old devices must not survive the reset that locked them
+    // out. Rotating a password while leaving the sessions alive makes the whole
+    // act cosmetic.
+    //
+    // Bare client is correct here - User/Account/Session are auth tables without
+    // FORCE RLS (same precedent as create()).
+    const sessionsRevoked = await this.client.$transaction(async (tx) => {
+      await tx.account.update({
+        where: {
+          providerId_accountId: {
+            providerId: 'credential',
+            accountId: target.id,
+          },
         },
-      },
-      data: {
-        password: hashPassword(dto.newPassword),
-        issuer: 'local:credential',
-      },
-    });
-    await this.client.user.update({
-      where: { id: target.id },
-      data: { mustChangePassword: false },
+        data: {
+          password: hashPassword(dto.newPassword),
+          issuer: 'local:credential',
+        },
+      });
+      await tx.user.update({
+        where: { id: target.id },
+        data: { mustChangePassword: false },
+      });
+      const purged = await tx.session.deleteMany({ where: { userId: target.id } });
+      return purged.count;
     });
 
     // 5. Audit row in the actor's RLS context so the AuditLog policy
-    // admits the insert (it gates on app.user_id).
+    // admits the insert (it gates on app.user_id). `sessionsRevoked` is recorded
+    // because "was anyone still signed in as them" is the question asked after
+    // an account takeover.
     await withRlsContext(this.client, rlsContextFrom(actor), async (tx) => {
       await tx.auditLog.create({
         data: {
@@ -309,8 +329,8 @@ export class UsersProfile extends UsersBase {
           entityType: 'User',
           entityId: target.id,
           before: { mustChangePassword: target.mustChangePassword },
-          after: { mustChangePassword: false },
-          reason: `password changed by ${actor.email} (${actor.role})`,
+          after: { mustChangePassword: false, sessionsRevoked },
+          reason: `password changed by ${actor.email} (${actor.role}); ${sessionsRevoked} session(s) signed out`,
         },
       });
     });
