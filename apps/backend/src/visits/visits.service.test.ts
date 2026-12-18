@@ -1029,10 +1029,16 @@ describe.skipIf(!HAS_DB)('VisitsService.create - which leads accept a visit', ()
     'BOOKING_INITIATED',
     'WON',
     'LOST',
-    'RNR',
     // SPAM (2026-12-17) joined the terminal states, so a visit cannot be booked on
     // a spam lead - the same rule the server applies through isTerminalLeadState.
     'SPAM',
+    // Call-attempt outcomes (2026-12-18). A visit is scheduled from VISIT_REQUESTED;
+    // "nobody picked up" and "call me back at 6" are not requests for a visit, so
+    // these refuse. They are NOT terminal any more, which is why they are listed
+    // here explicitly rather than riding in on the terminal rule.
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
   ];
 
   it('the two lists are exhaustive over every LeadState', () => {

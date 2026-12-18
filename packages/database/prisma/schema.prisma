@@ -74,6 +74,27 @@ enum LeadState {
   WON
   LOST
   RNR
+  // CALL ATTEMPT OUTCOMES (owner, 2026-12-18): "i want both Unresponsive and RNR
+  // status for the leads and for call back status, user should enter the date of
+  // the follow up".
+  //
+  // Three outcomes of a dial, three different next actions, so three states:
+  //
+  //   RNR           the call RANG and nobody picked up ("ring no response"). The
+  //                 rep tries again later; no appointment was made.
+  //   UNRESPONSIVE  the customer was reached and went quiet mid-conversation, or
+  //                 stopped answering across attempts. Also a retry, but the
+  //                 signal a manager reads is "we are losing this one".
+  //   CALL_BACK     the customer ASKED to be called back at a particular time.
+  //                 Requires `Lead.followUpAt`; that date is what the dashboard's
+  //                 follow-up lists count down to.
+  //
+  // All three used to collapse into RNR - one label ("Unresponsive"), one meaning,
+  // and RNR was TERMINAL, so a rep who logged a ring-out could never call the
+  // number again without an admin. These three are LIVE states: the lead stays in
+  // the queue and the rep can move it on to CONTACTED/VISIT_REQUESTED/LOST.
+  UNRESPONSIVE
+  CALL_BACK
   RESCHEDULED
   NO_SHOW
   // T-LEAD-SPAM (2026-12-17, owner): the number messaged a promotion, an offer or
@@ -1236,6 +1257,15 @@ model Lead {
   // Drives the every-1-hour cadence: the cron only re-pushes leads whose last
   // stamp is older than 1h (or NULL).
   lastOverduePushedAt DateTime?
+  // CALL-BACK APPOINTMENT (owner, 2026-12-18): the moment the customer asked to be
+  // called back, written when a rep moves the lead to CALL_BACK (the transition is
+  // refused without it). Null on every other state, and cleared when the lead
+  // leaves CALL_BACK, so "follow-ups" never lists a lead that was already called
+  // back or that moved on.
+  //
+  // A timestamp, not a date: "call me after 6" is a real instruction, and the
+  // dashboard's "today" list has to keep a 9am appointment ahead of an 8pm one.
+  followUpAt          DateTime?
 
   owner             User               @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   coOwner           User?              @relation("LeadCoOwner", fields: [coOwnerId], references: [id], onDelete: SetNull)
@@ -1266,6 +1296,10 @@ model Lead {
   @@index([state])
   @@index([projectId])
   @@index([createdAt])
+  /// Call-back follow-ups: the dashboard counts and lists by due date, and the
+  /// inbox filters on it. Partial in effect (only CALL_BACK rows carry a value),
+  /// so the index stays small however many leads exist.
+  @@index([followUpAt])
 }
 
 // A single observation about a lead, priced by evidence rather than by a

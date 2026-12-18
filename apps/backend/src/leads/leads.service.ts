@@ -1084,6 +1084,9 @@ export class LeadsService {
           coOwnerId: true,
           teamId: true,
           projectId: true,
+          // Call-back appointment (2026-12-18): the detail page shows it, and the
+          // transition that sets it is the only writer.
+          followUpAt: true,
           createdAt: true,
           updatedAt: true,
           owner: { select: { name: true } },
@@ -1114,6 +1117,7 @@ export class LeadsService {
         coOwnerName: row.coOwner?.name ?? null,
         teamId: row.teamId,
         projectId: row.projectId,
+        followUpAt: row.followUpAt === null ? null : row.followUpAt.toISOString(),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         marketingConsent: consent === null ? 'never-asked' : consent.granted ? 'granted' : 'denied',
@@ -2714,9 +2718,30 @@ export class LeadsService {
       };
     }
 
+    // CALL-BACK APPOINTMENT (owner, 2026-12-18): "for call back status, user should
+    // enter the date of the follow up". The date is the whole content of that state -
+    // a Call back with no time is a lead that never resurfaces on the dashboard - so
+    // it is required there and refused everywhere else. Refusing it elsewhere matters
+    // just as much: a stale `followUpAt` left on a CONTACTED lead would keep it in the
+    // follow-up lists for ever.
+    if (dto.toState === 'CALL_BACK' && dto.followUpAt === undefined) {
+      throw new BadRequestException(
+        'A call-back needs the date and time the customer asked for (followUpAt)',
+      );
+    }
+    if (dto.toState !== 'CALL_BACK' && dto.followUpAt !== undefined) {
+      throw new BadRequestException('followUpAt is only accepted when moving a lead to Call back');
+    }
+
     const updated = await tx.lead.update({
       where: { id: existing.id },
-      data: { state: dto.toState },
+      data: {
+        state: dto.toState,
+        // Set on Call back, cleared on the way out. One field, one writer, so the
+        // dashboard's follow-up counts can never list a lead that was already called
+        // back or that moved on.
+        followUpAt: dto.toState === 'CALL_BACK' ? new Date(dto.followUpAt as string) : null,
+      },
       select: {
         id: true,
         name: true,
@@ -2726,6 +2751,7 @@ export class LeadsService {
         state: true,
         source: true,
         ownerId: true,
+        followUpAt: true,
         createdAt: true,
         updatedAt: true,
         owner: { select: { name: true } },
@@ -2741,7 +2767,10 @@ export class LeadsService {
         entityType: 'Lead',
         entityId: updated.id,
         before: { state: existing.state },
-        after: { state: updated.state },
+        after: {
+          state: updated.state,
+          ...(updated.followUpAt === null ? {} : { followUpAt: updated.followUpAt.toISOString() }),
+        },
         reason: dto.reason ?? `state change by ${actor.email} (${actor.role})`,
       },
     });

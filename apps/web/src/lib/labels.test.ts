@@ -47,9 +47,18 @@ describe('lib/labels', () => {
       const label = labelFor('lead', value);
       expect(label.length).toBeGreaterThan(0);
       // Reject the raw enum leaking to the UI (the original bug T11 fixes).
-      expect(label).not.toBe(value);
-      // Reject ALL_CAPS or SHOUTY_SNAKE (the original bug).
-      expect(label).not.toMatch(/^[A-Z_]+$/);
+      //
+      // RNR is the one deliberate exception (owner, 2026-12-18): "i want both
+      // Unresponsive and RNR status" - the acronym IS the word a telecaller uses for
+      // a call that rang out, and giving it a friendlier synonym would be the same
+      // mistake this rule exists to catch (two labels, one state, no difference). It
+      // is mapped EXPLICITLY, which is what the rule is really testing.
+      if (value !== 'RNR') {
+        expect(label).not.toBe(value);
+        // Reject ALL_CAPS or SHOUTY_SNAKE (the original bug). Same exemption: an
+        // acronym a telecaller actually says is not an unmapped enum leaking out.
+        expect(label).not.toMatch(/^[A-Z_]+$/);
+      }
     });
 
     it('contains the explicit §9.1 mappings', () => {
@@ -63,7 +72,13 @@ describe('lib/labels', () => {
         BOOKING_INITIATED: 'Booking in progress',
         WON: 'Won 🎉',
         LOST: 'Lost',
-        RNR: 'Unresponsive',
+        // Owner, 2026-12-18: both statuses exist, and each keeps its own word.
+        // RNR is a call that rang out; "Unresponsive" is the state that means the
+        // customer went quiet. The label used to be shared by one state.
+        RNR: 'RNR',
+        UNRESPONSIVE: 'Unresponsive',
+        // The call-back appointment state; its date is Lead.followUpAt.
+        CALL_BACK: 'Call back',
         // autoplan 2026-09-07: full 12-state coverage (visit-outcome
         // states are also lead states; same friendly labels).
         RESCHEDULED: 'Postponed',

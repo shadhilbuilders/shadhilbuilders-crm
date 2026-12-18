@@ -31,23 +31,69 @@ import {
 
 const ROLES: readonly Role[] = ['OWNER', 'ADMIN', 'MANAGER', 'TELECALLER', 'SALES_EXEC'];
 
-const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
+// Terminal = finished. RNR left this list on 2026-12-18: a ring-out is an attempt,
+// not a verdict, and the retry loop below is what the owner asked for.
+const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'SPAM'];
 
 // The transition table mirrored from the source. Duplicated deliberately
 // (the test is the spec) - if the source drifts the test fails loudly.
 const ALLOWED_EDGES: Readonly<Record<LeadState, readonly LeadState[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
-  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
-  NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
+  CONTACTED: [
+    'NEW',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_REQUESTED: [
+    'CONTACTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_SCHEDULED: [
+    'VISIT_REQUESTED',
+    'VISITED',
+    'NO_SHOW',
+    'RESCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
+  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  NEGOTIATION: [
+    'VISITED',
+    'VISIT_REQUESTED',
+    'BOOKING_INITIATED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
   BOOKING_INITIATED: ['NEGOTIATION', 'WON', 'LOST'],
   WON: [],
   LOST: [],
-  RNR: [],
-  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  RNR: ['CONTACTED', 'VISIT_REQUESTED', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
+  UNRESPONSIVE: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'CALL_BACK', 'LOST', 'SPAM'],
+  CALL_BACK: [
+    'CONTACTED',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'LOST',
+    'SPAM',
+  ],
+  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
   SPAM: ['NEW'],
 };
 
@@ -180,6 +226,11 @@ describe('canTransition - TELECALLER lane (both lanes, 2026-12-08)', () => {
     'VISITED',
     'NEGOTIATION',
     'BOOKING_INITIATED',
+    // Call-attempt outcomes (2026-12-18) belong to whoever dials, so a rep can
+    // leave them without an admin.
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
   ];
   // The visit handoff (VISIT_SCHEDULED → VISITED) is NOT reserved from the
   // telecaller any more: 2026-12-04 (owner) "a telecaller can do the work for a
@@ -310,9 +361,19 @@ describe('canTransition - SALES_EXEC lane (VISITED → BOOKING_INITIATED)', () =
 });
 
 describe('allowedNextStates - UI helper', () => {
-  it('TELECALLER on NEW sees CONTACTED, VISIT_REQUESTED, RNR, LOST, SPAM', () => {
+  it('TELECALLER on NEW sees the pipeline moves plus every call-attempt outcome', () => {
+    // 2026-12-18: the three attempt outcomes are buttons on a NEW lead, because the
+    // first thing a rep does is dial. Order follows TRANSITIONS['NEW'].
     const next = allowedNextStates('NEW', 'TELECALLER');
-    expect(next).toEqual(['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM']);
+    expect(next).toEqual([
+      'CONTACTED',
+      'VISIT_REQUESTED',
+      'RNR',
+      'UNRESPONSIVE',
+      'CALL_BACK',
+      'LOST',
+      'SPAM',
+    ]);
   });
 
   it('SALES_EXEC on NEW sees nothing (out of lane)', () => {
@@ -417,7 +478,7 @@ describe('TELECALLER_WORKLOAD_STATES', () => {
   });
 
   it('frees the telecaller on every terminal state', () => {
-    for (const state of ['WON', 'LOST', 'RNR', 'SPAM'] as const) {
+    for (const state of ['WON', 'LOST', 'SPAM'] as const) {
       expect(TELECALLER_WORKLOAD_STATES).not.toContain(state);
     }
   });
@@ -425,10 +486,11 @@ describe('TELECALLER_WORKLOAD_STATES', () => {
   it('covers every state exactly once - no state is silently unclassified', () => {
     // If a state is added to LeadState and forgotten here, this fails: the
     // choice is deliberate, not by omission.
+    // RNR / UNRESPONSIVE / CALL_BACK ARE workload (2026-12-18): "call me back at 6"
+    // is the rep's next action, so the only states that free capacity are the
+    // booking gate and the terminal ones.
     expect([...TELECALLER_WORKLOAD_STATES].sort()).toEqual(
-      LEAD_STATES.filter(
-        (s) => !['BOOKING_INITIATED', 'WON', 'LOST', 'RNR', 'SPAM'].includes(s),
-      ).sort(),
+      LEAD_STATES.filter((s) => !['BOOKING_INITIATED', 'WON', 'LOST', 'SPAM'].includes(s)).sort(),
     );
   });
 });

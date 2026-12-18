@@ -49,11 +49,17 @@ import type { LeadState } from './enums';
  * it must not sit in an overdue count. Its own state also makes spam volume
  * countable per number and per campaign, which LOST could never do.
  *
+ * RNR LEFT this list on 2026-12-18 (owner: "i want both Unresponsive and RNR
+ * status ... and for call back status, user should enter the date of the follow
+ * up"). A call that rang out is not a finished deal - the rep calls again. Keeping
+ * it terminal meant a telecaller could not reopen their own lead after a ring-out,
+ * and the follow-up workflow below cannot exist on a state nobody can leave.
+ *
  * Callers that still spell the list out in raw SQL (`NOT IN ('WON','LOST','RNR')`)
  * are a drift bug waiting to happen; that was true in the exceptions inbox and is
  * fixed there. New code must use this constant.
  */
-export const TERMINAL_LEAD_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
+export const TERMINAL_LEAD_STATES: readonly LeadState[] = ['WON', 'LOST', 'SPAM'];
 
 /** True when the lead is finished and should be excluded from active counts. */
 export function isTerminalLeadState(state: string | null | undefined): boolean {
@@ -65,21 +71,68 @@ export function isTerminalLeadState(state: string | null | undefined): boolean {
  *
  * A strict subset of {@link TERMINAL_LEAD_STATES}, and the distinction is not
  * pedantry: `WON` is finished but REALISED (the unit is booked and a handover or
- * site meeting may still be pending), whereas `LOST`/`RNR`/`SPAM` are finished and
- * DEAD. Work attached to a dead deal can be closed automatically; work attached
- * to a won one cannot, because cancelling it would destroy something real.
+ * site meeting may still be pending), whereas `LOST`/`SPAM` are finished and DEAD.
+ * Work attached to a dead deal can be closed automatically; work attached to a
+ * won one cannot, because cancelling it would destroy something real.
  *
  * This exists because the two were conflated once already: a cascade guarded by
  * `isTerminalLeadState` silently cancelled the handover visit on every won deal,
  * which is exactly what this predicate prevents. Use `isTerminalLeadState` for
  * "leave it out of a needs-attention count" and `isDeadLeadState` for "close what
  * is attached to it".
+ *
+ * RNR left this list on 2026-12-18 with the states above: a ring-out no longer
+ * cancels the customer's booked site visit.
  */
-export const DEAD_LEAD_STATES: readonly LeadState[] = ['LOST', 'RNR', 'SPAM'];
+export const DEAD_LEAD_STATES: readonly LeadState[] = ['LOST', 'SPAM'];
 
 /** True when the deal is dead and attached work should be closed. */
 export function isDeadLeadState(state: string | null | undefined): boolean {
   return typeof state === 'string' && (DEAD_LEAD_STATES as readonly string[]).includes(state);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Call-attempt outcomes + the call-back appointment (owner, 2026-12-18)
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The three ways a dial can end without a pipeline move. Unlike the terminal
+ * states these are LIVE: the rep calls again and moves the lead on from here.
+ *
+ * They are grouped because the queue asks one question about all three - "does this
+ * lead need another attempt?" - and because the dashboard counts them together as
+ * work in hand.
+ */
+export const CALL_ATTEMPT_STATES: readonly LeadState[] = ['RNR', 'UNRESPONSIVE', 'CALL_BACK'];
+
+/** The one attempt outcome that carries a date (`Lead.followUpAt`). */
+export const CALL_BACK_STATE: LeadState = 'CALL_BACK';
+
+/** True for RNR / UNRESPONSIVE / CALL_BACK - dialled, not advanced. */
+export function isCallAttemptState(state: string | null | undefined): boolean {
+  return typeof state === 'string' && (CALL_ATTEMPT_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * Is this lead's call-back due by `now`?
+ *
+ * One predicate for the dashboard's "today's follow-ups", the inbox filter and any
+ * count, because three surfaces answering "who do I call now" with three different
+ * rules is the defect this file exists to prevent. A lead with no appointment is
+ * never due: only CALL_BACK carries one, and the transition that sets it refuses to
+ * run without a date.
+ */
+export function isFollowUpDue(
+  lead: { state?: string | null; followUpAt?: Date | string | null },
+  now: Date | number = new Date(),
+): boolean {
+  if (lead.state !== CALL_BACK_STATE) return false;
+  const raw = lead.followUpAt;
+  if (raw === null || raw === undefined) return false;
+  const at = raw instanceof Date ? raw.getTime() : new Date(raw).getTime();
+  if (Number.isNaN(at)) return false;
+  const nowMs = now instanceof Date ? now.getTime() : now;
+  return at <= nowMs;
 }
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -14,18 +14,64 @@
  * server still wins. Re-verify on every backend state-machine change.
  */
 export const TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
-  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
-  NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
+  CONTACTED: [
+    'NEW',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_REQUESTED: [
+    'CONTACTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_SCHEDULED: [
+    'VISIT_REQUESTED',
+    'VISITED',
+    'NO_SHOW',
+    'RESCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
+  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  NEGOTIATION: [
+    'VISITED',
+    'VISIT_REQUESTED',
+    'BOOKING_INITIATED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
   BOOKING_INITIATED: ['NEGOTIATION', 'WON', 'LOST'],
   WON: [],
   LOST: [],
-  RNR: [],
-  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  // The retry loop (2026-12-18): RNR / UNRESPONSIVE / CALL_BACK all come back into
+  // the pipeline, so the buttons exist for the rep who just logged the attempt.
+  RNR: ['CONTACTED', 'VISIT_REQUESTED', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
+  UNRESPONSIVE: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'CALL_BACK', 'LOST', 'SPAM'],
+  CALL_BACK: [
+    'CONTACTED',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'LOST',
+    'SPAM',
+  ],
+  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
   // SPAM's only exit is the undo to NEW (owner decision, 2026-12-17). A spam lead
   // never resumes mid-pipeline; a wrong verdict starts the lead over.
   SPAM: ['NEW'],
@@ -73,6 +119,12 @@ export const BACKWARD_ONE_STEP: Readonly<Record<string, string>> = {
   VISITED: 'VISIT_REQUESTED',
   NO_SHOW: 'VISIT_REQUESTED',
   RESCHEDULED: 'VISIT_REQUESTED',
+  // Call-attempt outcomes (2026-12-18): the rollback from an attempt is "we got
+  // through after all", i.e. back to Talked. Rendering it as a Move back keeps the
+  // retry readable instead of burying it among the forward edges.
+  RNR: 'CONTACTED',
+  UNRESPONSIVE: 'CONTACTED',
+  CALL_BACK: 'CONTACTED',
 };
 
 /**
@@ -171,7 +223,7 @@ export function canRoleOwnState(state: string | undefined, role: string): boolea
  * a non-admin undo (see TRANSITIONS), so "no outgoing edges" is now exactly true
  * for WON/LOST/RNR and true for SPAM apart from that one edge.
  */
-export const TERMINAL_STATES: readonly string[] = ['WON', 'LOST', 'RNR', 'SPAM'];
+export const TERMINAL_STATES: readonly string[] = ['WON', 'LOST', 'SPAM'];
 
 /**
  * Where an admin may reopen a terminal lead. VISIT_SCHEDULED is left out on

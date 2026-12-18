@@ -72,6 +72,13 @@ const LEAD_STATE_TONE_BY_STATE: Readonly<Record<LeadState, TEventColor>> = {
   WON: 'green',
   LOST: 'red',
   RNR: 'gray',
+  // Call-attempt outcomes (2026-12-18): all three read as "parked, not progressed" -
+  // grey, the same as a NEW lead nobody has reached. None of them is red: a ring-out
+  // is not a lost deal, and a Call back is an appointment the customer asked for.
+  // CALL_BACK carries the date separately (`Lead.followUpAt`), which is where its
+  // urgency is expressed; a colour cannot say "due at 6pm".
+  UNRESPONSIVE: 'gray',
+  CALL_BACK: 'gray',
   RESCHEDULED: 'yellow',
   NO_SHOW: 'red',
   // SPAM is grey on purpose: not an alarm, not a result. It reads as "filed and

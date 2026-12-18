@@ -37,6 +37,9 @@ export const LEAD_STATES = [
   'WON',
   'LOST',
   'RNR',
+  // Call-attempt outcomes (owner, 2026-12-18) - see the enum note in schema.prisma.
+  'UNRESPONSIVE',
+  'CALL_BACK',
   'RESCHEDULED',
   'NO_SHOW',
   'SPAM',
@@ -45,32 +48,95 @@ export const LEAD_STATES = [
 /**
  * States that are reachable FROM the given state. NO_SHOW and RESCHEDULED
  * route back to VISIT_SCHEDULED (the re-engagement loop in Model C); the
- * terminal trio (WON/LOST/RNR) has no outgoing edges for non-Admin roles.
+ * terminal trio (WON/LOST/SPAM) has no outgoing edges for non-Admin roles.
+ *
+ * THE CALL-ATTEMPT LOOP (2026-12-18). RNR, UNRESPONSIVE and CALL_BACK are outcomes
+ * of a dial, not stages of a deal, so every live state can reach all three and all
+ * three come straight back into the pipeline. Before this, RNR was terminal: a
+ * telecaller who logged a ring-out needed an admin to reopen the lead they had just
+ * tried to call. CALL_BACK additionally requires `followUpAt`.
  */
 const TRANSITIONS: Readonly<Record<LeadState, readonly LeadState[]>> = {
-  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'LOST', 'SPAM'],
+  NEW: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
   // Backward edges (2026-10-09): one step back on the pipeline, plus the
   // "request visit again" loop (VISITED/NEGOTIATION -> VISIT_REQUESTED).
   // VISITED -> VISIT_SCHEDULED is deliberately absent: Visit booked is only
   // reachable by scheduling a visit, never by a bare state flip.
-  CONTACTED: ['NEW', 'VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_REQUESTED: ['CONTACTED', 'VISIT_SCHEDULED', 'RNR', 'LOST', 'SPAM'],
-  VISIT_SCHEDULED: ['VISIT_REQUESTED', 'VISITED', 'NO_SHOW', 'RESCHEDULED', 'RNR', 'LOST'],
-  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'LOST'],
-  NEGOTIATION: ['VISITED', 'VISIT_REQUESTED', 'BOOKING_INITIATED', 'RNR', 'LOST'],
+  CONTACTED: [
+    'NEW',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_REQUESTED: [
+    'CONTACTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+    'SPAM',
+  ],
+  VISIT_SCHEDULED: [
+    'VISIT_REQUESTED',
+    'VISITED',
+    'NO_SHOW',
+    'RESCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
+  VISITED: ['NEGOTIATION', 'VISIT_REQUESTED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  NEGOTIATION: [
+    'VISITED',
+    'VISIT_REQUESTED',
+    'BOOKING_INITIATED',
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
+    'LOST',
+  ],
   BOOKING_INITIATED: ['NEGOTIATION', 'WON', 'LOST'],
   WON: [], // terminal
   LOST: [], // terminal
-  RNR: [], // terminal
-  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
-  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'LOST'],
+  // The retry loop. "Nobody picked up" and "we reached them and lost the thread"
+  // both end in another call: we got through (CONTACTED), they want a visit
+  // (VISIT_REQUESTED), they named a time (CALL_BACK), the other attempt outcome, or
+  // the deal is gone. No admin needed - that is the whole point of the change.
+  RNR: ['CONTACTED', 'VISIT_REQUESTED', 'UNRESPONSIVE', 'CALL_BACK', 'LOST', 'SPAM'],
+  UNRESPONSIVE: ['CONTACTED', 'VISIT_REQUESTED', 'RNR', 'CALL_BACK', 'LOST', 'SPAM'],
+  // Keep the appointment, or log what actually happened instead.
+  CALL_BACK: [
+    'CONTACTED',
+    'VISIT_REQUESTED',
+    'VISIT_SCHEDULED',
+    'RNR',
+    'UNRESPONSIVE',
+    'LOST',
+    'SPAM',
+  ],
+  RESCHEDULED: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
+  NO_SHOW: ['VISIT_REQUESTED', 'VISIT_SCHEDULED', 'RNR', 'UNRESPONSIVE', 'CALL_BACK', 'LOST'],
   // SPAM's ONLY exit is the undo to NEW (D3, 2026-12-17). A spam lead never
   // resumes mid-pipeline: if the number turns out to be real, it starts over as
   // a fresh NEW rather than reappearing as a half-worked deal nobody called.
   SPAM: ['NEW'],
 };
 
-const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'RNR', 'SPAM'];
+/**
+ * Terminal = finished. RNR left this list on 2026-12-18 (owner: RNR and Unresponsive
+ * are separate statuses, and a call-back carries a date): a ring-out is not a
+ * finished deal, and leaving it here is what made it admin-only to reopen.
+ *
+ * Pinned against `TERMINAL_LEAD_STATES` in @shadhil/api-types by
+ * leads.state-machine.test.ts - the dashboard's SQL reads the api-types copy.
+ */
+const TERMINAL_STATES: readonly LeadState[] = ['WON', 'LOST', 'SPAM'];
 
 /**
  * Role-scoping per DESIGN.md §3 ownership rules:
@@ -185,6 +251,12 @@ function canRoleTransition(from: LeadState, to: LeadState, role: Role): boolean 
     'VISIT_SCHEDULED',
     'RESCHEDULED',
     'NO_SHOW',
+    // 2026-12-18: the retry loop belongs to whoever is dialling. Without these
+    // three a rep could mark a lead RNR and then be unable to mark it CONTACTED on
+    // the next call - the exact dead end this change removes.
+    'RNR',
+    'UNRESPONSIVE',
+    'CALL_BACK',
   ];
   const execLane: readonly LeadState[] = ['VISITED', 'NEGOTIATION', 'BOOKING_INITIATED'];
   if (role === 'TELECALLER') {
@@ -342,6 +414,12 @@ export const TELECALLER_WORKLOAD_STATES: readonly LeadState[] = [
   'NEGOTIATION',
   'RESCHEDULED',
   'NO_SHOW',
+  // 2026-12-18: an attempt outcome and an appointment are still work owed by the
+  // rep who holds the lead - "call me back at 6" is the next action. Counting them
+  // as nothing would let a telecaller park every lead and read as empty.
+  'RNR',
+  'UNRESPONSIVE',
+  'CALL_BACK',
 ];
 
 export function canRoleOwnState(state: LeadState, role: Role): boolean {
@@ -361,11 +439,26 @@ export function canRoleOwnState(state: LeadState, role: Role): boolean {
       state === 'NO_SHOW' ||
       state === 'VISITED' ||
       state === 'NEGOTIATION' ||
-      state === 'BOOKING_INITIATED'
+      state === 'BOOKING_INITIATED' ||
+      // 2026-12-18: a reassign must be able to hand over a lead that is waiting on
+      // a ring-back. Refusing these made a call-back lead unassignable by the one
+      // person who could work it.
+      state === 'RNR' ||
+      state === 'UNRESPONSIVE' ||
+      state === 'CALL_BACK'
     );
   }
   if (role === 'SALES_EXEC') {
-    return state === 'VISITED' || state === 'NEGOTIATION' || state === 'BOOKING_INITIATED';
+    return (
+      state === 'VISITED' ||
+      state === 'NEGOTIATION' ||
+      state === 'BOOKING_INITIATED' ||
+      // An exec's lead can end a dial in any of the three outcomes too; the state
+      // must not lock them out of owning it.
+      state === 'RNR' ||
+      state === 'UNRESPONSIVE' ||
+      state === 'CALL_BACK'
+    );
   }
   return false;
 }

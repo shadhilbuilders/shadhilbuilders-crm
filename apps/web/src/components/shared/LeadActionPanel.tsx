@@ -36,6 +36,7 @@ import {
   CardTitle,
   ErrorMessage,
   Form,
+  Input,
   Label,
   Textarea,
   toast,
@@ -58,7 +59,9 @@ import {
   LuCalendarCheck,
   LuCalendarPlus,
   LuBan,
+  LuCalendarClock,
   LuCalendarX2,
+  LuPhoneMissed,
   LuCircleX,
   LuHandshake,
   LuMapPin,
@@ -88,8 +91,12 @@ export const STATE_ICONS: Readonly<Record<string, ComponentType<{ className?: st
   NEGOTIATION: LuHandshake, // deal negotiation
   BOOKING_INITIATED: LuBookOpen, // booking opened
   WON: LuTrophy, // closed-won
+  // Call-attempt outcomes (2026-12-18): three outcomes, three icons - a ring-out, a
+  // customer who went quiet, and an appointment the customer asked for.
+  RNR: LuPhoneMissed, // it rang, nobody picked up
+  UNRESPONSIVE: LuMoon, // reached, then went quiet
+  CALL_BACK: LuCalendarClock, // "call me back at 6"
   // Rejection / pause
-  RNR: LuMoon, // gone quiet - no response to contact attempts
   LOST: LuCircleX, // closed-lost
   // Re-engagement loop
   RESCHEDULED: LuRotateCcw, // reschedule visit
@@ -308,6 +315,13 @@ function TransitionLeadForm({
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
+  // CALL-BACK APPOINTMENT (owner, 2026-12-18): "for call back status, user should
+  // enter the date of the follow up". The server refuses Call back without it, so
+  // this field is the transition's actual content, not an optional extra. A native
+  // `datetime-local` value, kept in the local zone and converted at submit: "call me
+  // after 6" means 6pm where the rep is sitting, not 6pm UTC.
+  const [followUp, setFollowUp] = useState('');
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
 
   // Move focus to the Reason field when validation fails so the user can type
   // straight away (and screen readers announce the invalid field).
@@ -344,6 +358,19 @@ function TransitionLeadForm({
       setReasonError(null);
       body.reason = r;
     }
+    if (target === 'CALL_BACK') {
+      if (followUp.length === 0) {
+        setFollowUpError('Pick the date and time the customer asked to be called back');
+        return;
+      }
+      const at = new Date(followUp);
+      if (Number.isNaN(at.getTime())) {
+        setFollowUpError('That date and time could not be read. Pick it again.');
+        return;
+      }
+      setFollowUpError(null);
+      body.followUpAt = at.toISOString();
+    }
     if (notes.trim().length > 0) body.notes = notes.trim();
     transitionLead.mutate(body, {
       onSuccess: () => {
@@ -352,6 +379,8 @@ function TransitionLeadForm({
         setReason('');
         setReasonError(null);
         setNotes('');
+        setFollowUp('');
+        setFollowUpError(null);
       },
       onError: (e) => {
         const msg = e instanceof Error ? e.message : 'Transition failed';
@@ -455,6 +484,39 @@ function TransitionLeadForm({
                   <ErrorMessage
                     data-qa="transition-reason-error"
                     message={reasonError}
+                    className="mt-0"
+                  />
+                </Box>
+              ) : null}
+            </div>
+          ) : null}
+
+          {toState === 'CALL_BACK' ? (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={`follow-up-${leadId}`} required>
+                Call back on
+              </Label>
+              <Input
+                id={`follow-up-${leadId}`}
+                type="datetime-local"
+                value={followUp}
+                onChange={(e) => {
+                  setFollowUp(e.currentTarget.value);
+                  if (followUpError !== null) setFollowUpError(null);
+                }}
+                aria-invalid={followUpError !== null}
+                aria-describedby={followUpError !== null ? `follow-up-error-${leadId}` : undefined}
+                data-qa="transition-follow-up"
+              />
+              <p className="text-muted-foreground text-xs">
+                When the customer asked to be called again. It appears on the dashboard under
+                today&apos;s and all follow-ups, and clears itself when the lead moves on.
+              </p>
+              {followUpError !== null ? (
+                <Box id={`follow-up-error-${leadId}`}>
+                  <ErrorMessage
+                    data-qa="transition-follow-up-error"
+                    message={followUpError}
                     className="mt-0"
                   />
                 </Box>

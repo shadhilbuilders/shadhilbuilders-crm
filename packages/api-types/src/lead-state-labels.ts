@@ -14,7 +14,15 @@ export const LEAD_STATE_LABELS: Readonly<Record<LeadState, string>> = {
   BOOKING_INITIATED: 'Booking in progress',
   WON: 'Won 🎉',
   LOST: 'Lost',
-  RNR: 'Unresponsive',
+  // Owner, 2026-12-18: "i want both Unresponsive and RNR status". They are two
+  // different facts and each keeps its own word - RNR is a call that rang out, and
+  // it says so; "Unresponsive" was the label RNR used to wear, so it moves to the
+  // state that actually means it.
+  RNR: 'RNR',
+  UNRESPONSIVE: 'Unresponsive',
+  // The customer asked for a call at a particular time. The date they gave is
+  // `Lead.followUpAt` and is required with this transition.
+  CALL_BACK: 'Call back',
   RESCHEDULED: 'Postponed',
   NO_SHOW: "Didn't show up",
   SPAM: 'Spam',

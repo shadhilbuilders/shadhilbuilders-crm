@@ -154,18 +154,20 @@ describe('isNewToday - midnight AND still NEW', () => {
 });
 
 describe('terminal states', () => {
-  it('is exactly WON/LOST/RNR plus SPAM', () => {
+  it('is exactly WON/LOST/SPAM', () => {
     // Mirrors TERMINAL_STATES in leads.state-machine.ts and the SQL
     // `NOT IN (...)` the exceptions inbox uses. SPAM joined on 2026-12-17: a
     // promo number is finished work, so it must leave the stale-leads card and
-    // the exceptions inbox the same way LOST and RNR do. This list is pinned on
-    // purpose - a new terminal state that is not added here is a deploy that CI
+    // the exceptions inbox the same way LOST does. RNR LEFT on 2026-12-18 (owner:
+    // RNR and Unresponsive are statuses a rep must be able to leave, and Call back
+    // carries a date): a ring-out is an attempt, not a verdict. This list is pinned
+    // on purpose - a new terminal state that is not added here is a deploy that CI
     // refuses, which is the cheap place to find out.
-    expect([...TERMINAL_LEAD_STATES]).toEqual(['WON', 'LOST', 'RNR', 'SPAM']);
+    expect([...TERMINAL_LEAD_STATES]).toEqual(['WON', 'LOST', 'SPAM']);
   });
 
   it('classifies every LeadState', () => {
-    const terminal = ['WON', 'LOST', 'RNR', 'SPAM'];
+    const terminal = ['WON', 'LOST', 'SPAM'];
     const active = [
       'NEW',
       'CONTACTED',
@@ -176,6 +178,10 @@ describe('terminal states', () => {
       'BOOKING_INITIATED',
       'RESCHEDULED',
       'NO_SHOW',
+      // 2026-12-18: all three call-attempt outcomes are live.
+      'RNR',
+      'UNRESPONSIVE',
+      'CALL_BACK',
     ];
     for (const s of terminal) expect(isTerminalLeadState(s)).toBe(true);
     for (const s of active) expect(isTerminalLeadState(s)).toBe(false);
@@ -198,11 +204,18 @@ describe('dead states vs terminal states (T-VISIT-CLOSE)', () => {
     expect(isDeadLeadState('WON')).toBe(false);
   });
 
-  it('LOST, RNR and SPAM are both terminal AND dead', () => {
-    for (const s of ['LOST', 'RNR', 'SPAM']) {
+  it('LOST and SPAM are both terminal AND dead', () => {
+    for (const s of ['LOST', 'SPAM'] as const) {
       expect(isTerminalLeadState(s)).toBe(true);
       expect(isDeadLeadState(s)).toBe(true);
     }
+  });
+
+  it('RNR is neither terminal nor dead - it is a dial that rang out', () => {
+    // The 2026-12-18 change, pinned: a ring-out leaves the lead open, keeps its
+    // booked site visit, and the rep can call again without an admin.
+    expect(isTerminalLeadState('RNR')).toBe(false);
+    expect(isDeadLeadState('RNR')).toBe(false);
   });
 
   it('dead is a strict subset of terminal', () => {

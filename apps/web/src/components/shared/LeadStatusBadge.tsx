@@ -39,6 +39,11 @@ export const STATE_BADGE_CLASS: Record<string, string> = {
   WON: 'bg-success text-success-foreground',
   LOST: 'bg-destructive-soft text-destructive-soft-fg',
   RNR: 'bg-secondary text-secondary-foreground',
+  // Call-attempt outcomes (2026-12-18), same neutral pill as RNR: an attempt that
+  // has not moved the deal. The words do the distinguishing ("RNR" vs
+  // "Unresponsive" vs "Call back"), which is what the owner asked for.
+  UNRESPONSIVE: 'bg-secondary text-secondary-foreground',
+  CALL_BACK: 'bg-secondary text-secondary-foreground',
   NO_SHOW: 'bg-destructive text-destructive-foreground',
   RESCHEDULED: 'bg-warning-soft text-warning-foreground',
   SPAM: 'bg-muted text-muted-foreground',

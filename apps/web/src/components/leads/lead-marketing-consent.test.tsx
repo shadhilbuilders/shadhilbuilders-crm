@@ -45,6 +45,8 @@ function lead(overrides: Partial<LeadDetail> = {}): LeadDetail {
     coOwnerName: null,
     teamId: 'team-1',
     projectId: 'project-1',
+    // Call-back appointment (2026-12-18): null on any state but CALL_BACK.
+    followUpAt: null,
     createdAt: '2026-11-01T06:00:00.000Z',
     updatedAt: '2026-11-01T06:00:00.000Z',
     ...overrides,

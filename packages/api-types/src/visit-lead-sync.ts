@@ -52,9 +52,12 @@ export type VisitFate = {
  * `COMPLETED` would manufacture attendance. The slot's clock decides instead:
  * already passed -> COMPLETED, still ahead -> CANCELLED (no longer needed).
  *
- * `LOST`/`RNR` are dead deals: cancel. A lead backed out to `VISIT_REQUESTED`
- * is asking for a NEW visit, so the booked one is withdrawn. `RESCHEDULED` and
- * `NO_SHOW` lead states mirror onto the visit so the two records agree.
+ * `LOST` is a dead deal: cancel. `RNR` LEFT this switch on 2026-12-18 - a call that
+ * rang out says nothing about whether the customer will attend their site visit, and
+ * cancelling it there deleted a real appointment because the rep had dialled. A lead
+ * backed out to `VISIT_REQUESTED` is asking for a NEW visit, so the booked one is
+ * withdrawn. `RESCHEDULED` and `NO_SHOW` lead states mirror onto the visit so the two
+ * records agree.
  */
 export function visitFateForLeadState(
   leadState: string | null | undefined,
@@ -71,7 +74,6 @@ export function visitFateForLeadState(
         ? { status: 'COMPLETED', reason: 'lead-advanced' }
         : { status: 'CANCELLED', reason: 'lead-advanced' };
     case 'LOST':
-    case 'RNR':
       return { status: 'CANCELLED', reason: 'lead-terminal' };
     case 'VISIT_REQUESTED':
       return { status: 'CANCELLED', reason: 'visit-reverted' };

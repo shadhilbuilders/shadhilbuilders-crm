@@ -114,13 +114,22 @@ export type UpdateLeadDto = z.infer<typeof UpdateLeadDtoSchema>;
  * `toState` is validated against LeadStateSchema; the service then checks
  * the Model C ownership + role table to allow/reject.
  *
- * `reason` is required when transitioning to LOST or RNR (audit).
+ * `reason` is required when transitioning to LOST (audit).
+ *
+ * `followUpAt` is the call-back appointment (owner, 2026-12-18): the ISO instant the
+ * customer asked to be called back at. Required with `toState: 'CALL_BACK'` and
+ * rejected on any other state, because a stray date on a CONTACTED lead would make
+ * it appear in the dashboard's follow-up lists forever.
  */
 export const LeadStateTransitionDtoSchema = z.object({
   leadId: z.string().cuid2(),
   toState: LeadStateSchema,
   reason: z.string().trim().max(500).optional(),
   notes: z.string().trim().max(2000).optional(),
+  // ISO 8601 with a zone (or a plain date from a date input, which the client sends
+  // as local-midnight ISO). Validated here as a parseable instant; the service
+  // refuses a missing one on CALL_BACK and refuses any on the other states.
+  followUpAt: z.string().datetime({ offset: true }).optional(),
 });
 export type LeadStateTransitionDto = z.infer<typeof LeadStateTransitionDtoSchema>;
 
@@ -295,6 +304,10 @@ export const LeadDetailSchema = z.object({
   // can never carry a null project. Typing this nullable made every consumer
   // handle a case the database cannot produce.
   projectId: z.string(),
+  // CALL-BACK APPOINTMENT (owner, 2026-12-18): the instant the customer asked to be
+  // called back at. Null on every state but CALL_BACK, so the detail page shows the
+  // follow-up line only when there is a follow-up.
+  followUpAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

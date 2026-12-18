@@ -172,8 +172,15 @@ describe('isUpcomingVisitForLead', () => {
     // The bug. Each of these is an OPEN visit that is not upcoming work.
     expect(isUpcomingVisitForLead(at('SCHEDULED', 'WON'))).toBe(false);
     expect(isUpcomingVisitForLead(at('SCHEDULED', 'LOST'))).toBe(false);
-    expect(isUpcomingVisitForLead(at('SCHEDULED', 'RNR'))).toBe(false);
     expect(isUpcomingVisitForLead(at('RESCHEDULED', 'WON'))).toBe(false);
+  });
+
+  it('keeps an upcoming visit when the lead was only dialled', () => {
+    // 2026-12-18: RNR / Unresponsive / Call back are live states. A rep logging a
+    // ring-out must not hide (or cancel) the customer's booked site visit.
+    expect(isUpcomingVisitForLead(at('SCHEDULED', 'RNR'))).toBe(true);
+    expect(isUpcomingVisitForLead(at('SCHEDULED', 'UNRESPONSIVE'))).toBe(true);
+    expect(isUpcomingVisitForLead(at('SCHEDULED', 'CALL_BACK'))).toBe(true);
   });
 
   it('still hides closed visits, whatever the lead is doing', () => {

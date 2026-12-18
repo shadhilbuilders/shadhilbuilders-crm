@@ -54,11 +54,19 @@ describe('visitFateForLeadState', () => {
     expect(visitFateForLeadState('WON', NOW, NOW)?.status).toBe('COMPLETED');
   });
 
-  it.each(['LOST', 'RNR'] as const)('%s cancels the visit', (state) => {
-    expect(visitFateForLeadState(state, FUTURE, NOW)).toEqual({
+  it('LOST cancels the visit', () => {
+    expect(visitFateForLeadState('LOST', FUTURE, NOW)).toEqual({
       status: 'CANCELLED',
       reason: 'lead-terminal',
     });
+  });
+
+  it('RNR leaves the visit alone - a ring-out is not a cancellation', () => {
+    // 2026-12-18: a rep dialling a lead must not delete the customer's booked site
+    // visit because nobody picked up. RNR says nothing about attendance.
+    expect(visitFateForLeadState('RNR', FUTURE, NOW)).toBeNull();
+    expect(visitFateForLeadState('UNRESPONSIVE', FUTURE, NOW)).toBeNull();
+    expect(visitFateForLeadState('CALL_BACK', FUTURE, NOW)).toBeNull();
   });
 
   it('VISIT_REQUESTED (backed out of booked) cancels the visit', () => {

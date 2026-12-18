@@ -281,7 +281,9 @@ describe('QUEUE_STATES_BY_ROLE', () => {
     it('covers every terminal state that the state machine declares terminal', () => {
       // Drift tripwire against leads.state-machine.ts: if a new terminal state
       // ships, it must be added here or it will silently appear in queues.
-      expect([...TERMINAL_LEAD_STATES].sort()).toEqual(['LOST', 'RNR', 'SPAM', 'WON']);
+      // RNR left the terminal set on 2026-12-18: a ring-out is an attempt, and the
+      // lead goes back to the rep's queue.
+      expect([...TERMINAL_LEAD_STATES].sort()).toEqual(['LOST', 'SPAM', 'WON']);
     });
   });
 

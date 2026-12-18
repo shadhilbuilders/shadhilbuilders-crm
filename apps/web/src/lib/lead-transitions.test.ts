@@ -54,7 +54,9 @@ describe('splitTransitions', () => {
   it('every state except NEW and the terminal states offers a Move back step', () => {
     // SPAM joined the terminal set on 2026-12-17. It has no "Move back" because
     // its single undo (SPAM -> NEW) renders as a forward action, not a rollback.
-    const noBack = new Set(['NEW', 'WON', 'LOST', 'RNR', 'SPAM']);
+    // RNR left the terminal set on 2026-12-18 and now has a rollback (to Talked),
+    // so it is no longer in this list - only the states with nothing behind them.
+    const noBack = new Set(['NEW', 'WON', 'LOST', 'SPAM']);
     for (const [status, outgoing] of Object.entries(TRANSITIONS)) {
       const { back } = splitTransitions(status, outgoing);
       if (noBack.has(status)) {
@@ -125,8 +127,10 @@ describe('allowedTransitionsFor - repeat visit', () => {
 });
 
 describe('reopenTargetsFor - admin Reopen on closed leads', () => {
-  it('offers reopen targets to ADMIN/OWNER on WON, LOST and RNR', () => {
-    for (const status of ['WON', 'LOST', 'RNR']) {
+  it('offers reopen targets to ADMIN/OWNER on WON, LOST and SPAM', () => {
+    // RNR is no longer terminal (2026-12-18), so it needs no reopen - the rep can
+    // move it on directly.
+    for (const status of ['WON', 'LOST', 'SPAM']) {
       for (const role of ['ADMIN', 'OWNER']) {
         const targets = reopenTargetsFor(status, role);
         expect(targets.length, `${role}/${status}`).toBeGreaterThan(0);

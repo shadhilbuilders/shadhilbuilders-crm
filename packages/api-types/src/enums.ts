@@ -55,6 +55,16 @@ export const LeadStateSchema = z.enum([
   'WON',
   'LOST',
   'RNR',
+  // CALL ATTEMPT OUTCOMES (owner, 2026-12-18). Three outcomes of a dial, three
+  // next actions: RNR = it rang, nobody picked up; UNRESPONSIVE = we reached them
+  // and they went quiet; CALL_BACK = they asked for a specific time, which is why
+  // it carries `Lead.followUpAt` and why the dashboard counts follow-ups.
+  //
+  // All three are LIVE states, not terminal ones: the rep calls again and moves
+  // the lead on. RNR used to be terminal (admin-only to reopen), which made a
+  // ring-out a dead deal.
+  'UNRESPONSIVE',
+  'CALL_BACK',
   'RESCHEDULED',
   'NO_SHOW',
   'SPAM',
